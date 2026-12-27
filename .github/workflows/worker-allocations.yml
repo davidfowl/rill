@@ -2,6 +2,11 @@ name: Native AOT worker allocations
 
 on:
   workflow_dispatch:
+    inputs:
+      counts:
+        type: choice
+        options: [standard, workloads]
+        default: standard
 
 permissions:
   contents: read
@@ -22,10 +27,15 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - name: Check measured worker bytes and positive controls
+        env:
+          COUNTS: ${{ inputs.counts }}
         run: |
           sudo apt-get update
           sudo apt-get install -y nettle-dev
-          MATCH_HANDSHAKE=nettle bash scripts/compare-allocations.sh
+          if [[ $COUNTS == workloads && $(ulimit -Sn) != unlimited ]] && (( $(ulimit -Sn) < 8400 )); then
+            ulimit -Sn 8400
+          fi
+          MATCH_HANDSHAKE=nettle bash scripts/compare-allocations.sh "$COUNTS"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

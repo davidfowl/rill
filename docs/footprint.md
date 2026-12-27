@@ -63,6 +63,22 @@ This test does not measure throughput or prove that a new backpressure pattern w
 
 On a Linux machine with at least two logical CPUs, the .NET 10 Native AOT prerequisites and `nettle-dev`, run `MATCH_HANDSHAKE=nettle bash scripts/compare-allocations.sh`. The manual **Native AOT worker allocations** workflow runs both architectures. A nonzero reading fails the driver after all completed measurements are retained.
 
+### Native AOT at the transport connection counts
+
+The [eight-client x64 repeat](../benchmarks/results/worker-allocations/standard-x64/allocations.csv) on the same revision also recorded zero managed bytes across 18 intervals covering the sample and matched protocols.
+
+The [x64 follow-up](../benchmarks/results/worker-allocations/workloads-x64/allocations.csv) uses the matched protocol at the connection counts of the [six-transport comparison](comparison.md). It checks all replies and the workers' byte totals. In three fresh runs, **both workers recorded zero managed bytes for each workload**. Every positive control recorded 4,120 bytes.
+
+| Workload | Connections | Verified per run | Verified over three runs |
+|---|---:|---:|---:|
+| HTTP | 8 | 1,024 bodies | 3,072 bodies |
+| Redis | 24 | 1,572,864 GETs | 4,718,592 GETs |
+| WebSocket | 4,096 | 524,288 updates | 1,572,864 updates |
+
+This is a separate [Native AOT diagnostic](../benchmarks/results/worker-allocations/workloads-x64/manifest.txt) with Server GC. A control thread sends to every client and verifies their replies before starting the next round. Every WebSocket stays active and refreshes a three-second deadline. The throughput runs use independent clients and include four expiring connections. The counters cover managed allocations on the two workers after warm-up. They exclude setup, client memory, native allocations and shutdown.
+
+Use the [measured revision](https://github.com/davidfowl/rill/commit/975ba2609357bbece05e1cf97b7d194fcbf77041) and run `MATCH_HANDSHAKE=nettle bash scripts/compare-allocations.sh workloads`. Both TCP endpoints live in one process, so the script checks for a descriptor limit of at least 8,400. The manual worker allocation workflow also offers `workloads`. Its default `standard` setting preserves the original eight-client comparison.
+
 ## Measuring the entire process
 
 Each [idle trial](../benchmarks/Rill.Benchmarks/RuntimePeer.cs) starts a fresh two-worker server, upgrades TCP clients, sends a first update and checks the sequence and total. The client waits 500 ms at each of 1, 1,024 and 4,096 sockets, then reads the server’s [Linux smaps](../benchmarks/Rill.Benchmarks/ResidentMemory.cs). All sessions receive another verified update and a closing handshake. There is no forced collection. Armed and unarmed runs use separate processes. The C# hosts verify Server GC.

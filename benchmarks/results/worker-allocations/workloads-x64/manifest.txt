@@ -1,0 +1,13 @@
+revision=975ba2609357bbece05e1cf97b7d194fcbf77041 compiler=NativeAOT gc=server rounds=3 handshake=nettle
+Linux 6.18.64 x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+10.0.405
+13bd92eb1af842e0391f9d54a11ea3d3e9c4d8050aceea498edcbcd1b6b04ffe  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+e13d9ebd67b43d8469c0616aefc2ad99afed14cb70867e37d2ecebbcb251eda3  artifacts/worker-allocations.tltBdrUt/aot/Rill.Benchmarks
