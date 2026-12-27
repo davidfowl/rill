@@ -1,12 +1,14 @@
 # Comparing runtime implementations
 
-For a [shared application protocol on all six transports](../../docs/receive.md), install the prerequisites below including JDK 21 and libuv development headers. Add the [C++ prerequisites](../../docs/native.md) and use the following commands on Linux x64. The shared layout lets the runtimes distribute work within the same CPU mask.
+For a [shared application protocol on all six transports](../../docs/receive.md), install the prerequisites below including JDK 21 and libuv development headers. Add the [C++ prerequisites](../../docs/native.md) and use the following commands on Linux x64 or Arm64. The shared layout lets the runtimes distribute work within the same CPU mask.
 
 ```sh
 MATCH_SHARED=1 bash scripts/build-matched.sh
 node tests/matched.mjs --shared
 LAYOUT=shared bash scripts/receive-lab.sh
 ```
+
+For separate client and server CPU masks, use `LAYOUT=isolated`. The [handshake memory study](../../docs/handshake.md) uses `MATCH_HANDSHAKE=nettle` when building the shared protocol. Install `nettle-dev` first. The default remains OpenSSL. The [build script](../../scripts/build-event-peers.sh) selects the pinned Netty native epoll jar for the machine architecture.
 
 The earlier [three-server comparison](../../docs/matched.md) covers Rill, Tokio and C++ epoll. The independent implementations below are whole-server comparisons.
 

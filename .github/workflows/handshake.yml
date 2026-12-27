@@ -2,16 +2,18 @@ name: WebSocket handshake memory
 
 on:
   workflow_dispatch:
-  push:
-    branches: [bench/arm64]
-    paths: [scripts/compare-handshake.sh]
+    inputs:
+      runner:
+        type: choice
+        options: [ubuntu-latest, ubuntu-24.04-arm]
+        default: ubuntu-latest
 
 permissions:
   contents: read
 
 jobs:
   matched:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -41,4 +43,5 @@ jobs:
           path: |
             artifacts/handshake/idle.csv
             artifacts/handshake/manifest.txt
+            artifacts/handshake/summary.md
           if-no-files-found: warn

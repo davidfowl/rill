@@ -2,9 +2,6 @@ name: Relative timer refresh cost
 
 on:
   workflow_dispatch:
-  push:
-    branches: [bench/arm64]
-    paths: [scripts/compare-refresh.sh]
 
 permissions:
   contents: read
@@ -25,6 +22,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Check rounding, overflow, ownership and timer behavior
         run: dotnet run --project tests/Rill.Tests -c Release
       - name: Compare the same timer refresh loop in JIT and Native AOT

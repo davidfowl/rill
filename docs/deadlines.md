@@ -53,6 +53,23 @@ Five rotated trials per size, medians below. The synthetic clock starts deadline
 
 The C++ control instantiates the unmodified [Seastar container](https://github.com/scylladb/seastar/blob/seastar-25.05.0/include/seastar/core/timer-set.hh#L33-L230). Its 24-byte intrusive test node is addressed directly and lacks Rill's connection ID search, dispatch handshake and sequence ordering. Seastar and the owner wheel overlap at 1M (4.15–5.15 and 3.85–5.07 ns respectively). The eager and locked controls isolate deferred movement and ownership. The lock is uncontended in this test. A heap with the same owner specialization could also benefit.
 
+## Relative deadlines on the connection API
+
+The index benchmark supplies an absolute timestamp. A protocol calling [ScheduleAfter](../src/Rill/IProtocol.cs) also converts a relative delay and reads the clock. A 10 MHz clock counts the same units as TimeSpan. A 1 GHz clock counts exactly 100 units per TimeSpan tick. Both conversions fit a checked 64-bit operation whenever the result is representable. Other clock frequencies still use a wide intermediate and round up. The checked addition to the current timestamp and the timer index are unchanged.
+
+[Ten paired trials](https://github.com/davidfowl/rill/actions/runs/52167779470) per compiler and host measured the whole call in nanoseconds. The smaller values for the standalone index above exclude clock reads and conversion.
+
+| Host | Compiler | Previous median ns | Current median ns | Faster pairs |
+|---|---|---:|---:|---:|
+| [Xeon 8370C](../benchmarks/results/refresh/x64/summary.md) | JIT | 38.06 | 23.88 | 10/10 |
+| Xeon 8370C | Native AOT | 42.51 | 23.43 | 10/10 |
+| [Neoverse N2](../benchmarks/results/refresh/arm64/summary.md) | JIT | 46.58 | 36.92 | 10/10 |
+| Neoverse N2 | Native AOT | 43.54 | 35.76 | 10/10 |
+
+The [refresh loop](../benchmarks/peers/TimerRefresh.cs) warms 4,096 connection slots for 32 passes, then extends the same three-second deadline 1,024 times per slot. It requires zero managed bytes in the timed loop and one successful cancellation per slot afterward. Each pair alternates order on one logical CPU. JIT tiering is disabled. Both Linux clocks reported 1 GHz. There is no socket activity, polling or timer expiry in this test. A saving of 19 ns represents about 0.4% of a 4.5 µs CPU budget for a single update.
+
+Run `bash scripts/compare-refresh.sh` on Linux x64 or Arm64 with Git history, .NET 10, Node and the Native AOT prerequisites. Only `IProtocol.cs` differs between builds. The [conversion tests](../tests/Rill.Tests/TimerTests.cs) also exercise fractional frequencies, a one-tick delay, negative inputs and overflow.
+
 ## Real TCP with idle deadlines
 
 [All trials](../benchmarks/results/deadlines/refresh.csv) · [Workload](../benchmarks/Rill.Benchmarks/RefreshLab.cs) · [Minute runs, bursts and memory](load.md)

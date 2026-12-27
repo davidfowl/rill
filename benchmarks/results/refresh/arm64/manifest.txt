@@ -1,0 +1,20 @@
+revision=6f76fbcd3d3c1a14ba78df2f02a8f19bbd5966a5 baseline=7df80dabf65ad2e0a3a84b9e9b7fb16cf845e892 cpu=0 rounds=10 delay_ms=3000 warm=32 tiering=off
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Vendor ID:                               ARM
+Model name:                              Neoverse-N2
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+10.0.405
+3ad6973d3082823feb0464ac7ca2efc509ef2ea8d0cfbfb51dbcb74531e5297c  before/src/Rill/IProtocol.cs
+630775e4e8c6a27c9a8dd8340c40d26863e87a4a650a4bc7f3f2d7c8d623960d  before/jit/Rill.dll
+5ac3a29863e7745d39b789018ab0ab614ce5015bb3f4dabc5924cb7b7bb402da  before/jit/Rill.Benchmarks.dll
+76376f8a05985f26872cc438e0d94dfc935f2ca91c2b78d773d26aa6376834a7  before/aot/Rill.Benchmarks
+9dce8e49490af6e95017d37497ea0ac532d8835e10e8cec43a687462b4e0becf  after/src/Rill/IProtocol.cs
+60656c4dc7f8a39984263ed6eb789bdf5e589b57477711243bde434d7d0d6cdb  after/jit/Rill.dll
+add871203e71a22e77baa8bbd8bbd31dd04d26b809362de0f30432c81da1367a  after/jit/Rill.Benchmarks.dll
+ec84f008e0c2f7669bd24d63d4516e70e04182a61dfccff8b5aaeeb89cf59f78  after/aot/Rill.Benchmarks

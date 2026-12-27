@@ -1,9 +1,12 @@
 # Benchmark records
 
-All runs used TCP loopback on Linux x64. Compare like trials within a study. The client and server use the CPU limits and placement recorded in each study. A row from a different study can have a different warm-up, load pattern, runtime revision or GC setting.
+Network runs use TCP loopback on Linux. Earlier studies use x64. The Arm64 studies identify the processor in each manifest. Compare like trials within a study. The client and server use the CPU limits and placement recorded in each study. A row from a different study can have a different warm-up, load pattern, runtime revision or GC setting.
 
 | Study | Data | How to repeat |
 |---|---|---|
+| WebSocket senders on Arm64 | [CPU split](arm64/split/summary.md) · [Thread counts and depth](arm64/lanes/summary.md) | [Method](../../scripts/compare-disjoint.sh) |
+| Idle memory by WebSocket handshake provider | [Six transports on x64](handshake/x64/summary.md) | [Memory attribution](../../docs/handshake.md) |
+| Connection timer refresh | [x64](refresh/x64/summary.md) · [Arm64](refresh/arm64/summary.md) | [Relative deadlines](../../docs/deadlines.md#relative-deadlines-on-the-connection-api) |
 | Receive handoff and six matched transports | [Paired](receive/paired/summary.md) · [Shared](receive/shared/summary.md) · [CPU budgets](receive/split/summary.md) · [HTTP source alignment](receive/source/summary.md) | [Design and reproduction](../../docs/receive.md) |
 | WebSocket epoll interval and slot placement | [Saturation](locality/dispatch/summary.md) · [Fixed arrivals](locality/dispatch-paced/summary.md) · [Lifetime counters](locality/dispatch/lifetime.csv) | [Poll interval study](../../docs/dispatch.md) |
 | WebSocket dispatch delays and client CPU | [Full comparison](senders/summary.md) · [Thread timings](senders/phases.csv) · [Pilots](senders/pilots/README.md) | [Arrival groups and Linux scheduling](../../docs/senders.md) |

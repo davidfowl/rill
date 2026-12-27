@@ -77,16 +77,21 @@ jobs:
       - name: Validate archived receive and CPU placement records
         run: |
           dir=benchmarks/results/receive
-          for file in scripts/{build-event-peers,receive-lab,compare-disjoint,compare-http-source}.sh; do bash -n "$file"; done
+          for file in scripts/{build-event-peers,build-wire,receive-lab,compare-disjoint,compare-http-source,compare-handshake,compare-refresh}.sh; do bash -n "$file"; done
           node scripts/receive-report.mjs "$dir/paired"
           node scripts/receive-report.mjs "$dir/shared"
           node scripts/disjoint-report.mjs "$dir/split"
           node scripts/http-source-report.mjs "$dir/source"
-          git diff --exit-code -- "$dir"
+          node scripts/disjoint-report.mjs benchmarks/results/arm64/split
+          node scripts/disjoint-report.mjs benchmarks/results/arm64/lanes
+          node scripts/handshake-report.mjs benchmarks/results/handshake/x64
+          node scripts/refresh-report.mjs benchmarks/results/refresh/x64
+          node scripts/refresh-report.mjs benchmarks/results/refresh/arm64
+          git diff --exit-code -- benchmarks/results
       - name: Build Linux benchmark peers with the shared protocol
         run: |
           sudo apt-get update
-          sudo apt-get install -y libboost-dev libfmt-dev libssl-dev libuv1-dev
+          sudo apt-get install -y libboost-dev libfmt-dev libssl-dev libuv1-dev nettle-dev
           MATCH_SHARED=1 bash scripts/build-matched.sh
       - name: Build the Native AOT output reuse control
         run: dotnet publish benchmarks/peers/RillAot -c Release -r linux-x64 --artifacts-path "$PWD/artifacts/reuse-host" -p:DefineConstants=RILL_REUSE_OUTPUT -o artifacts/peers/aot-reuse
@@ -112,3 +117,7 @@ jobs:
           grep '^CLOCK,server,Rill 0,Send,' artifacts/clock.log
           grep '^CLOCK,client,Generator 0,Receive,' artifacts/clock.log
           RILL_WS_READ_PROBES=8 RILL_WS_ORDER=shuffle dotnet "$app" pressure match-rill 1024 4 1 1 1 2 16 1 buffer 20000
+      - name: Check the alternative WebSocket handshake on all matched transports
+        run: |
+          MATCH_HANDSHAKE=nettle bash scripts/build-wire.sh
+          node tests/matched.mjs --shared --aot-reuse

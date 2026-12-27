@@ -1,0 +1,16 @@
+revision=353cbe71d60347525dc1bf3f326a94ebac784a37 cpus=0,1,2,3 rounds=2 warm=2 seconds=4 policy=SCHED_OTHER processors=4
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Vendor ID:                               ARM
+Model name:                              Neoverse-V3
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+10.0.405
+29cdda61e461ff080b172488862537bc78cbdc555bb7d470773b6a94cec4869f  artifacts/peers/librill_wire.so
+5ff9125a278c87d1e73d4b5c77d3bc03cb5184dd20f6347655a5de7e53f64b5b  artifacts/peers/aot-speed/RillAot
+d30757f6162b423ee82a5f2ed6d650d986fee75a7c5eaed6afe64027e5cb254d  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+ec3e3422fed289674b65b0ce0fd06e1fd49e736387f15ca02ad16508e65ca615  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.dll

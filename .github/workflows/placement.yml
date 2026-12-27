@@ -11,18 +11,15 @@ on:
         type: choice
         options: [ubuntu-latest, ubuntu-24.04-arm]
         default: ubuntu-latest
-  push:
-    branches: [bench/arm64]
-    paths: [scripts/compare-disjoint.sh]
 
 permissions:
   contents: read
 
 jobs:
   split:
-    runs-on: ${{ inputs.runner || 'ubuntu-24.04-arm' }}
+    runs-on: ${{ inputs.runner }}
     env:
-      STUDY: ${{ inputs.study || 'lanes' }}
+      STUDY: ${{ inputs.study }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

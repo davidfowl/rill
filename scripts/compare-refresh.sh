@@ -55,3 +55,5 @@ for mode in jit aot; do
     done
   done
 done
+node scripts/refresh-report.mjs "$out"
+cat "$out/summary.md"

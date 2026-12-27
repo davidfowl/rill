@@ -1,0 +1,22 @@
+revision=6f76fbcd3d3c1a14ba78df2f02a8f19bbd5966a5 baseline=7df80dabf65ad2e0a3a84b9e9b7fb16cf845e892 cpu=0 rounds=10 delay_ms=3000 warm=32 tiering=off
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               GenuineIntel
+Model name:                              Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+10.0.405
+3ad6973d3082823feb0464ac7ca2efc509ef2ea8d0cfbfb51dbcb74531e5297c  before/src/Rill/IProtocol.cs
+c32ef90de397a5be90d3fb2547e8d0884dccac1ad5947ba4a0e527f6b00f8187  before/jit/Rill.dll
+63100146b0ace81d884d4469a2755218835cab30836eb59d304fd47b08908be6  before/jit/Rill.Benchmarks.dll
+d40b52294506da81088ac47575288e87b53e32a3349d8ba0d2c79968782bdde1  before/aot/Rill.Benchmarks
+9dce8e49490af6e95017d37497ea0ac532d8835e10e8cec43a687462b4e0becf  after/src/Rill/IProtocol.cs
+0add8948c249ba228b1cd6cc7b5df3f98b524e1b85573a5b19735318d5bd21de  after/jit/Rill.dll
+7e8f6afda58a2278aba52e5dc3ea3b7e2c00818bcc849ba5fd8f87ad6fae0663  after/jit/Rill.Benchmarks.dll
+01020b625feca587f8cb0430092e986a4ba909e423e2a6776901bc0332cca885  after/aot/Rill.Benchmarks
