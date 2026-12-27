@@ -39,6 +39,10 @@ The [allocation check](../benchmarks/Rill.Benchmarks/AllocationLab.cs) runs the 
 
 In [three runs](../benchmarks/results/footprint/outputs/allocations.csv) both workers recorded **zero allocated bytes** over a total of 3,072 HTTP downloads, 1,572,864 GETs and 196,608 WebSocket updates. Each positive control measured 4,120 bytes. Linux CI repeats a single run and checks both worker counts.
 
+A later [Linux CI trial](https://github.com/davidfowl/rill/actions/runs/52161064593/job/161293874049) at [7145708](https://github.com/davidfowl/rill/commit/71457084d4fdabc621b244b600b7c74271fe8e8c) recorded 6,192 managed bytes on **each** Redis worker over 524,288 GETs. HTTP and WebSocket stayed at zero. The [unchanged retry](https://github.com/davidfowl/rill/actions/runs/52161064593/job/161294634892) recorded zero on both workers for all workloads. Both runs measured 4,120 bytes on each positive control. The [original counters](../benchmarks/results/footprint/outputs/ci-allocations.csv) include both attempts. These totals cannot distinguish a one-time allocation from recurring work or identify the allocating code. Zero steady-state allocation remains a target.
+
+The harness preserves the initial row and the strict zero-byte CI check. After a nonzero result it now runs the probes with no requests, then eight equal blocks on the same connections. Set `RILL_ALLOCATION_PROBES=1` to request that diagnostic even after a clean measurement. Standard error reports worker bytes and process-wide collection counts for each interval. Extra probes change timing, and a quiet follow-up cannot rule out a previous allocation.
+
 The client checks every HTTP byte, Redis value and WebSocket sequence and total. The server’s read and write counters must agree with the expected byte counts. The counters cover managed allocations on the two workers. Admission, connection setup, the control thread, native libraries, OS allocations, and behavior under more severe backpressure require separate measurement.
 
 ## Measuring the entire process

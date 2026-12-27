@@ -72,16 +72,24 @@ static class AllocationLab
                     throw new TimeoutException("Allocation snapshot");
                 return bytes;
             }
+            (long Worker0, long Worker1, int Gen0, int Gen1, int Gen2) Interval(int iterations)
+            {
+                int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
+                long start0 = Snapshot(0), start1 = Snapshot(1);
+                Drive(iterations);
+                long worker0 = Snapshot(0) - start0, worker1 = Snapshot(1) - start1;
+                return (worker0, worker1, GC.CollectionCount(0) - g0, GC.CollectionCount(1) - g1,
+                    GC.CollectionCount(2) - g2);
+            }
+
             Drive(rounds / 4);
             long control0 = Snapshot(0), control1 = Snapshot(1);
             control0 = Snapshot(0, true) - control0;
             control1 = Snapshot(1, true) - control1;
             if (control0 < 4096 || control1 < 4096) throw new IOException("Allocation control failed");
             var before = server.Stats;
-            long w0 = Snapshot(0), w1 = Snapshot(1);
-            Drive(rounds);
-            w0 = Snapshot(0) - w0;
-            w1 = Snapshot(1) - w1;
+            var sample = Interval(rounds);
+            long w0 = sample.Worker0, w1 = sample.Worker1;
             var after = server.Stats;
             long read = after.ReadBytes - before.ReadBytes, written = after.WrittenBytes - before.WrittenBytes;
             long exchanges = count * rounds;
@@ -92,6 +100,24 @@ static class AllocationLab
                 throw new IOException("Incomplete allocation trial");
             long ops = exchanges * (work == "redis" ? Cache.Batch : 1);
             Console.WriteLine(string.Join(",", run, work, 2, count, rounds, ops, read, written, w0, w1, control0, control1));
+
+            // Preserve the original row even if the anomaly disappears. The
+            // extra intervals use these same sockets and never replace it.
+            if (w0 != 0 || w1 != 0 || Environment.GetEnvironmentVariable("RILL_ALLOCATION_PROBES") == "1")
+            {
+                Console.Error.WriteLine($"Allocation diagnostics for {work} on {System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}");
+                Console.Error.WriteLine("interval,rounds,worker0_B,worker1_B,gen0,gen1,gen2");
+                Console.Error.WriteLine($"original,{rounds},{w0},{w1},{sample.Gen0},{sample.Gen1},{sample.Gen2}");
+                for (int i = 0; i <= 8; i++)
+                {
+                    int size = i == 0 ? 0 : rounds / 8;
+                    var probe = Interval(size);
+                    Console.Error.WriteLine($"{i},{size},{probe.Worker0},{probe.Worker1},{probe.Gen0},{probe.Gen1},{probe.Gen2}");
+                }
+                if (server.Failure is { } error) throw error;
+                if (server.Stats.Active != count || server.Stats.Faults != 0)
+                    throw new IOException("Incomplete allocation follow-up");
+            }
         }
         finally { foreach (var peer in peers) peer.Dispose(); }
     }
