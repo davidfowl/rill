@@ -6,6 +6,8 @@
 
 ## Why look here?
 
+The [read watch follow-up](readwait.md) tests whether an owner can skip work after service when the read registration stays in effect.
+
 The [x64 Native AOT listing](../benchmarks/results/dequeue/x64/codegen.txt) shows two calls to `Slots.Entry` for a nonempty dequeue before the change. The worker called `Pop`, which jumped to `Take`. That method located the slot to read its next link and update dispatch state. The worker then translated the same ID into the same slot a second time to call the protocol. Each lookup follows a page reference and indexes one of 64 entries.
 
 ```mermaid

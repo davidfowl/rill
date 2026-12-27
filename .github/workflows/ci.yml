@@ -78,6 +78,7 @@ jobs:
         run: |
           dir=benchmarks/results/receive
           bash -n scripts/repeat-dequeue.sh
+          bash -n scripts/compare-rates.sh
           node --check scripts/dequeue-codegen.mjs
           for file in scripts/{build-event-peers,build-wire,receive-lab,compare-disjoint,compare-http-source,compare-handshake,compare-refresh,compare-allocations,profile-turns,compare-arrivals,compare-write-range}.sh; do bash -n "$file"; done
           node --check scripts/leaf-profile.mjs
@@ -99,9 +100,15 @@ jobs:
           node scripts/refresh-report.mjs benchmarks/results/refresh/x64
           node scripts/refresh-report.mjs benchmarks/results/refresh/arm64
           node scripts/repeat-dequeue-report.mjs benchmarks/results/dequeue/x64
+          node scripts/rate-report.mjs benchmarks/results/rates/paired-arm64
           for arch in x64 arm64; do
             node scripts/arrival-report.mjs "benchmarks/results/arrivals/$arch"
             node scripts/fifo-report.mjs "benchmarks/results/fifo/$arch"
+            node scripts/rate-report.mjs "benchmarks/results/rates/$arch"
+            node scripts/poller-report.mjs "benchmarks/results/pollers/admission/$arch"
+            node scripts/receive-report.mjs "benchmarks/results/readwait/$arch"
+            awk -F, 'NF!=12 || $9!=0 || $10!=0 || $11<4096 || $12<4096 {exit 1} END {if (NR!=3) exit 1}' \
+              "benchmarks/results/readwait/$arch/allocations.csv"
             node scripts/receive-report.mjs "benchmarks/results/dequeue/$arch"
             awk -F, 'NF!=12 || $9!=0 || $10!=0 || $11<4096 || $12<4096 {exit 1} END {if (NR!=3) exit 1}' \
               "benchmarks/results/dequeue/$arch/allocations.csv"
@@ -139,7 +146,14 @@ jobs:
         run: |
           node tests/pacing.mjs
           node tests/shards.mjs
+      - name: Check paced warm-up, partial refills and progress at each cutoff
+        run: |
+          dotnet build benchmarks/Rill.Benchmarks -c Release --artifacts-path "$PWD/artifacts/timeline" \
+            -p:DefineConstants=RILL_PACE_TIMELINE
+          node tests/timeline.mjs
       - name: Reconcile sender diagnostics with verified dispatch misses
+        env:
+          RILL_WS_PACED_WARMUP: '1'
         run: |
           dotnet build benchmarks/Rill.Benchmarks -c Release --artifacts-path "$PWD/artifacts/waits" \
             -p:DefineConstants=RILL_SENDER_TRACE%3BRILL_SENDER_WAITS

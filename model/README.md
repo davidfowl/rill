@@ -15,7 +15,7 @@ The script runs TLC on [one-shot with stealing](Steal.cfg) and [persistent level
 | Configuration | States generated | Distinct states | Depth | Safety and progress |
 |---|---:|---:|---:|---|
 | Steal | 6,184 | 1,057 | 22 | Passed |
-| Level | 3,274 | 629 | 18 | Passed |
+| [Level](https://github.com/davidfowl/rill/actions/runs/52186673893/job/161376553001) | 3,402 | 629 | 18 | Passed |
 | TX lifetime | 24,040 | 4,547 | 21 | Passed |
 | [Receive handoff](https://github.com/davidfowl/rill/actions/runs/52160850130/job/161293174521) | 17,257 | 2,895 | 13 | Safety passed |
 
@@ -40,6 +40,8 @@ sequenceDiagram
 The negative control deletes the transition from Owned to Repeat. TLC reaches a counterexample in seven states, including the initial state. After the two admissions, a thief takes the first slot, sets its timer and continues executing. The home loop expires the timer, then drops the notification. The timer is due and there is no hint, pending notification or repeat marker to bring it back. Enqueuing an owned slot immediately would instead risk two simultaneous owners.
 
 ## Relation to the code
+
+The [read watch experiment](../docs/readwait.md) asks when a private worker can leave an existing read registration alone. `ReadRefinement` checks that every `KeepRead` step has the same state transition as publishing a wait. Adding the step leaves the reachable state count unchanged. Removing the guard on a pending timer hint violates `TimerSafety`. The model abstracts a burst of callbacks as one outstanding hint. The [TCP test](../tests/Rill.Tests/ProtocolTests.cs) exercises the actual eight-callback budget with a ninth due timer and no more input.
 
 | Action | Runtime operation |
 |---|---|

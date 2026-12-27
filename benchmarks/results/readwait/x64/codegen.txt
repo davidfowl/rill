@@ -1,0 +1,415 @@
+baseline f0b067328a6dd928647e8101cefc63448a5dd3bbd1ca2fd2eeecc54b99ec5840
+Shard.Loop (1641 bytes)
+  +1110 call Shard.Service
+  +1115 mov DWORD PTR [rbp-0x2c],eax
+  +1118 cmp DWORD PTR [rbp-0x2c],0x4
+  +1122 je +1324
+  +1128 mov rdi,QWORD PTR [rbp-0x58]
+  +1132 mov edi,DWORD PTR [rdi+0x14]
+  +1135 mov rsi,QWORD PTR [rbp-0x58]
+  +1139 cmp edi,DWORD PTR [rsi+0x18]
+  +1142 jne +1294
+  +1148 mov rdi,QWORD PTR [rbp-0x50]
+  +1152 cmp QWORD PTR [rdi+0x30],0x0
+  +1157 jne +1209
+  +1159 mov rsi,QWORD PTR [rbp-0x58]
+  +1163 mov rsi,QWORD PTR [rsi]
+  +1166 test rsi,rsi
+  +1169 je +1209
+  +1171 cmp DWORD PTR [rsi+0x8],0x1000
+  +1178 jg +1209
+  +1180 mov rsi,QWORD PTR [rbp-0x58]
+  +1184 mov rsi,QWORD PTR [rsi]
+  +1187 lea rdi,[rdi+0x30]
+  +1191 call external
+  +1196 mov rax,QWORD PTR [rbp-0x58]
+  +1200 xor ecx,ecx
+  +1202 mov QWORD PTR [rax],rcx
+  +1205 mov rdi,QWORD PTR [rbp-0x50]
+  +1209 mov rax,QWORD PTR [rbp-0x58]
+  +1213 cmp QWORD PTR [rax],0x0
+  +1217 je +1271
+  +1219 lea rax,[rip+0xe309e]
+  +1226 cmp QWORD PTR [rax-0x8],0x0
+  +1231 jne +1361
+  +1237 mov rsi,QWORD PTR [rip+0xbdf04]
+  +1244 mov rsi,QWORD PTR [rsi+0x8]
+  +1248 mov rdi,rsi
+  +1251 mov rsi,QWORD PTR [rbp-0x58]
+  +1255 mov rsi,QWORD PTR [rsi]
+  +1258 xor edx,edx
+  +1260 cmp DWORD PTR [rdi],edi
+  +1262 call external
+  +1267 mov rdi,QWORD PTR [rbp-0x50]
+  +1271 mov rsi,QWORD PTR [rbp-0x58]
+  +1275 xor edx,edx
+  +1277 mov QWORD PTR [rsi],rdx
+  +1280 mov rsi,QWORD PTR [rbp-0x58]
+  +1284 mov DWORD PTR [rsi+0x18],edx
+  +1287 mov rsi,QWORD PTR [rbp-0x58]
+  +1291 mov DWORD PTR [rsi+0x14],edx
+  +1294 mov rdi,QWORD PTR [rbp-0x60]
+  +1298 mov esi,DWORD PTR [rbp-0x28]
+  +1301 mov rdx,QWORD PTR [rbp-0x58]
+  +1305 mov ecx,DWORD PTR [rbp-0x2c]
+  +1308 cmp DWORD PTR [rdi],edi
+  +1310 call Shard.Publish
+  +1315 mov rdi,QWORD PTR [rbp-0x50]
+Shard.Publish (155 bytes)
+  +0 push rbp
+  +1 push r15
+  +3 push r14
+  +5 push r13
+  +7 push rbx
+  +8 sub rsp,0x10
+  +12 lea rbp,[rsp+0x30]
+  +17 mov rbx,rdi
+  +20 mov r14d,esi
+  +23 mov r15,rdx
+  +26 mov r13d,ecx
+  +29 cmp BYTE PTR [rbx+0xa0],0x0
+  +36 jne +67
+  +38 mov rdi,rbx
+  +41 mov esi,r14d
+  +44 mov rdx,r15
+  +47 mov ecx,r13d
+  +50 add rsp,0x10
+  +54 pop rbx
+  +55 pop r13
+  +57 pop r14
+  +59 pop r15
+  +61 pop rbp
+  +62 jmp Shard.PublishOwned
+  +67 mov rdi,QWORD PTR [rbx+0x28]
+  +71 mov QWORD PTR [rbp-0x30],rdi
+  +75 xor eax,eax
+  +77 mov DWORD PTR [rbp-0x24],eax
+  +80 call external
+  +85 mov DWORD PTR [rbp-0x24],0x1
+  +92 mov rdi,rbx
+  +95 mov esi,r14d
+  +98 mov rdx,r15
+  +101 mov ecx,r13d
+  +104 call Shard.PublishOwned
+  +109 nop
+  +110 mov rdi,QWORD PTR [rbp-0x30]
+  +114 call external
+  +119 nop
+  +120 add rsp,0x10
+  +124 pop rbx
+  +125 pop r13
+  +127 pop r14
+  +129 pop r15
+  +131 pop rbp
+  +132 ret
+  +133 push rax
+  +134 cmp DWORD PTR [rbp-0x24],0x0
+  +138 je +149
+  +140 mov rdi,QWORD PTR [rbp-0x30]
+  +144 call external
+  +149 nop
+  +150 add rsp,0x8
+  +154 ret
+Shard.PublishOwned (289 bytes)
+  +0 push rbp
+  +1 push r15
+  +3 push r14
+  +5 push rbx
+  +6 push rax
+  +7 lea rbp,[rsp+0x20]
+  +12 mov rbx,rdx
+  +15 cmp BYTE PTR [rbx+0x26],0x3
+  +19 jne +25
+  +21 or BYTE PTR [rbx+0x27],0x40
+  +25 test BYTE PTR [rbx+0x27],0x40
+  +29 je +43
+  +31 mov edx,0x2
+  +36 cmp BYTE PTR [rbx+0x25],0x0
+  +40 cmove ecx,edx
+  +43 mov BYTE PTR [rbx+0x26],0x0
+  +47 cmp ecx,0x2
+  +50 je +269
+  +56 cmp ecx,0x3
+  +59 je +240
+  +65 cmp ecx,0x1
+  +68 sete r15b
+  +72 movzx r15d,r15b
+  +76 movzx r14d,BYTE PTR [rbx+0x27]
+  +81 test r14b,0x10
+  +85 je +106
+  +87 test r14b,0x20
+  +91 setne dl
+  +94 movzx edx,dl
+  +97 cmp r15d,edx
+  +100 je +277
+  +106 test r14b,0x8
+  +110 je +116
+  +112 inc QWORD PTR [rdi+0x68]
+  +116 mov rdi,QWORD PTR [rdi+0x18]
+  +120 mov rax,QWORD PTR [rbx+0x8]
+  +124 test BYTE PTR [rbx+0x27],0x8
+  +128 sete cl
+  +131 movzx ecx,cl
+  +134 mov r8d,DWORD PTR [rbx+0x10]
+  +138 shl r8,0x20
+  +142 mov esi,esi
+  +144 or r8,rsi
+  +147 lea rsi,[rip+0xe444e]
+  +154 cmp QWORD PTR [rdi],rsi
+  +157 je +173
+  +159 mov rsi,rax
+  +162 mov edx,r15d
+  +165 mov rax,QWORD PTR [rdi]
+  +168 call QWORD PTR [rax+0x30]
+  +171 jmp +184
+  +173 mov rsi,rax
+  +176 mov edx,r15d
+  +179 call external
+  +184 rex movzx edi,BYTE PTR [rbx+0x27]
+  +189 or edi,0x10
+  +192 mov BYTE PTR [rbx+0x27],dil
+  +196 rex movzx edi,BYTE PTR [rbx+0x27]
+  +201 or edi,0x8
+  +204 mov BYTE PTR [rbx+0x27],dil
+  +208 test r15d,r15d
+  +211 je +223
+  +213 rex movzx edi,BYTE PTR [rbx+0x27]
+  +218 or edi,0x20
+  +221 jmp +234
+  +223 rex movzx edi,BYTE PTR [rbx+0x27]
+  +228 and edi,0xdf
+  +234 mov BYTE PTR [rbx+0x27],dil
+  +238 jmp +277
+  +240 movzx r14d,BYTE PTR [rbx+0x27]
+  +245 test r14b,0x10
+  +249 je +277
+  +251 mov rsi,rbx
+  +254 add rsp,0x8
+  +258 pop rbx
+  +259 pop r14
+  +261 pop r15
+  +263 pop rbp
+  +264 jmp Shard.Disarm
+  +269 mov rdx,rbx
+  +272 call Shard.Append_0
+  +277 nop
+  +278 add rsp,0x8
+  +282 pop rbx
+  +283 pop r14
+  +285 pop r15
+  +287 pop rbp
+  +288 ret
+candidate 300ed52aaece05d603fd06d2446f92864017ecaf8c25d0c3ebc3cba097a96944
+Shard.Loop (1687 bytes)
+  +1114 call Shard.Service
+  +1119 mov DWORD PTR [rbp-0x2c],eax
+  +1122 cmp DWORD PTR [rbp-0x2c],0x4
+  +1126 je +1374
+  +1132 mov rdi,QWORD PTR [rbp-0x58]
+  +1136 mov edi,DWORD PTR [rdi+0x14]
+  +1139 mov rsi,QWORD PTR [rbp-0x58]
+  +1143 cmp edi,DWORD PTR [rsi+0x18]
+  +1146 jne +1298
+  +1152 mov rdi,QWORD PTR [rbp-0x50]
+  +1156 cmp QWORD PTR [rdi+0x30],0x0
+  +1161 jne +1213
+  +1163 mov rsi,QWORD PTR [rbp-0x58]
+  +1167 mov rsi,QWORD PTR [rsi]
+  +1170 test rsi,rsi
+  +1173 je +1213
+  +1175 cmp DWORD PTR [rsi+0x8],0x1000
+  +1182 jg +1213
+  +1184 mov rsi,QWORD PTR [rbp-0x58]
+  +1188 mov rsi,QWORD PTR [rsi]
+  +1191 lea rdi,[rdi+0x30]
+  +1195 call external
+  +1200 mov rax,QWORD PTR [rbp-0x58]
+  +1204 xor ecx,ecx
+  +1206 mov QWORD PTR [rax],rcx
+  +1209 mov rdi,QWORD PTR [rbp-0x50]
+  +1213 mov rax,QWORD PTR [rbp-0x58]
+  +1217 cmp QWORD PTR [rax],0x0
+  +1221 je +1275
+  +1223 lea rax,[rip+0xe309a]
+  +1230 cmp QWORD PTR [rax-0x8],0x0
+  +1235 jne +1407
+  +1241 mov rsi,QWORD PTR [rip+0xbdf00]
+  +1248 mov rsi,QWORD PTR [rsi+0x8]
+  +1252 mov rdi,rsi
+  +1255 mov rsi,QWORD PTR [rbp-0x58]
+  +1259 mov rsi,QWORD PTR [rsi]
+  +1262 xor edx,edx
+  +1264 cmp DWORD PTR [rdi],edi
+  +1266 call external
+  +1271 mov rdi,QWORD PTR [rbp-0x50]
+  +1275 mov rsi,QWORD PTR [rbp-0x58]
+  +1279 xor edx,edx
+  +1281 mov QWORD PTR [rsi],rdx
+  +1284 mov rsi,QWORD PTR [rbp-0x58]
+  +1288 mov DWORD PTR [rsi+0x18],edx
+  +1291 mov rsi,QWORD PTR [rbp-0x58]
+  +1295 mov DWORD PTR [rsi+0x14],edx
+  +1298 mov rdi,QWORD PTR [rbp-0x50]
+  +1302 cmp BYTE PTR [rdi+0xa0],0x0
+  +1309 jne +1348
+  +1311 cmp DWORD PTR [rbp-0x2c],0x0
+  +1315 jne +1348
+  +1317 mov rsi,QWORD PTR [rbp-0x58]
+  +1321 rex movzx esi,BYTE PTR [rsi+0x27]
+  +1326 test sil,0x10
+  +1330 je +1348
+  +1332 test sil,0x20
+  +1336 jne +1348
+  +1338 test sil,0x40
+  +1342 je +178
+  +1348 mov rdi,QWORD PTR [rbp-0x60]
+  +1352 mov esi,DWORD PTR [rbp-0x28]
+  +1355 mov rdx,QWORD PTR [rbp-0x58]
+  +1359 mov ecx,DWORD PTR [rbp-0x2c]
+  +1362 cmp DWORD PTR [rdi],edi
+  +1364 call Shard.Publish
+  +1369 jmp +178
+Shard.Publish (155 bytes)
+  +0 push rbp
+  +1 push r15
+  +3 push r14
+  +5 push r13
+  +7 push rbx
+  +8 sub rsp,0x10
+  +12 lea rbp,[rsp+0x30]
+  +17 mov rbx,rdi
+  +20 mov r14d,esi
+  +23 mov r15,rdx
+  +26 mov r13d,ecx
+  +29 cmp BYTE PTR [rbx+0xa0],0x0
+  +36 jne +67
+  +38 mov rdi,rbx
+  +41 mov esi,r14d
+  +44 mov rdx,r15
+  +47 mov ecx,r13d
+  +50 add rsp,0x10
+  +54 pop rbx
+  +55 pop r13
+  +57 pop r14
+  +59 pop r15
+  +61 pop rbp
+  +62 jmp Shard.PublishOwned
+  +67 mov rdi,QWORD PTR [rbx+0x28]
+  +71 mov QWORD PTR [rbp-0x30],rdi
+  +75 xor eax,eax
+  +77 mov DWORD PTR [rbp-0x24],eax
+  +80 call external
+  +85 mov DWORD PTR [rbp-0x24],0x1
+  +92 mov rdi,rbx
+  +95 mov esi,r14d
+  +98 mov rdx,r15
+  +101 mov ecx,r13d
+  +104 call Shard.PublishOwned
+  +109 nop
+  +110 mov rdi,QWORD PTR [rbp-0x30]
+  +114 call external
+  +119 nop
+  +120 add rsp,0x10
+  +124 pop rbx
+  +125 pop r13
+  +127 pop r14
+  +129 pop r15
+  +131 pop rbp
+  +132 ret
+  +133 push rax
+  +134 cmp DWORD PTR [rbp-0x24],0x0
+  +138 je +149
+  +140 mov rdi,QWORD PTR [rbp-0x30]
+  +144 call external
+  +149 nop
+  +150 add rsp,0x8
+  +154 ret
+Shard.PublishOwned (289 bytes)
+  +0 push rbp
+  +1 push r15
+  +3 push r14
+  +5 push rbx
+  +6 push rax
+  +7 lea rbp,[rsp+0x20]
+  +12 mov rbx,rdx
+  +15 cmp BYTE PTR [rbx+0x26],0x3
+  +19 jne +25
+  +21 or BYTE PTR [rbx+0x27],0x40
+  +25 test BYTE PTR [rbx+0x27],0x40
+  +29 je +43
+  +31 mov edx,0x2
+  +36 cmp BYTE PTR [rbx+0x25],0x0
+  +40 cmove ecx,edx
+  +43 mov BYTE PTR [rbx+0x26],0x0
+  +47 cmp ecx,0x2
+  +50 je +269
+  +56 cmp ecx,0x3
+  +59 je +240
+  +65 cmp ecx,0x1
+  +68 sete r15b
+  +72 movzx r15d,r15b
+  +76 movzx r14d,BYTE PTR [rbx+0x27]
+  +81 test r14b,0x10
+  +85 je +106
+  +87 test r14b,0x20
+  +91 setne dl
+  +94 movzx edx,dl
+  +97 cmp r15d,edx
+  +100 je +277
+  +106 test r14b,0x8
+  +110 je +116
+  +112 inc QWORD PTR [rdi+0x68]
+  +116 mov rdi,QWORD PTR [rdi+0x18]
+  +120 mov rax,QWORD PTR [rbx+0x8]
+  +124 test BYTE PTR [rbx+0x27],0x8
+  +128 sete cl
+  +131 movzx ecx,cl
+  +134 mov r8d,DWORD PTR [rbx+0x10]
+  +138 shl r8,0x20
+  +142 mov esi,esi
+  +144 or r8,rsi
+  +147 lea rsi,[rip+0xe444e]
+  +154 cmp QWORD PTR [rdi],rsi
+  +157 je +173
+  +159 mov rsi,rax
+  +162 mov edx,r15d
+  +165 mov rax,QWORD PTR [rdi]
+  +168 call QWORD PTR [rax+0x30]
+  +171 jmp +184
+  +173 mov rsi,rax
+  +176 mov edx,r15d
+  +179 call external
+  +184 rex movzx edi,BYTE PTR [rbx+0x27]
+  +189 or edi,0x10
+  +192 mov BYTE PTR [rbx+0x27],dil
+  +196 rex movzx edi,BYTE PTR [rbx+0x27]
+  +201 or edi,0x8
+  +204 mov BYTE PTR [rbx+0x27],dil
+  +208 test r15d,r15d
+  +211 je +223
+  +213 rex movzx edi,BYTE PTR [rbx+0x27]
+  +218 or edi,0x20
+  +221 jmp +234
+  +223 rex movzx edi,BYTE PTR [rbx+0x27]
+  +228 and edi,0xdf
+  +234 mov BYTE PTR [rbx+0x27],dil
+  +238 jmp +277
+  +240 movzx r14d,BYTE PTR [rbx+0x27]
+  +245 test r14b,0x10
+  +249 je +277
+  +251 mov rsi,rbx
+  +254 add rsp,0x8
+  +258 pop rbx
+  +259 pop r14
+  +261 pop r15
+  +263 pop rbp
+  +264 jmp Shard.Disarm
+  +269 mov rdx,rbx
+  +272 call Shard.Append_0
+  +277 nop
+  +278 add rsp,0x8
+  +282 pop rbx
+  +283 pop r14
+  +285 pop r15
+  +287 pop rbp
+  +288 ret

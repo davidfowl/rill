@@ -8,7 +8,9 @@ import assert from 'node:assert/strict'
 
 const [stage,dir]=process.argv.slice(2)
 const manifest=readFileSync(join(dir,'manifest.txt'),'utf8')
-assert.match(manifest,/study=dequeue /)
+assert.match(manifest,/study=(dequeue|readwait) /)
+const readwait=manifest.includes('study=readwait ')
+const include=readwait ? /^Shard\.(Loop|Publish|PublishOwned)$/ : /^Shard\.(Loop|Take|Pop|PopShared|UnlinkFirst)$/
 assert.match(manifest,/rid=linux-x64 /)
 const run=(program,...args)=>execFileSync(program,args,{encoding:'utf8',maxBuffer:16*1024*1024})
 const method=/^([0-9a-f]+) ([0-9a-f]+) t Rill_Rill_Server_2_(Shard|Slots)<RillAot_MatchedProtocol__RillAot_MatchedState>__(\w+)$/gm
@@ -21,10 +23,10 @@ for(const profile of ['baseline','candidate']){
   for(const [,address,size,type,name] of run('nm','-S',exe+'.dbg').matchAll(method)){
     symbols.set(parseInt(address,16),{name:type+'.'+name,size:parseInt(size,16)})
   }
-  // Include just the dequeue functions and the part of Loop leading
-  // into the matched Service call. The two paths also contain cold code.
+  // Use the call to Service as a common boundary. Dequeue precedes it
+  // and publication follows it. Include cold code in the helper bodies.
   for(const [start,{name,size}] of symbols){
-    if(!/^Shard\.(Loop|Take|Pop|PopShared|UnlinkFirst)$/.test(name)) continue
+    if(!include.test(name)) continue
     const asm=run('objdump','-d','-Mintel','--no-show-raw-insn','--start-address='+start,
       '--stop-address='+(start+size),exe)
     const body=[]
@@ -38,11 +40,18 @@ for(const profile of ['baseline','candidate']){
     }
     let first=0, last=body.length
     if(name==='Shard.Loop'){
-      const pop=body.findIndex(l=>l.endsWith('call Shard.Pop') || l.endsWith('call Shard.PopShared'))
       const service=body.findIndex(l=>l.endsWith('call Shard.Service'))
-      assert.ok(pop>=0 && service>pop,'Inspect changed compiler output before selecting the loop range')
-      first=Math.max(0,pop-25)
-      last=service+1
+      if(readwait){
+        const publish=body.findIndex(l=>l.endsWith('call Shard.Publish'))
+        assert.ok(service>=0 && publish>service,'Inspect the changed publication path')
+        first=service
+        last=publish+2
+      } else {
+        const pop=body.findIndex(l=>l.endsWith('call Shard.Pop') || l.endsWith('call Shard.PopShared'))
+        assert.ok(pop>=0 && service>pop,'Inspect changed compiler output before selecting the loop range')
+        first=Math.max(0,pop-25)
+        last=service+1
+      }
     }
     console.log(name+' ('+size+' bytes)\n'+body.slice(first,last).join('\n'))
   }

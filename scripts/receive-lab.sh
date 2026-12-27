@@ -48,7 +48,7 @@ elif [[ $study == dequeue ]]; then
   version=archived
 elif [[ $study == readwait ]]; then
   base=ad150d0e099c6f17a07014289cc0e0a67e2a7bb3
-  version=working
+  version=archived
 elif [[ -z $version ]]; then
   if [[ $layout == paired ]]; then version=scratch; else version=working; fi
 fi
@@ -60,6 +60,7 @@ case $version in
       turn) revision=50f051f548985eafa6b03dadaa89e5eb55cfbc63 ;;
       write) revision=bf6683c3f658d77adc56f6f4f36fc75f55159ae7 ;;
       dequeue) revision=283c91c0a6b219d2a6bc825befab6a6856549bda ;;
+      readwait) revision=d98d7cfddca0d1cbb7ad80662b96e7a2626d034c ;;
       *) exit 1 ;;
     esac ;;
   scratch) revision=3b25bd18c31e10526d4fc0677e27caa284812a1e ;;
@@ -135,7 +136,7 @@ elif [[ $layout == isolated ]]; then
   client=$a,$b
   export RILL_SERVER_CPUS=$c,$d RILL_WS_SENDER_CPUS=$client
 fi
-unset RILL_WS_READ_PROBES RILL_WS_REPLICA_CPUS
+unset RILL_WS_READ_PROBES RILL_WS_REPLICA_CPUS RILL_WS_PACED_WARMUP
 {
   echo "baseline=$base candidate=$revision version=$version harness=$(git rev-parse HEAD) cpus=$cpus layout=$layout rounds=$rounds warm=$warm seconds=4 policy=SCHED_${policy^^}"
   echo "study=$study client=$client server=$RILL_SERVER_CPUS workers=$workers"

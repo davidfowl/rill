@@ -245,16 +245,7 @@ public sealed partial class Server<TProtocol, TState>
                         c.Release();
                     }
                     // Publication must be last: the slot may be serviced and reused immediately.
-                    if (Protocols)
-                    {
-                        // A private dequeue already set Dispatch to Idle. An unchanged
-                        // read watch needs no publication unless the timer callback
-                        // budget left a wake to requeue. Never bypass the thief gate.
-                        if (!canSteal && status == Outcome.Read && c.Armed && !c.WatchingWrite && !c.TimerReady)
-                            continue;
-                        home.Publish(id, ref c, status);
-                        continue;
-                    }
+                    if (Protocols) { home.Publish(id, ref c, status); continue; }
                     if (status == Outcome.Runnable) home.Push(id);
                     else
                     {
