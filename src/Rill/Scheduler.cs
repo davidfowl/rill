@@ -22,7 +22,7 @@ public sealed partial class Server<TProtocol, TState>
         readonly bool canSteal, adaptive;
         readonly object gate = new();
         int first, last;
-        byte[]? scratch;
+        byte[]? spare;
         internal readonly Timers Timers;
         readonly ConcurrentQueue<int>? admissions;
         int count;
@@ -231,7 +231,11 @@ public sealed partial class Server<TProtocol, TState>
                     try { status = Service(ref c, ref entry.ProtocolState, id, home); }
                     catch { Interlocked.Increment(ref server.faults); status = Outcome.Closed; }
                     if (status == Outcome.Closed) { server.Drop(id); continue; }
-                    c.FinishInput(ref scratch);
+                    if (c.Start == c.End)
+                    {
+                        if (spare == null && c.Input is { Length: <= 4096 }) { spare = c.Input; c.Input = null; }
+                        c.Release();
+                    }
                     // Publication must be last: the slot may be serviced and reused immediately.
                     if (Protocols) { home.Publish(id, ref c, status); continue; }
                     if (status == Outcome.Runnable) home.Push(id);
@@ -246,7 +250,7 @@ public sealed partial class Server<TProtocol, TState>
                 }
             }
             catch (Exception ex) { server.Fail(ex); }
-            finally { if (scratch != null) { ArrayPool<byte>.Shared.Return(scratch); scratch = null; } }
+            finally { if (spare != null) { ArrayPool<byte>.Shared.Return(spare); spare = null; } }
         }
     }
 }

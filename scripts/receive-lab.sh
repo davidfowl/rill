@@ -25,14 +25,29 @@ if [[ -e $out ]]; then out=$(mktemp -d "$root/artifacts/receive.XXXXXXXX"); fi
 mkdir -p "$out"
 echo "Data in $out"
 base=23095c30b8f69016d5724eebe095b8a7e2e285c0
+# The handoff experiment stays available without complicating the runtime.
+# The six-transport comparison defaults to the source being developed.
+version=${RILL_RX_VERSION:-}
+if [[ -z $version ]]; then
+  if [[ $layout == paired ]]; then version=scratch; else version=working; fi
+fi
+case $version in
+  working) revision=$(git rev-parse HEAD) ;;
+  scratch) revision=3b25bd18c31e10526d4fc0677e27caa284812a1e ;;
+  *) echo "Expected RILL_RX_VERSION=working or scratch" >&2; exit 1 ;;
+esac
 stage=$(mktemp -d "$root/artifacts/hosts.XXXXXXXX")
+if [[ $version == scratch ]]; then
+  mkdir "$stage/candidate"
+  git archive "$revision" Directory.Build.props global.json src samples benchmarks | tar -x -C "$stage/candidate"
+fi
 if [[ $layout == paired ]]; then
   mkdir "$stage/baseline"
   git archive "$base" Directory.Build.props global.json src samples benchmarks | tar -x -C "$stage/baseline"
 fi
 for name in "${builds[@]}"; do
   src=$root
-  if [[ $name == baseline ]]; then src=$stage/baseline; fi
+  if [[ $name == baseline || $version == scratch ]]; then src=$stage/$name; fi
   dst=$stage/$name/artifacts/peers
   (cd "$src" && dotnet publish benchmarks/peers/RillAot -c Release -r linux-x64 -m:1 \
     -p:CppCompilerAndLinker=gcc -p:UseSharedCompilation=false -p:OptimizationPreference=Speed \
@@ -52,7 +67,7 @@ if [[ $layout == paired ]]; then
 fi
 unset RILL_WS_READ_PROBES RILL_WS_REPLICA_CPUS
 {
-  echo "baseline=$base candidate=$(git rev-parse HEAD) cpus=$cpus layout=$layout rounds=$rounds warm=$warm seconds=4 policy=SCHED_${policy^^}"
+  echo "baseline=$base candidate=$revision version=$version harness=$(git rev-parse HEAD) cpus=$cpus layout=$layout rounds=$rounds warm=$warm seconds=4 policy=SCHED_${policy^^}"
   uname -srmo
   lscpu -e=CPU,CORE,SOCKET,CACHE
   if [[ -r /sys/fs/cgroup/cpu.max ]]; then cat /sys/fs/cgroup/cpu.max; fi

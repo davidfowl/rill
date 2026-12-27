@@ -7,11 +7,6 @@ on:
         type: choice
         options: [paired, shared]
         default: paired
-  push:
-    branches: [bench/receive, bench/transports]
-    paths:
-      - scripts/receive-lab.sh
-      - src/Rill/**
 
 permissions:
   contents: read
@@ -21,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      LAYOUT: ${{ inputs.layout || (github.ref_name == 'bench/transports' && 'shared') || 'paired' }}
+      LAYOUT: ${{ inputs.layout }}
     steps:
       - uses: actions/checkout@v4
         with:

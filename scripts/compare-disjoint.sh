@@ -87,3 +87,4 @@ PY
   done
 done
 cat "$out/lifetime.csv" "$out/threads.csv" "$out/tcp.csv"
+node scripts/disjoint-report.mjs "$out"

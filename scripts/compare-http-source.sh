@@ -60,3 +60,4 @@ for run in 1 2 3; do
     sed "s/^/$placement,$offset,/" "$out/row" | tee -a "$out/network.csv"
   done
 done
+node scripts/http-source-report.mjs "$out"

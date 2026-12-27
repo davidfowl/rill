@@ -13,8 +13,9 @@ function report(files) {
   const shared = files['manifest.txt'].includes('layout=shared')
   const rounds = Number(files['manifest.txt'].match(/rounds=(\d+)/)[1])
   const warm = Number(files['manifest.txt'].match(/warm=(\d+)/)[1])
+  const working = files['manifest.txt'].includes('version=working')
   const profiles = shared ? ['candidate','tokio','cpp','libuv','netty','kestrel'] : ['baseline','candidate','tokio','cpp']
-  const names = {baseline:'Rill before', candidate:'Rill scratch', tokio:'Tokio', cpp:'C++ epoll',
+  const names = {baseline:'Rill before', candidate:working?'Rill':'Rill scratch', tokio:'Tokio', cpp:'C++ epoll',
                  libuv:'libuv', netty:'Netty', kestrel:'Kestrel'}
   function check(value,context) { if (!value) throw Error('Bad or missing '+context) }
   function csv(file) {
@@ -77,8 +78,8 @@ function report(files) {
     'Each cell is the median over '+rounds+' trials on a single Linux runner. Ranges span every trial. '+
     'Each trial has '+warm+' seconds of warm-up and four measured seconds. '+
     (shared?'The client and each server share four logical CPUs under SCHED_OTHER. Workers use their native scheduling.':
-      'Four client and server pairs share four logical CPUs under SCHED_BATCH. Each pair is pinned to one CPU.')+'',
-    '', 'Each server uses the same compiled application protocol. Rill uses speed-optimized Native AOT, Server GC, worker reply reuse, a timing wheel and readiness batching. The lifetime counters are enabled in both Rill builds for the paired study.','']
+      'Four client and server pairs share four logical CPUs under SCHED_BATCH. Each pair is pinned to one CPU.'),
+    '', 'Each server uses the same compiled application protocol. Rill uses speed-optimized Native AOT, Server GC, worker reply reuse, a timing wheel and readiness batching. Shutdown counters are enabled on Rill.','']
   const row = (...cells)=>out.push('| '+cells.join(' | ')+' |')
   function stat(a,key,places=2,span=false) {
     const values=a.map(t=>typeof key==='function'?key(t):t[key]).sort((x,y)=>x-y)
@@ -109,7 +110,7 @@ function report(files) {
   }
   out.push('## 300K scheduled WebSocket updates/s','',
     'Throughput counts replies verified before the four-second deadline. CPU and latency include all 1.2 million arrivals, including catch-up after that deadline. The last two percentages count arrivals at least 500 µs late.','')
-  row('Server','On-time window k/s','Server µs','Client µs','Send p99 µs','Dispatch delay p99 ms','Scheduled p99 ms','Scheduled range ms','Late at dispatch','Late at verification')
+  row('Server','Verified in 4 s, k/s','Server µs','Client µs','Send p99 µs','Dispatch delay p99 ms','Scheduled p99 ms','Scheduled range ms','Late at dispatch','Late at verification')
   row('---',...Array(9).fill('---:'))
   for (const id of profiles) {
     const a=group(pressure,id,t=>t.rate===300000)

@@ -1,0 +1,12 @@
+revision=c99e1caa26dfc97181c61f784e01c8b0b696daec cpus=0,1,2,3 rounds=2 warm=2 seconds=4 policy=SCHED_OTHER processors=4
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+10.0.405
+95c0a0804533648a082c7f6d9cf9f40147c908ad4a6c27515db0489c4d1d0dff  artifacts/peers/librill_wire.so
+d1f88b4e56cc9af82f4ae381c3d629dddca7d52f8812671e25786cb13a3daa77  artifacts/peers/aot-speed/RillAot
+d1ad3afac70578462075f277feac667dbfe33aa7a1d9e55b2ea634ce8fe96bba  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+d913d412c2ad754a34d8cd6436c28482a566c9559e690ece92b7a527ffb1c1ff  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.dll

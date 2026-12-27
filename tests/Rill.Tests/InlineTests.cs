@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using Lab;
@@ -137,74 +136,8 @@ static class InlineTests
         Require(server.Stats is { Accepted: 2, Faults: 3 } && server.Failure == null);
     }
 
-    static void TestScratch()
-    {
-        var c = new Connection(-1, 0);
-        var other = new Connection(-1, 0);
-        byte[]? first = null, second = null;
-        try
-        {
-            // A complete request leaves the array on its worker.
-            "abcd"u8.CopyTo(c.Tail(4, ref first));
-            c.Start = c.End = 4;
-            c.FinishInput(ref first);
-            Require(first != null && c.Input == null && c.Start == 0 && c.End == 0);
-
-            // A partial header needs compaction, then a handoff to the slot.
-            var original = first;
-            "ab$5"u8.CopyTo(c.Tail(4, ref first));
-            c.Start = 2;
-            c.End = 4;
-            var rest = c.Tail(4, ref first);
-            Require(rest.Length == 2 && c.Start == 0 && c.End == 2 && first == original);
-            rest[0] = (byte)'\r';
-            c.End++;
-            c.FinishInput(ref first);
-            Require(first == null && c.Input == original);
-
-            // The first worker services another socket. The second has a
-            // scratch array of its own and steals the incomplete request.
-            other.Tail(4, ref first).Fill(42);
-            other.FinishInput(ref first);
-            other.Tail(4, ref second).Fill(7);
-            other.FinishInput(ref second);
-            Require(first != null && second != null && first != second && c.Input != first && c.Input != second);
-            var spare = second;
-            c.Tail(4, ref second)[0] = (byte)'\n';
-            c.End++;
-            Require(c.Input.AsSpan(0, 4).SequenceEqual("$5\r\n"u8) && c.Tail(4, ref second).IsEmpty);
-            c.Start = c.End;
-            c.FinishInput(ref second);
-            Require(c.Input == null && second == spare);
-
-            // Force growth from worker storage, then from slot storage.
-            int size = first!.Length;
-            int limit = 3 * size;
-            c.Tail(limit, ref first).Fill(11);
-            c.End = size;
-            var tail = c.Tail(limit, ref first);
-            Require(tail.Length == size && first == null && c.Input != null);
-            tail.Fill(12);
-            c.End += tail.Length;
-            c.FinishInput(ref first);
-            tail = c.Tail(limit, ref second);
-            Require(tail.Length == size && second == spare);
-            Require(c.Input.AsSpan(0, size).IndexOfAnyExcept((byte)11) == -1);
-            Require(c.Input.AsSpan(size, size).IndexOfAnyExcept((byte)12) == -1);
-            c.End = limit;
-            Require(c.Tail(limit, ref second).IsEmpty);
-        }
-        finally
-        {
-            c.Release();
-            if (first != null) ArrayPool<byte>.Shared.Return(first);
-            if (second != null) ArrayPool<byte>.Shared.Return(second);
-        }
-    }
-
     public static void Run()
     {
-        TestScratch();
         TestFaults();
         Span<byte> messages = stackalloc byte[16];
         for (int i = 0; i < 4; i++) BinaryPrimitives.WriteInt32BigEndian(messages[(4 * i)..], i + 1);

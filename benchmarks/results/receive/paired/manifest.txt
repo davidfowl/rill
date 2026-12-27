@@ -1,0 +1,19 @@
+baseline=23095c30b8f69016d5724eebe095b8a7e2e285c0 candidate=3b25bd18c31e10526d4fc0677e27caa284812a1e cpus=0,1,2,3 rounds=4 warm=2 seconds=4 policy=SCHED_BATCH
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+10.0.405
+rustc 1.100.1 (20ddd0171 2026-11-25)
+15.2.0
+95c0a0804533648a082c7f6d9cf9f40147c908ad4a6c27515db0489c4d1d0dff  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+49913ec11a48dc15b3f56989a4d33c3660f39586244c019ffa4fefd063540912  artifacts/peers/cpp-matched
+76f0a17dcf734d3f481462a18d66ff504633b2ed04b65d6b87f8931b867861b2  artifacts/peers/rust/release/tokio-matched
+935b65d632d1b081cc71c6c487a4e79e293f85e65b5f582403850f0e52287a8b  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+5859c51f7d8e2a9ae1dc9842bd76bfd4758bb035ff23a37ebd1407d1e476e113  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.dll
+5e0f6c7459f01b34c9192179877627b2727bfa7ced569d41b25c07b8c91571cc  baseline/artifacts/peers/aot-speed/RillAot
+d97f576e68d420c221738a70384a6231f364e1e0630d6400d4ca8ee128e3ee45  candidate/artifacts/peers/aot-speed/RillAot

@@ -96,7 +96,7 @@ public sealed partial class Server<TProtocol, TState>
                 if (c.Start != c.End)
                 {
                     int available = c.End - c.Start;
-                    var input = (c.Input ?? scratch).AsSpan(c.Start, available);
+                    var input = c.Input.AsSpan(c.Start, available);
                     int start = c.Start;
                     var readContext = new ConnectionContext(ref c, id, home.Timers, config.MaxResponseBytes, true);
                     TProtocol.OnRead(ref readContext, ref state, input);
@@ -107,7 +107,7 @@ public sealed partial class Server<TProtocol, TState>
                     }
                     if (!c.Pending.IsEmpty) throw new InvalidOperationException("OnRead must consume input before replying.");
                 }
-                Span<byte> tail = c.Tail(config.MaxInputBytes, ref scratch);
+                Span<byte> tail = c.Tail(config.MaxInputBytes, ref spare);
                 if (tail.IsEmpty) return Outcome.Closed;
                 if (!drain && tail.Length > budget) tail = tail[..budget];
                 int read = Native.Read(c.Fd, tail);
