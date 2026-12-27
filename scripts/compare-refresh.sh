@@ -19,7 +19,8 @@ stage=$(mktemp -d "$PWD/artifacts/refresh-build.XXXXXXXX")
 for version in before after; do
   dir=$stage/$version
   mkdir "$dir"
-  git archive "$revision" Directory.Build.props global.json src samples "$app/Rill.Benchmarks.csproj" | tar -x -C "$dir"
+  git archive "$revision" Directory.Build.props global.json src samples \
+    "$app/Rill.Benchmarks.csproj" "$app/BenchmarkTimers.cs" | tar -x -C "$dir"
   # Limit the comparison to the one file under study. Both trees use
   # exactly the same benchmark entry point and compiler options.
   if [[ $version == before ]]; then
