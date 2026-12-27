@@ -32,6 +32,23 @@ The [Tier 1 listing](../benchmarks/results/profile/jit.txt) includes a direct ca
 
 Eight HTTP clients continuously request and verify a 1 MiB body. In the mixed trial four additional clients share the listener. Each schedules a two-byte probe every 4 ms, staggered to offer 1,000 probes per second. A late client keeps its original schedule. Scheduled latency includes backlog and client wake-up delay. RTT starts immediately before sending. Check both before blaming the server for a long tail.
 
+## HTTP throughput and latency under contention
+
+The table compares ordinary buffers with shared snapshots. Rill uses a 64 KiB quantum by default and 512 KiB for the larger turns. The first two measurements cover downloads alone. The last two cover downloads and scheduled probes on the same listener. Each cell is the median of four trials with two workers. Rill uses Server GC.
+
+| HTTP path | Downloads alone, Gbit/s ↑ | CPU µs/download ↓ | Mixed load, Gbit/s ↑ | Small request p99, ms ↓ |
+|---|---:|---:|---:|---:|
+| Rill · default | 51.65 | 321 | 52.26 | 6.43 |
+| Rill · larger turns | **73.03** | **227** | 72.27 | 15.78 |
+| Rill · shared, default turns | 68.61 | 243 | 71.96 | **3.83** |
+| Rill · shared, larger turns | 62.98 | 264 | 67.44 | 7.52 |
+| Tokio · buffer | 68.13 | 243 | **72.80** | 32.50 |
+| Tokio · shared | 59.00 | 282 | 59.58 | 4.51 |
+
+Larger turns raised Rill's median download throughput by **41%** and cut server CPU time per download by **29%**. With competing traffic, scheduled probe p99 rose from 6.43 ms to 15.78 ms. For this reusable object, shared snapshots with the default budget delivered 71.96 Gbit/s under mixed load with a probe p99 of 3.83 ms. Rill keeps the smaller default so a busy connection gives other work a turn sooner.
+
+With ordinary buffers, Rill's throughput with larger turns ranged from 66 to 82 Gbit/s. This overlaps Tokio's range of 58 to 77 Gbit/s. Median process RSS at the end of the download trials was 34.20 MiB for Rill with larger turns and 2.71 MiB for Tokio with ordinary buffers.
+
 [Read the four-round tables, ranges and latency tails](../benchmarks/results/paths/summary.md). The cache and WebSocket controls also include a separately built 0.4 server. These are short loopback trials on a shared four-CPU allocation with AMD EPYC 9V74 processors, Linux x64 and .NET 10.0.16. Rates are application payload throughput. They do not predict NIC performance, TLS overhead or sustained capacity on a dedicated host.
 
 ## Did the extra write representation slow the cache?
