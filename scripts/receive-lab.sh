@@ -6,15 +6,31 @@ cd "$(dirname "$0")/.."
 root=$PWD
 relative=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
 app=$root/$relative
+layout=${LAYOUT:-paired}
+case $layout in
+  paired)
+    builds=(baseline candidate)
+    profiles=(baseline candidate tokio cpp)
+    order=(0 1 3 2)
+    rounds=4 stride=1 warm=2 policy=batch ordering=paired ;;
+  shared)
+    builds=(candidate)
+    profiles=(candidate tokio cpp libuv netty kestrel)
+    order=(0 1 5 2 4 3)
+    rounds=3 stride=2 warm=4 policy=other ordering=shuffle ;;
+  *) echo "Expected LAYOUT=paired or shared" >&2; exit 1 ;;
+esac
 out=$root/artifacts/receive
 if [[ -e $out ]]; then out=$(mktemp -d "$root/artifacts/receive.XXXXXXXX"); fi
 mkdir -p "$out"
 echo "Data in $out"
 base=23095c30b8f69016d5724eebe095b8a7e2e285c0
 stage=$(mktemp -d "$root/artifacts/hosts.XXXXXXXX")
-mkdir "$stage/baseline"
-git archive "$base" Directory.Build.props global.json src samples benchmarks | tar -x -C "$stage/baseline"
-for name in baseline candidate; do
+if [[ $layout == paired ]]; then
+  mkdir "$stage/baseline"
+  git archive "$base" Directory.Build.props global.json src samples benchmarks | tar -x -C "$stage/baseline"
+fi
+for name in "${builds[@]}"; do
   src=$root
   if [[ $name == baseline ]]; then src=$stage/baseline; fi
   dst=$stage/$name/artifacts/peers
@@ -29,11 +45,14 @@ done
 cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:4])))')}
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]] || { echo "Need four allowed logical CPUs" >&2; exit 1; }
 export RILL_GC=server RILL_GC_REPORT=1 RILL_GROUP_SLOTS=0 RILL_AOT_FINISH_BATCH=1
-export RILL_WS_IDLE_MS=3000 RILL_WS_ORDER=paired RILL_WS_COMPLETIONS=fifo
-export RILL_SERVER_CPUS=$cpus RILL_WS_WORKER_CPUS=$cpus RILL_NET_CPUS=$cpus RILL_WS_SENDER_CPUS=$cpus
+export RILL_WS_IDLE_MS=3000 RILL_WS_ORDER=$ordering RILL_WS_COMPLETIONS=fifo RILL_SERVER_CPUS=$cpus
+unset RILL_WS_WORKER_CPUS RILL_WS_SENDER_CPUS RILL_NET_CPUS
+if [[ $layout == paired ]]; then
+  export RILL_WS_WORKER_CPUS=$cpus RILL_NET_CPUS=$cpus RILL_WS_SENDER_CPUS=$cpus
+fi
 unset RILL_WS_READ_PROBES RILL_WS_REPLICA_CPUS
 {
-  echo "baseline=$base candidate=$(git rev-parse HEAD) cpus=$cpus rounds=4 warm=2 seconds=4 policy=SCHED_BATCH"
+  echo "baseline=$base candidate=$(git rev-parse HEAD) cpus=$cpus layout=$layout rounds=$rounds warm=$warm seconds=4 policy=SCHED_${policy^^}"
   uname -srmo
   lscpu -e=CPU,CORE,SOCKET,CACHE
   if [[ -r /sys/fs/cgroup/cpu.max ]]; then cat /sys/fs/cgroup/cpu.max; fi
@@ -42,23 +61,27 @@ unset RILL_WS_READ_PROBES RILL_WS_REPLICA_CPUS
   g++ -dumpfullversion
   sha256sum artifacts/peers/{librill_wire.so,http.bin,redis.bin,cpp-matched,rust/release/tokio-matched} \
     "$relative" benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.dll
-  (cd "$stage" && sha256sum {baseline,candidate}/artifacts/peers/aot-speed/RillAot)
+  for name in "${builds[@]}"; do (cd "$stage" && sha256sum "$name/artifacts/peers/aot-speed/RillAot"); done
+  if [[ $layout == shared ]]; then
+    java -version 2>&1
+    pkg-config --modversion libuv
+    sha256sum artifacts/peers/{uv-matched,libnetty_wire.so,netty/Matched*.class} \
+      benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll
+  fi
 } | tee "$out/manifest.txt"
 for kind in pressure network resident; do
   echo "profile,$(dotnet "$app" "$kind" header)" | tee "$out/$kind.csv"
 done
 echo "profile,run,mode,finish,turns,polls,events,repeats" > "$out/lifetime.csv"
 
-# A balanced order. Each profile occupies each position and follows every
-# other profile once within the four rounds of each workload.
-profiles=(baseline candidate tokio cpp)
-order=(0 1 3 2)
+# The paired study balances all four positions and predecessors. The
+# six-peer screen takes three alternating rows of a six-row rotation.
 works=(saturated fixed http redis idle)
-for ((r=1;r<=4;r++)); do
+for ((r=1;r<=rounds;r++)); do
   for ((w=0;w<5;w++)); do
     mode=${works[(r+w-1)%5]}
     for pos in "${order[@]}"; do
-      name=${profiles[(r-1+pos)%4]}
+      name=${profiles[((r-1)*stride+pos)%${#profiles[@]}]}
       engine=match-$name
       dir=$root
       if [[ $name == baseline || $name == candidate ]]; then
@@ -70,21 +93,22 @@ for ((r=1;r<=4;r++)); do
           rate=0
           if [[ $mode == fixed ]]; then rate=300000; fi
           file=pressure
-          args=(pressure "$engine" 4096 4 2 "$r" 4 4 16 1 buffer "$rate") ;;
+          args=(pressure "$engine" 4096 4 "$warm" "$r" 4 4 16 1 buffer "$rate") ;;
         http|redis)
           file=network
-          args=(network "$engine" "$mode" 4 4 2 "$r") ;;
+          args=(network "$engine" "$mode" 4 4 "$warm" "$r") ;;
         idle)
           file=resident
           args=(runtime "$engine" resident-timed 4 1 1 "$r") ;;
       esac
       echo "Trial $r $mode $name"
       log=$out/$r-$mode-$name.log
-      if ! (cd "$dir" && chrt --batch 0 taskset -c "$cpus" dotnet "$app" "${args[@]}" 2>"$log") \
+      if ! (cd "$dir" && chrt --"$policy" 0 taskset -c "$cpus" dotnet "$app" "${args[@]}" 2>"$log") \
           | sed "s/^/$name,/" | tee -a "$out/$file.csv"; then
         cat "$log" >&2
         exit 1
       fi
+      if [[ $engine == match-kestrel ]]; then grep -q '^kestrel GC=server ' "$log"; fi
       if [[ $engine == match-aot-speed-wheel ]]; then
         grep -q '^RillAot GC=server ' "$log"
         grep -q '^READY,1,' "$log"
@@ -98,3 +122,5 @@ done
 DOTNET_gcServer=1 RILL_API=inline-timed RILL_ALLOCATION_PROBES=1 dotnet "$app" allocations 1 \
   2> "$out/intervals.txt" | tee "$out/allocations.csv"
 cat "$out/intervals.txt"
+node scripts/receive-report.mjs "$out"
+cat "$out/summary.md"

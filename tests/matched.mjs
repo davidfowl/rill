@@ -248,7 +248,7 @@ if (process.argv.includes('--shared')) {
     const t = Object.fromEntries(keys.map((key,i)=>[key,fields[i]]))
     assert.equal(t.engine,name)
     assert.equal(+t.updates,80000)
-    assert.equal(+t.expired,2)
+    assert.equal(+t.expired,1) // one silent connection per 1,024
     assert.ok(+t.least>0 && +t.cpu_s>0 && +t.client_cores>0 && +t.rss_after_MiB>0)
     console.log('Verified '+name+' deadlines, both CPU clocks and 80,000 updates')
   }

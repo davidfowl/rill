@@ -1,0 +1,140 @@
+// node scripts/receive-report.mjs <results-directory>
+import {readFileSync, writeFileSync} from 'node:fs'
+import {join} from 'node:path'
+
+const dir = process.argv[2] ?? 'artifacts/receive'
+const files = {}
+for (const file of ['manifest.txt','network.csv','pressure.csv','resident.csv','lifetime.csv']) {
+  files[file] = readFileSync(join(dir,file),'utf8')
+}
+writeFileSync(join(dir,'summary.md'),report(files))
+
+function report(files) {
+  const shared = files['manifest.txt'].includes('layout=shared')
+  const rounds = Number(files['manifest.txt'].match(/rounds=(\d+)/)[1])
+  const warm = Number(files['manifest.txt'].match(/warm=(\d+)/)[1])
+  const profiles = shared ? ['candidate','tokio','cpp','libuv','netty','kestrel'] : ['baseline','candidate','tokio','cpp']
+  const names = {baseline:'Rill before', candidate:'Rill scratch', tokio:'Tokio', cpp:'C++ epoll',
+                 libuv:'libuv', netty:'Netty', kestrel:'Kestrel'}
+  function check(value,context) { if (!value) throw Error('Bad or missing '+context) }
+  function csv(file) {
+    const [header,...lines] = files[file+'.csv'].trim().split('\n')
+    const fields = header.split(',')
+    return lines.map(line=>{
+      const row = line.split(',')
+      check(row.length===fields.length, file+' columns')
+      return Object.fromEntries(fields.map((f,i)=>[f,row[i]==='' ? null : isFinite(+row[i]) ? +row[i] : row[i]]))
+    })
+  }
+  const pressure = csv('pressure'), network = csv('network'), idle = csv('resident'), loops = csv('lifetime')
+  const n = profiles.length*rounds
+  check(rounds>0 && network.length===2*n && pressure.length===2*n && idle.length===3*n, 'rotation')
+  check(loops.length===(shared?1:2)*rounds*5, 'loop counts')
+  function group(rows,id,filter) {
+    const a = rows.filter(t=>t.profile===id && filter(t))
+    const engine = id==='baseline' || id==='candidate' ? 'match-aot-speed-wheel' : 'match-'+id
+    check(a.length===rounds && a.every((t,i)=>t.run===i+1),id+' round')
+    for (const t of a) {
+      if (rows===loops) {
+        check(t.finish===1 && t.turns>0 && t.polls>0 && t.events>=t.repeats,id+' counters')
+        continue
+      }
+      check(t.workers===4 && (t.engine??t.runtime)===engine,id+' configuration')
+      if (rows===idle) {
+        check(t.idle_ms===300000 && t.rss_KiB>=t.pss_KiB && t.pss_KiB>0 &&
+              t.rss_KiB>=t.private_KiB && t.private_KiB>0, id+' idle')
+        continue
+      }
+      const ws = rows===pressure, ops = ws ? t.updates : t.operations
+      const server = ws ? t.cpu_us_update : t.cpu_us_op
+      const client = ws ? t.client_us_update : t.client_us_op
+      const rate = ws ? t.updates_s : t.ops_s
+      const near = (x,y)=>Math.abs(x-y)<.001
+      check(t.seconds>=3.999 && t.cpu_s>0 && t.cpu_s>=t.server_user_s && t.server_user_s>0 &&
+            t.client_user_s>0 && t.client_cores>0 && t.p99_us>0 && t.p999_us>=t.p99_us, id+' CPU or latency')
+      check(near(rate*t.seconds,ops) && near(server*ops/1e6,t.cpu_s) &&
+            near(client*ops/1e6,t.client_cores*t.seconds), id+' accounting')
+      if (ws) {
+        check(t.clients===4096 && t.senders===4 && t.expired===4 && t.idle_ms===3000 &&
+              t.least>0 && ops>=4092*t.least && ops<=4092*t.most && t.rss_after_MiB>0, id+' sessions')
+        check(t.ordering===(shared?'shuffle':'paired') && t.window===16 && t.refill===1 &&
+              t.masks==='buffer' && t.completions==='fifo' && t.read_probes===0, id+' generator')
+        if (t.rate===0) check(t.pacing==='unpaced',id+' saturation')
+        else check(t.rate===300000 && t.pacing==='fixed' && t.updates===1200000 &&
+              t.verified_by_end>0 && t.dispatch_by_end<=ops && t.verified_by_end<=t.dispatch_by_end &&
+              t.dispatch_by_end-t.verified_by_end<=64 && t.scheduled_p99_us>=Math.max(t.p99_us,t.dispatch_p99_us) &&
+              t.scheduled_miss_500us>=t.dispatch_miss_500us && t.scheduled_miss_500us<=ops, id+' fixed arrivals')
+      } else {
+        const http = t.work==='http'
+        check(t.layout===(shared?'shared':'paired') && t.warm_s===warm && t.clients===(http?8:24) &&
+              t.slowest_client_ops>0 && t.slowest_client_ops*t.clients<=ops && t.fastest_client_ops*t.clients>=ops &&
+              ops%(http?1:16)===0 && near(t.body_gbps,rate*(http?1048576:64)*8e-9) && t.rss_end_MiB>0,id+' network')
+      }
+    }
+    return a
+  }
+  const out = ['# '+(shared?'Shared CPU mask':'Paired workers and senders'),'',
+    'Each cell is the median over '+rounds+' trials on a single Linux runner. Ranges span every trial. '+
+    'Each trial has '+warm+' seconds of warm-up and four measured seconds. '+
+    (shared?'The client and each server share four logical CPUs under SCHED_OTHER. Workers use their native scheduling.':
+      'Four client and server pairs share four logical CPUs under SCHED_BATCH. Each pair is pinned to one CPU.')+'',
+    '', 'Each server uses the same compiled application protocol. Rill uses speed-optimized Native AOT, Server GC, worker reply reuse, a timing wheel and readiness batching. The lifetime counters are enabled in both Rill builds for the paired study.','']
+  const row = (...cells)=>out.push('| '+cells.join(' | ')+' |')
+  function stat(a,key,places=2,span=false) {
+    const values=a.map(t=>typeof key==='function'?key(t):t[key]).sort((x,y)=>x-y)
+    check(values.length && values.every(Number.isFinite),String(key))
+    if (span) return values[0].toFixed(places)+'–'+values.at(-1).toFixed(places)
+    return ((values[Math.floor((values.length-1)/2)]+values[Math.floor(values.length/2)])/2).toFixed(places)
+  }
+  for (const work of ['saturated','http','redis']) {
+    const ws=work==='saturated', http=work==='http', digits=work==='redis'?3:2
+    const label=ws?'Verified k/s':http?'Gbit/s':'M GET/s'
+    const rate=t=>ws?t.updates_s/1000:http?t.body_gbps:t.ops_s/1e6
+    const passes=t=>ws?rate(t)>300 && t.cpu_us_update<4.5 && t.p99_us<500:rate(t)>(http?80:4)
+    out.push('## '+(ws?'Stateful WebSocket saturation':http?'HTTP, 1 MiB bodies':'Redis, pipelines of 16 GETs'),'')
+    row('Server',label,'Range','Passes','Server µs','User µs','Kernel µs','Client µs','p99 µs','p99.9 µs','Progress','Active RSS MiB','Guest steal %')
+    row('---',...Array(12).fill('---:'))
+    for (const id of profiles) {
+      const a=group(ws?pressure:network,id,t=>ws?t.rate===0:t.work===work)
+      const cost=fn=>stat(a,t=>1e6*fn(t)/(ws?t.updates:t.operations),digits)
+      row(names[id],stat(a,rate),stat(a,rate,2,true),a.filter(passes).length+'/'+rounds,
+        cost(t=>t.cpu_s),cost(t=>t.server_user_s),cost(t=>t.cpu_s-t.server_user_s),
+        stat(a,ws?'client_us_update':'client_us_op',digits),stat(a,'p99_us',0),stat(a,'p999_us',0),
+        stat(a,t=>100*(ws?t.least/t.most:t.slowest_client_ops/t.fastest_client_ops),1)+'%',
+        stat(a,ws?'rss_after_MiB':'rss_end_MiB'),a.every(t=>t.vm_steal_pct!=null)?stat(a,'vm_steal_pct'):'—')
+    }
+    out.push('',ws?'Passes require over 300K verified updates/s, under 4.5 µs server CPU/update and under 500 µs p99 from dispatch to verification in the same run. Four silent sessions expire out of 4,096.':
+      http?'Passes require over 80 Gbit/s of verified body bytes with ordinary writes.':'Passes require over 4M verified GETs/s. CPU is per GET. Latency covers the whole pipeline.',
+      '','Progress is the ratio of the slowest to fastest active client or session. Active RSS is sampled after the timed replies.','')
+  }
+  out.push('## 300K scheduled WebSocket updates/s','',
+    'Throughput counts replies verified before the four-second deadline. CPU and latency include all 1.2 million arrivals, including catch-up after that deadline. The last two percentages count arrivals at least 500 µs late.','')
+  row('Server','On-time window k/s','Server µs','Client µs','Send p99 µs','Dispatch delay p99 ms','Scheduled p99 ms','Scheduled range ms','Late at dispatch','Late at verification')
+  row('---',...Array(9).fill('---:'))
+  for (const id of profiles) {
+    const a=group(pressure,id,t=>t.rate===300000)
+    row(names[id],stat(a,t=>t.verified_by_end/4000),stat(a,'cpu_us_update'),stat(a,'client_us_update'),
+        stat(a,'p99_us',0),stat(a,t=>t.dispatch_p99_us/1000,3),stat(a,t=>t.scheduled_p99_us/1000,3),
+        stat(a,t=>t.scheduled_p99_us/1000,3,true),stat(a,t=>100*t.dispatch_miss_500us/t.updates)+'%',
+        stat(a,t=>100*t.scheduled_miss_500us/t.updates)+'%')
+  }
+  out.push('','## Idle WebSockets','',
+    'Linux smaps in MiB after an upgrade and verified update per socket, with a five-minute deadline and 500 ms to settle. Each connection must answer another update before shutdown. The threshold uses total RSS at 4,096 connections.','')
+  row('Server','RSS at 1','RSS at 1,024','RSS at 4,096','Range at 4,096','Under 7 MiB','PSS at 4,096','Private at 4,096')
+  row('---',...Array(7).fill('---:'))
+  for (const id of profiles) {
+    const groups=[1,1024,4096].map(n=>group(idle,id,t=>t.connections===n))
+    const end=groups[2], rss=t=>t.rss_KiB/1024
+    row(names[id],...groups.map(g=>stat(g,rss)),stat(end,rss,2,true),
+        end.filter(t=>rss(t)<7).length+'/'+rounds,stat(end,t=>t.pss_KiB/1024),stat(end,t=>t.private_KiB/1024))
+  }
+  out.push('','## Rill readiness counters','',
+    'Includes admission, warm-up, final protocol checks and shutdown. These counters cover a longer period than the CPU and latency samples.','')
+  row('Workload','Server','Polls per 1,000 turns','Repeated events','Turns')
+  row('---','---','---:','---:','---:')
+  for (const mode of ['saturated','fixed','http','redis','idle']) for (const id of profiles.filter(x=>x==='candidate'||x==='baseline')) {
+    const a=group(loops,id,t=>t.mode===mode)
+    row(mode,names[id],stat(a,t=>1000*t.polls/t.turns),stat(a,'repeats',0),stat(a,'turns',0))
+  }
+  return out.join('\n')+'\n'
+}
