@@ -2,13 +2,21 @@ name: WebSocket CPU placement
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        type: choice
+        options: [ubuntu-latest, ubuntu-24.04-arm]
+        default: ubuntu-latest
+  push:
+    branches: [bench/arm64]
+    paths: [scripts/compare-disjoint.sh]
 
 permissions:
   contents: read
 
 jobs:
   split:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || 'ubuntu-24.04-arm' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -25,12 +33,27 @@ jobs:
           mkdir -p artifacts/peers
           gcc -O3 -std=gnu11 -Wall -Wextra -Werror -fPIC -shared benchmarks/peers/matched/wire.c -lcrypto -o artifacts/peers/librill_wire.so
           dotnet build benchmarks/Rill.Benchmarks -c Release
-          dotnet publish benchmarks/peers/RillAot -c Release -r linux-x64 -m:1 \
+          rid=linux-x64
+          if [[ $(uname -m) == aarch64 ]]; then rid=linux-arm64; fi
+          dotnet publish benchmarks/peers/RillAot -c Release -r "$rid" -m:1 \
             -p:CppCompilerAndLinker=gcc -p:UseSharedCompilation=false -p:OptimizationPreference=Speed \
             -p:DefineConstants=RILL_SLOT_STUDY%3BRILL_REUSE_OUTPUT \
             --artifacts-path "$PWD/artifacts/build" -o artifacts/peers/aot-speed
+      - name: Verify protocol, ownership and timer behavior on the selected architecture
+        run: |
+          dotnet run --project tests/Rill.Tests -c Release -p:UseSharedCompilation=false
+          DOTNET_gcServer=1 RILL_API=inline-timed dotnet benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll allocations 1
       - name: Measure both processes on separate and shared CPUs
         run: bash scripts/compare-disjoint.sh
+      - name: Inspect the matching Netty release checksum for Arm64
+        if: runner.arch == 'ARM64'
+        run: |
+          jar=netty-transport-native-epoll-4.1.127.Final-linux-aarch_64.jar
+          url=https://repo.maven.apache.org/maven2/io/netty/netty-transport-native-epoll/4.1.127.Final/$jar
+          curl -fsSL --retry 3 "$url" -o "$RUNNER_TEMP/$jar"
+          cd "$RUNNER_TEMP"
+          echo "$(curl -fsSL --retry 3 "$url.sha1")  $jar" | sha1sum --check -
+          sha256sum "$jar"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

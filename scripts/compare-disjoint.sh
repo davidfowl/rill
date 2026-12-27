@@ -17,6 +17,7 @@ unset RILL_WS_WORKER_CPUS RILL_WS_SENDER_CPUS RILL_NET_CPUS RILL_WS_READ_PROBES 
 {
   echo "revision=$(git rev-parse HEAD) cpus=$cpus rounds=2 warm=2 seconds=4 policy=SCHED_OTHER processors=4"
   uname -srmo
+  LC_ALL=C lscpu | grep -E '^(Architecture|Vendor ID|Model name|Thread\(s\) per core|Hypervisor vendor|Virtualization type):'
   lscpu -e=CPU,CORE,SOCKET,CACHE
   if [[ -r /sys/fs/cgroup/cpu.max ]]; then cat /sys/fs/cgroup/cpu.max; fi
   dotnet --version
