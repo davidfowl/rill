@@ -17,11 +17,30 @@ static class AllocationLab
         Measure<WebSocketProtocol, RealtimeState>("ws", run, 8192);
     }
 
-    static void Measure<TProtocol, TState>(string work, int run, int rounds)
+    internal static void RunMatched(int run)
+    {
+        if (run < 1 || !GCSettings.IsServerGC || Environment.GetEnvironmentVariable("RILL_IDLE_MS") != "3000")
+            throw new ArgumentException("Expected Server GC, a 3000 ms idle deadline and a positive run number");
+        var options = new Options
+        {
+            Workers = 2,
+            MaxConnections = 8,
+            ConnectionTimers = TimerIndex.HierarchicalWheel,
+            FinishReadyBatch = true
+        };
+        // MatchedProtocol selects one fixture at a time. Dispose each
+        // server and join its workers before switching workloads.
+        Measure("http", run, 128, MatchedProtocol.Start("http", options));
+        Measure("redis", run, 4096, MatchedProtocol.Start("redis", options));
+        Measure("ws", run, 8192, MatchedProtocol.Start("ws", options));
+    }
+
+    static void Measure<TProtocol, TState>(string work, int run, int rounds,
+        Server<TProtocol, TState>? instance = null)
         where TProtocol : struct, IProtocol<TState> where TState : struct
     {
         const int count = 8;
-        using var server = new Server<TProtocol, TState>(new() { Workers = 2, MaxConnections = count });
+        using var server = instance ?? new Server<TProtocol, TState>(new() { Workers = 2, MaxConnections = count });
         var peers = new List<Peer>(count);
         var requests = new (byte[] Request, byte[] Reply)[count];
         bool ws = work == "ws";

@@ -1,0 +1,39 @@
+name: Native AOT worker allocations
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [bench/arm64]
+    paths: [scripts/compare-allocations.sh]
+
+permissions:
+  contents: read
+
+jobs:
+  allocations:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Check measured worker bytes and positive controls
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nettle-dev
+          MATCH_HANDSHAKE=nettle bash scripts/compare-allocations.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: allocations-${{ matrix.runner }}
+          path: |
+            artifacts/worker-allocations/manifest.txt
+            artifacts/worker-allocations/allocations.csv
+          if-no-files-found: warn
