@@ -67,11 +67,42 @@ static class BulkTests
         Check(slot.Closing && slot.Pending.IsEmpty);
     }
 
+    // Force actual TCP reads on alternating connections. A single worker has
+    // to leave each partial frame before it can read from the other socket.
+    static void Interleaved(Scheduling policy)
+    {
+        using var server = new Server<BulkProtocol, BulkState>(new Options
+        {
+            Workers = 1, Policy = policy, MaxInputBytes = 32, MaxResponseBytes = 10
+        });
+        using var first = new Peer(server.Port);
+        using var second = new Peer(server.Port);
+        long sent = 0;
+        void Deliver(Peer peer, ReadOnlySpan<byte> bytes)
+        {
+            peer.Send(bytes);
+            sent += bytes.Length;
+            Check(SpinWait.SpinUntil(() => server.Stats.ReadBytes == sent, 5000));
+        }
+
+        Deliver(first, "$5\r"u8);
+        Deliver(second, "$0\r"u8);
+        Deliver(first, "\na\n"u8);      // Two of five payload bytes.
+        Deliver(second, "\n\r"u8);     // Empty frame, partial trailer.
+        Deliver(first, "b\nc\r"u8);    // Both connections now hold a CR.
+        Deliver(second, "\n$3\r\nxyz\r\n"u8);
+        second.Expect(":0\r\n:0\r\n"u8);
+        Deliver(first, "\n$1\r\n\n\r\n"u8);
+        first.Expect(":2\r\n:1\r\n"u8);
+        Check(server.Failure == null && server.Stats.Faults == 0);
+    }
+
     internal static void Run()
     {
         // Every partition of an eleven-byte frame, including byte-at-a-time delivery.
         for (int cuts = 0; cuts < 1 << 10; cuts++) Fragmented(cuts);
         for (int end = 0; end <= 11; end++) Deadline(end);
+        foreach (var policy in Enum.GetValues<Scheduling>()) Interleaved(policy);
 
         using var server = new Server<BulkProtocol, BulkState>(new Options
         {
@@ -101,6 +132,6 @@ static class BulkTests
             Tests.Closed(peer);
         }
         Check(server.Failure == null && server.Stats.Faults == 0);
-        Console.WriteLine("Bulk parser passed all 1024 partitions, frame deadlines, 1 MiB on a 32-byte buffer, pipelining, truncated and bad frames");
+        Console.WriteLine("Bulk parser passed all 1024 partitions, interleaved streams, frame deadlines, 1 MiB on a 32-byte buffer, pipelining, truncated and bad frames");
     }
 }

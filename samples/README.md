@@ -43,7 +43,7 @@ TCP can split that stream anywhere. Here is one possible sequence, with the stat
 
 Each `OnRead` performs one step. `Consume(n)` lets Rill present any remaining bytes again immediately. A plain return with zero consumed asks for more input. Only the header and trailer ever need to be retained. The 256-byte input limit works even for a 1 MiB payload because the parser counts each body chunk and releases it.
 
-The frame deadline stays armed while the parser waits. A peer sending a byte every few seconds cannot keep the connection alive indefinitely. Only a complete trailer replaces the deadline. If the timer fires first, `OnTimer` aborts the connection. The [tests](../tests/Rill.Tests/BulkTests.cs) check the timer after every prefix, all 1,024 partitions of this frame and real TCP disconnects during each phase.
+The frame deadline stays armed while the parser waits. A peer sending a byte every few seconds cannot keep the connection alive indefinitely. Only a complete trailer replaces the deadline. If the timer fires first, `OnTimer` aborts the connection. The [tests](../tests/Rill.Tests/BulkTests.cs) check the timer after every prefix, all 1,024 partitions of this frame and real TCP disconnects during each phase. They also alternate two TCP connections on one worker under every scheduling policy. Both streams stop halfway through a trailer, then finish in reverse order with another frame already queued. Each response must reflect its own stream.
 
 ## HTTP/1.1
 

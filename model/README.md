@@ -17,6 +17,7 @@ The script runs TLC on [one-shot with stealing](Steal.cfg) and [persistent level
 | Steal | 6,184 | 1,057 | 22 | Passed |
 | Level | 3,274 | 629 | 18 | Passed |
 | TX lifetime | 24,040 | 4,547 | 21 | Passed |
+| [Receive handoff](https://github.com/davidfowl/rill/actions/runs/52160850130/job/161293174521) | 17,257 | 2,895 | 13 | Safety passed |
 
 ## The lost wakeup
 
