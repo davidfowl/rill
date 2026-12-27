@@ -70,6 +70,8 @@ The [phase trace](../benchmarks/Rill.Benchmarks/SenderTrace.cs) groups consecuti
 
 On Arm64 all 18 diagnostic sender traces began missing dispatch deadlines during the first pacing interval. None recovered before the end. Long verification intervals still fell from 80 with the short FIFO to 31 with the elastic one. The two-second warm-up runs unpaced, so the initial paced group can include first-use costs. Attributing the entire backlog to that one interval would be misleading. A useful follow-up is to warm the pacing path itself and sweep the offered rate below saturation to find the point where dispatch delay stops recovering.
 
+The [rate sweep](rates.md) exercises the paced path during warm-up and measures how much work has yet to reach the wire every 250 ms.
+
 ## Reproduce
 
 Use [the measured revision](https://github.com/davidfowl/rill/commit/85b4f7f300ec9073f2811586125e24fd9c5e05e9) and the [matched build instructions](../benchmarks/peers/README.md) with Nettle and at least 4,200 file descriptors per process. The [manual workflow](../.github/workflows/arrivals.yml) offers the `fifo` study. It builds the client, peers and optimized Rill server. With the same binaries, run `bash scripts/compare-arrivals.sh fifo` for six transports or `STUDY=client bash scripts/compare-arrivals.sh fifo` for Rill alone. Rebuild either table using `node scripts/fifo-report.mjs benchmarks/results/fifo/arm64` or the x64 path.
