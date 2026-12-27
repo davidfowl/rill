@@ -15,11 +15,12 @@ static class InlineTests
 
     // Exercise the public native-handle escape from outside the transport.
     [DllImport("libc", EntryPoint = "getsockopt", SetLastError = true)]
-    static extern int UnixOption(int fd, int level, int option, out int value, ref int size);
+    static extern int UnixOption(int fd, int level, int option, ref int value, ref int size);
     [DllImport("ws2_32.dll", EntryPoint = "getsockopt", SetLastError = true)]
-    static extern int WindowsOption(nint fd, int level, int option, out int value, ref int size);
+    static extern int WindowsOption(nint fd, int level, int option, ref int value, ref int size);
 
-    static int closed;
+    static int closed, reportedOption;
+    static Exception? probeError;
     static void Require(bool value)
     {
         if (!value) throw new InvalidOperationException("Inline protocol invariant");
@@ -33,11 +34,23 @@ static class InlineTests
             state.Id = c.Id;
             nint fd = c.DangerousGetSocketHandle();
             // TCP_NODELAY (IPPROTO_TCP = 6) is set by Rill on every accepted stream.
-            int size = 4, value;
-            int result = OperatingSystem.IsWindows()
-                ? WindowsOption(fd, 6, 1, out value, ref size)
-                : UnixOption((int)fd, 6, 1, out value, ref size);
-            Require(result == 0 && size == 4 && value != 0);
+            // Winsock may return a short boolean. Zero the whole destination
+            // before the call so bytes outside the result cannot make it true.
+            int size = sizeof(int), value = 0;
+            bool win = OperatingSystem.IsWindows();
+            int result = win
+                ? WindowsOption(fd, 6, 1, ref value, ref size)
+                : UnixOption((int)fd, 6, 1, ref value, ref size);
+            int error = Marshal.GetLastPInvokeError();
+            if (result != 0 || value == 0 || !(size == sizeof(int) || (win && size is 1 or 2)))
+            {
+                var ex = new InvalidOperationException(
+                    $"getsockopt TCP_NODELAY returned {result}, error {error}, size {size}, value {value}");
+                Interlocked.CompareExchange(ref probeError, ex, null);
+                throw ex;
+            }
+            if (Interlocked.Exchange(ref reportedOption, 1) == 0)
+                Console.WriteLine($"Native TCP_NODELAY returned {size} bytes, value {value}");
             state.Buffer = new byte[4];
             c.ScheduleAfter(TimeSpan.FromMinutes(1), 0);
             c.Write("ready"u8.ToArray());
@@ -145,6 +158,11 @@ static class InlineTests
                     Require(SpinWait.SpinUntil(() => Volatile.Read(ref closed) == start + peers.Count &&
                         server.Stats.Active == 0, 5000));
                     Require(server.Failure == null && server.Stats.Faults == 0);
+                }
+                catch (Exception ex)
+                {
+                    throw new InvalidOperationException(
+                        $"Inline protocol {policy}, pass {pass}, {server.Stats}", probeError ?? server.Failure ?? ex);
                 }
                 finally { foreach (var p in peers) p.Dispose(); }
             }
