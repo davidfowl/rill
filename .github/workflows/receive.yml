@@ -1,8 +1,6 @@
 name: Matched transport comparison
 
 on:
-  push:
-    branches: [perf/ws-arrival-sweep]
   workflow_dispatch:
     inputs:
       runner:
@@ -23,11 +21,11 @@ permissions:
 
 jobs:
   matched:
-    runs-on: ${{ inputs.runner || 'ubuntu-24.04-arm' }}
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     env:
-      LAYOUT: ${{ inputs.layout || 'readwait' }}
-      MATCH_HANDSHAKE: ${{ inputs.handshake || 'nettle' }}
+      LAYOUT: ${{ inputs.layout }}
+      MATCH_HANDSHAKE: ${{ inputs.handshake }}
     steps:
       - uses: actions/checkout@v4
         with:

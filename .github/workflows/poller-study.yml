@@ -1,6 +1,8 @@
 name: Native poller diagnostics
 
 on:
+  push:
+    branches: [perf/ws-arrival-sweep]
   workflow_dispatch:
 
 permissions:
@@ -11,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-latest, macos-latest, windows-latest]
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:

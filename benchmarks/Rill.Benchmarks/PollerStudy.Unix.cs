@@ -5,15 +5,33 @@ using static System.Diagnostics.Stopwatch;
 static unsafe partial class PollerStudy
 {
     // Linux. Compare only the work done after the handshake, including TCP_NODELAY.
-    [DllImport("libc", SetLastError = true)] static extern int accept4(int fd, nint addr, nint len, int flags);
+    [DllImport("libc", SetLastError = true)] static extern int accept(int fd, nint addr, nint len);
+    [DllImport("libc", SetLastError = true)] static extern int fcntl(int fd, int cmd, int value);
+    [DllImport("libc", SetLastError = true)] static extern int ioctl(int fd, nuint cmd, ref uint value);
     [DllImport("libc", SetLastError = true)] static extern int fcntl(int fd, int cmd);
     [DllImport("libc", SetLastError = true)] static extern int getsockopt(int fd, int level, int name, out int value, ref int len);
+
+    // Preserve the old Linux setup as a control. The accept4 case runs
+    // the library entry point so both cases cannot silently converge.
+    static int SeparateAccept(int listener)
+    {
+        int fd = Native.Check(accept(listener, 0, 0));
+        try
+        {
+            Native.Check(fcntl(fd, 2, 1));
+            uint mode = 1;
+            Native.Check(ioctl(fd, 0x5421, ref mode));
+            Native.Option(fd, 6, 1, 1);
+            return fd;
+        }
+        catch { Native.Close(fd); throw; }
+    }
 
     static void CompareAccept(int run)
     {
         const int Count = 16;
         nint listener = Native.Listen(0, false, out int port);
-        const int NonBlocking = 0x800, CloseOnExec = 0x80000;
+        const int NonBlocking = 0x800;
         long[][] ticks = [new long[Samples], new long[Samples]];
         try
         {
@@ -30,11 +48,9 @@ static unsafe partial class PollerStudy
                         long start = GetTimestamp();
                         for (int k = 0; k < Count; k++)
                         {
-                            nint fd = method == 0 ? Native.Accept(listener) :
-                                Native.Check(accept4((int)listener, 0, 0, NonBlocking | CloseOnExec));
+                            nint fd = method == 0 ? SeparateAccept((int)listener) : Native.Accept(listener);
                             Check(fd != -1);
                             sockets.Add(fd);
-                            if (method == 1) Native.Option(fd, 6, 1, 1);
                         }
                         if (i >= 0) ticks[method][i] = GetTimestamp() - start;
                         foreach (nint socket in sockets)

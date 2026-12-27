@@ -18,6 +18,13 @@ static class InlineTests
     static extern int UnixOption(int fd, int level, int option, ref int value, ref int size);
     [DllImport("ws2_32.dll", EntryPoint = "getsockopt", SetLastError = true)]
     static extern int WindowsOption(nint fd, int level, int option, ref int value, ref int size);
+    [DllImport("libc", SetLastError = true)] static extern int fcntl(int fd, int cmd);
+
+    static void CheckFlags(nint fd)
+    {
+        Require((Native.Check(fcntl((int)fd, 1)) & 1) != 0);     // F_GETFD, FD_CLOEXEC
+        Require((Native.Check(fcntl((int)fd, 3)) & 0x800) != 0); // F_GETFL, O_NONBLOCK
+    }
 
     static int closed, reportedOption;
     static Exception? probeError;
@@ -33,6 +40,7 @@ static class InlineTests
             Require(state.Id == 0 && state.Sequence == 0 && state.Buffer == null);
             state.Id = c.Id;
             nint fd = c.DangerousGetSocketHandle();
+            if (OperatingSystem.IsLinux()) CheckFlags(fd);
             // TCP_NODELAY (IPPROTO_TCP = 6) is set by Rill on every accepted stream.
             // Winsock may return a short boolean. Zero the whole destination
             // before the call so bytes outside the result cannot make it true.
@@ -138,6 +146,20 @@ static class InlineTests
 
     public static void Run()
     {
+        if (OperatingSystem.IsLinux())
+        {
+            foreach (int code in new[] { 4, 11, 64, 71, 92, 95, 100, 101, 103, 104, 112, 113 })
+                Require(Native.RetryAccept(code));
+            foreach (int code in new[] { 9, 12, 22, 23, 24, 88, 105 })
+                Require(!Native.RetryAccept(code));
+            nint listener = Native.Listen(0, false, out _);
+            try
+            {
+                CheckFlags(listener);
+                Require(Native.Accept(listener) == -1 && Native.Again(Native.Error));
+            }
+            finally { Native.Close(listener); }
+        }
         TestFaults();
         Span<byte> messages = stackalloc byte[16];
         for (int i = 0; i < 4; i++) BinaryPrimitives.WriteInt32BigEndian(messages[(4 * i)..], i + 1);

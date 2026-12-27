@@ -10,6 +10,7 @@ internal static unsafe class Native
     internal static readonly bool Win = OperatingSystem.IsWindows();
     internal static readonly bool Mac = OperatingSystem.IsMacOS();
     const string Lib = "rill-sockets";
+    const int LinuxFlags = 0x800 | 0x80000; // SOCK_NONBLOCK | SOCK_CLOEXEC
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct Address
@@ -42,6 +43,7 @@ internal static unsafe class Native
     [DllImport(Lib, SetLastError = true)] static extern int bind(nint s, ref Address address, int size);
     [DllImport(Lib, SetLastError = true)] static extern int listen(nint s, int backlog);
     [DllImport(Lib, SetLastError = true)] static extern nint accept(nint s, nint address, nint length);
+    [DllImport(Lib, SetLastError = true)] static extern int accept4(int s, nint address, nint length, int flags);
     [DllImport(Lib, SetLastError = true)] static extern int connect(nint s, ref Address address, int size);
     [DllImport(Lib, SetLastError = true)] static extern int getsockname(nint s, ref Address address, ref int len);
     [DllImport(Lib, SetLastError = true)] static extern int setsockopt(nint s, int level, int key, void* value, int len);
@@ -89,11 +91,11 @@ internal static unsafe class Native
     internal static nint Listen(int port, bool any, out int actual)
     {
         var addr = new Address(port, any);
-        nint fd = Handle(socket(2, 1, 6));
+        nint fd = Handle(socket(2, OperatingSystem.IsLinux() ? 1 | LinuxFlags : 1, 6));
         if (fd == -1) throw new Win32Exception(Error);
         try
         {
-            Configure(fd, true);
+            if (!OperatingSystem.IsLinux()) Configure(fd, true);
             if (!Win) Option(fd, Mac ? 65535 : 1, Mac ? 4 : 2, 1);
             Check(bind(fd, ref addr, 16));
             Check(listen(fd, 512));
@@ -104,16 +106,36 @@ internal static unsafe class Native
         }
         catch { Close(fd); throw; }
     }
+    // Linux can surface a pending network error on the new connection at
+    // accept time. Let the acceptor rearm. Keep listener and resource errors fatal.
+    internal static bool RetryAccept(int code)
+    {
+        if (Win) return code is 10035 or 10053 or 10054;
+        if (Mac) return code is 4 or 35 or 53;
+        return code is 4 or 11 or 103 or 104 // EINTR, EAGAIN, ECONNABORTED, ECONNRESET
+            or 100 or 71 or 92 or 112      // ENETDOWN, EPROTO, ENOPROTOOPT, EHOSTDOWN
+            or 64 or 113 or 95 or 101;      // ENONET, EHOSTUNREACH, EOPNOTSUPP, ENETUNREACH
+    }
+
     internal static nint Accept(nint listener)
     {
-        nint fd = Handle(accept(listener, 0, 0));
+        // Accepted sockets do not inherit O_NONBLOCK on Linux. Set both
+        // descriptor flags at creation, including across a concurrent exec.
+        nint fd = OperatingSystem.IsLinux()
+            ? accept4((int)listener, 0, 0, LinuxFlags)
+            : Handle(accept(listener, 0, 0));
         if (fd == -1)
         {
             int code = Error;
-            if (Again(code) || code is 4 or 103 or 53 or 10053 or 10054) return -1;
+            if (RetryAccept(code)) return -1;
             throw new Win32Exception(code);
         }
-        try { Configure(fd, true); Option(fd, 6, 1, 1); return fd; }
+        try
+        {
+            if (!OperatingSystem.IsLinux()) Configure(fd, true);
+            Option(fd, 6, 1, 1); // TCP_NODELAY
+            return fd;
+        }
         catch { Close(fd); throw; }
     }
 
