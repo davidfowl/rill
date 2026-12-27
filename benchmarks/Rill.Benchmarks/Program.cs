@@ -207,6 +207,11 @@ sealed class Histogram
     // 1 us buckets to 100 ms, then 100 us buckets through 10 s. Exact maximum.
     public readonly long[] Bins = new long[200001];
     public long Count, Max, Missed;
+    public void Reset()
+    {
+        Array.Clear(Bins);
+        Count = Max = Missed = 0;
+    }
     public void Add(long ticks)
     {
         long us = ticks * 1000000 / Frequency;

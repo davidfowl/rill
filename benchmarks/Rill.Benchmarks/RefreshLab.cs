@@ -163,6 +163,13 @@ static class RefreshLab
             throw new ArgumentOutOfRangeException();
         if (ordering == "paired" && (workers != senders || clients % senders != 0))
             throw new ArgumentException("Paired order requires one sender per worker and equal partitions");
+        bool prime = details && rate > 0 && Environment.GetEnvironmentVariable("RILL_WS_PACED_WARMUP") == "1";
+        int primer = prime ? rate / 8 : 0;
+        long primed = 0;
+#if RILL_PACE_TIMELINE
+        if (rate == 0 || Frequency != 1_000_000_000)
+            throw new ArgumentException("The arrival timeline needs a paced run and a nanosecond clock");
+#endif
         var senderCpus = details ? ThreadPlacement.Read("RILL_WS_SENDER_CPUS", senders) : null;
         bool managed = RuntimePeer.Controlled(engine);
         if (ThreadPlacement.Read("RILL_WS_WORKER_CPUS", workers) != null &&
@@ -206,6 +213,7 @@ static class RefreshLab
                 for (int i = 0; i < clients; i++) peers[i] = original[order[i]];
             }
             long until = GetTimestamp() + warm * Frequency;
+            long primeAt = prime ? until - Frequency / 8 : until;
             for (int i = 0; i < senders; i++)
             {
                 int lane = i;
@@ -237,20 +245,28 @@ static class RefreshLab
                         var reply = elastic ? new byte[18] : null;
                         int received = 0;
                         SenderTrace trace = default;
+#if RILL_PACE_TIMELINE
+                        var sent = new PaceTimeline(seconds);
+                        var checkedReplies = new PaceTimeline(seconds);
+                        long firstLag = -1;
+#endif
 #if RILL_SENDER_WAITS
                         using var gaps = new SenderGaps();
                         trace.Gaps = gaps;
 #endif
 
-                        void Drive(bool timed)
+                        void Drive(bool timed, long origin, long stop, long limit)
                         {
                             int read = 0, write = 0, pending = 0;
                             int head = 0, length = 0;
                             long ordinal = lane;
-                            long limit = (long)rate * seconds;
-                            long stop = timed ? deadline : until;
                             bool paced = timed && rate > 0;
-                            trace.Start(timed ? startTime : GetTimestamp());
+                            trace.Start(timed ? origin : GetTimestamp());
+#if RILL_PACE_TIMELINE
+                            firstLag = -1;
+                            sent.Start(origin);
+                            checkedReplies.Start(origin);
+#endif
                             while (true)
                             {
                                 if (paced ? ordinal >= limit : GetTimestamp() >= stop) break;
@@ -272,7 +288,7 @@ static class RefreshLab
                                         }
                                         long last = ArrivalBatch.Last(ordinal, limit, pooled ? 1 : senders, size);
                                         trace.Enter(Phase.Pace, GetTimestamp());
-                                        ArrivalBatch.Wait(startTime + (long)(((Int128)last * Frequency) / rate), sleep);
+                                        ArrivalBatch.Wait(origin + (long)(((Int128)last * Frequency) / rate), sleep);
                                         trace.Enter(Phase.Other, GetTimestamp());
                                     }
                                 }
@@ -290,7 +306,7 @@ static class RefreshLab
                                     // A fixed window defers verification while waiting for
                                     // future arrivals. Use spare time to check the FIFO head
                                     // without waiting for a reply or advancing the send clock.
-                                    long target = paced ? startTime + (long)(((Int128)ordinal * Frequency) / rate) : 0;
+                                    long target = paced ? origin + (long)(((Int128)ordinal * Frequency) / rate) : 0;
                                     if (paced && eager)
                                         while (pending > 0 && GetTimestamp() < target && Drain(1, true)) { }
                                     int id = offset;
@@ -320,7 +336,11 @@ static class RefreshLab
                                         if (paced)
                                         {
                                             if (timestamps[slot] < target) throw new IOException("Early dispatch");
-                                            if (timestamps[slot] < deadline) starts++;
+#if RILL_PACE_TIMELINE
+                                            if (firstLag < 0) firstLag = timestamps[slot] - target;
+                                            sent.Observe(timestamps[slot], starts);
+#endif
+                                            if (timestamps[slot] < stop) starts++;
                                             lag!.Add(timestamps[slot] - targets[slot]);
                                         }
                                         if (buffer == null) peers[id].Update(id % 17 - 8);
@@ -411,7 +431,10 @@ static class RefreshLab
                                             h.Add(now - timestamps[slot]);
                                             if (paced)
                                             {
-                                                if (now < deadline) completionsInWindow++;
+#if RILL_PACE_TIMELINE
+                                                checkedReplies.Observe(now, completionsInWindow);
+#endif
+                                                if (now < stop) completionsInWindow++;
                                                 long elapsedTicks = now - targets[slot];
                                                 due!.Add(elapsedTicks);
                                                 // Attribute both intervals of the SAME late update.
@@ -436,17 +459,32 @@ static class RefreshLab
                         }
 
                         trace.Prepare();
-                        Drive(false);
-                        trace.Prepare();
-                        polls = misses = waits = 0;
+                        Drive(false, 0, primeAt, 0);
                         if (poller != null && timedIdle)
                             for (int id = start; id < end; id++)
                                 if (id % 1024 == 0) poller.Disarm(peers[id].Fd, false);
+                        if (prime)
+                        {
+                            // Exercise real arrivals and final drain on the same sockets.
+                            // Exclude the primer from every measured counter and deadline.
+                            Drive(true, primeAt, until, primer);
+                            if (h.Count != lag!.Count || h.Count != due!.Count || received != 0)
+                                throw new IOException("Incomplete paced warm-up");
+                            Interlocked.Add(ref primed, h.Count);
+                            h.Reset();
+                            lag.Reset();
+                            due.Reset();
+                            Array.Clear(counts, start, end - start);
+                            starts = completionsInWindow = hits = empty = 0;
+                            late = beforeSend = afterSend = 0;
+                        }
+                        trace.Prepare();
+                        polls = misses = waits = 0;
                         ready.Signal();
                         signalled = true;
                         go.Wait();
                         if (Volatile.Read(ref failure) != null || deadline == 0) return;
-                        Drive(true);
+                        Drive(true, startTime, deadline, (long)rate * seconds);
                         trace.Enter(Phase.Other, GetTimestamp());
                         // Capture /proc before any generator exits. Histogram
                         // merging happens after the last verified response.
@@ -456,6 +494,10 @@ static class RefreshLab
                         lock (histogram)
                         {
                             trace.Report(lane);
+#if RILL_PACE_TIMELINE
+                            sent.Report("sent", lane, firstLag, starts);
+                            checkedReplies.Report("verified", lane, firstLag, completionsInWindow);
+#endif
                             lateCount += late;
                             lateDispatch = checked(lateDispatch + beforeSend);
                             lateAfter = checked(lateAfter + afterSend);
@@ -482,6 +524,11 @@ static class RefreshLab
             }
             ready.Wait();
             if (failure != null) throw failure;
+            // All senders are parked. A final pooled claim can extend past
+            // the primer's limit, so start the measurement at ordinal zero.
+            if (primed != primer) throw new IOException("Warm-up reply count mismatch");
+            nextArrival = -1;
+            if (prime) Console.Error.WriteLine($"PRIMED,{primed}");
             var silent = new long[timedIdle ? clients / 1024 : 0];
             for (int i = 0; i < silent.Length; i++)
             {

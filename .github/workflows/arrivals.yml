@@ -1,11 +1,13 @@
 name: WebSocket arrival schedules
 
 on:
+  push:
+    branches: [perf/ws-arrival-sweep]
   workflow_dispatch:
     inputs:
       study:
         type: choice
-        options: [arrivals, fifo]
+        options: [arrivals, fifo, rates, rates-paired]
         default: arrivals
       runner:
         type: choice
@@ -17,10 +19,14 @@ permissions:
 
 jobs:
   compare:
-    runs-on: ${{ inputs.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        study: ${{ fromJSON(github.event_name == 'push' && '["rates","rates-paired"]' || format('["{0}"]', inputs.study)) }}
+    runs-on: ${{ inputs.runner || 'ubuntu-24.04-arm' }}
     timeout-minutes: 35
     env:
-      LAB: ${{ inputs.study }}
+      LAB: ${{ matrix.study }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,8 +52,13 @@ jobs:
             -p:CppCompilerAndLinker=gcc -p:UseSharedCompilation=false -p:OptimizationPreference=Speed \
             -p:DefineConstants=RILL_REUSE_OUTPUT --artifacts-path "$PWD/artifacts/aot-build" -o artifacts/peers/aot-speed
           RILL_AOT_FINISH_BATCH=1 RILL_TIMERS=HierarchicalWheel node tests/matched.mjs --shared --aot-speed
-      - name: Measure WebSocket arrivals on disjoint CPUs
-        run: bash scripts/compare-arrivals.sh "$LAB"
+      - name: Measure WebSocket arrivals
+        run: |
+          if [[ $LAB == rates* ]]; then
+            bash scripts/compare-rates.sh "$LAB"
+          else
+            bash scripts/compare-arrivals.sh "$LAB"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
