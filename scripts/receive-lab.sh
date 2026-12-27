@@ -8,7 +8,7 @@ relative=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
 app=$root/$relative
 layout=${LAYOUT:-paired}
 study=$layout
-if [[ $study == refresh ]]; then layout=paired; fi
+if [[ $study == refresh || $study == turn ]]; then layout=paired; fi
 case $layout in
   paired)
     builds=(baseline candidate)
@@ -20,7 +20,7 @@ case $layout in
     profiles=(candidate tokio cpp libuv netty kestrel)
     order=(0 1 5 2 4 3)
     rounds=3 stride=2 warm=4 policy=other ordering=shuffle ;;
-  *) echo "Expected LAYOUT=paired, shared, isolated or refresh" >&2; exit 1 ;;
+  *) echo "Expected LAYOUT=paired, shared, isolated, refresh or turn" >&2; exit 1 ;;
 esac
 out=$root/artifacts/receive
 if [[ -e $out ]]; then out=$(mktemp -d "$root/artifacts/receive.XXXXXXXX"); fi
@@ -32,6 +32,9 @@ base=23095c30b8f69016d5724eebe095b8a7e2e285c0
 version=${RILL_RX_VERSION:-}
 if [[ $study == refresh ]]; then
   base=7df80dabf65ad2e0a3a84b9e9b7fb16cf845e892
+  version=working
+elif [[ $study == turn ]]; then
+  base=b2e0fb7aa9f977a123f205307a5bf3d766e3add4
   version=working
 elif [[ -z $version ]]; then
   if [[ $layout == paired ]]; then version=scratch; else version=working; fi
@@ -67,7 +70,11 @@ if [[ $version == scratch ]]; then
 fi
 if [[ $layout == paired ]]; then
   mkdir "$stage/baseline"
-  if [[ $study == refresh ]]; then
+  if [[ $study == turn ]]; then
+    # Hold the host and protocol constant. Only the scheduler differs.
+    git archive "$revision" Directory.Build.props global.json src samples benchmarks | tar -x -C "$stage/baseline"
+    git show "$base:src/Rill/Scheduler.cs" > "$stage/baseline/src/Rill/Scheduler.cs"
+  elif [[ $study == refresh ]]; then
     # Only swap the deadline conversion. Both hosts get today's benchmark
     # code, the same build flags and the same common wire library.
     git archive "$revision" Directory.Build.props global.json src samples benchmarks | tar -x -C "$stage/baseline"

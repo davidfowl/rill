@@ -149,6 +149,24 @@ public sealed partial class Server<TProtocol, TState>
             return id;
         }
 
+        // The balanced, level-triggered owner can keep an entire poll result
+        // ahead of its normal FIFO. Mark queued now so a concurrent expiry
+        // is delivered on the same turn. No slot links or extra storage.
+        int QueueReady(Span<long> events)
+        {
+            int ready = 0;
+            foreach (long tag in events)
+            {
+                ref var c = ref server.live.Resolve(tag);
+                if (Unsafe.IsNullRef(ref c)) continue;
+                if (c.Dispatch == Dispatch.Queued) { Repeats++; continue; }
+                c.Dispatch = Dispatch.Queued;
+                events[ready++] = (int)tag;
+            }
+            count += ready;
+            return ready;
+        }
+
         void RunTimers()
         {
             int promotions = 64;
@@ -168,7 +186,7 @@ public sealed partial class Server<TProtocol, TState>
             Span<long> events = stackalloc long[config.PollBatch];
             bool finishBatch = config.FinishReadyBatch && config.Policy == Scheduling.Balanced &&
                 Poll.Persistent && !Poll.Edge;
-            int interval = 8, turns = 0;
+            int interval = 8, turns = 0, next = 0, ready = 0;
 #if RILL_IDLE_PROBES
             int remaining = 0;
 #endif
@@ -183,7 +201,7 @@ public sealed partial class Server<TProtocol, TState>
                     long deadline = Timers.Next;
                     if (deadline != long.MaxValue && deadline <= Stopwatch.GetTimestamp()) RunTimers();
                     bool empty = Volatile.Read(ref count) == 0;
-                    if (empty || turns >= interval)
+                    if (next == ready && (empty || turns >= interval))
                     {
                         Polls++;
 #if RILL_IDLE_PROBES
@@ -203,13 +221,19 @@ public sealed partial class Server<TProtocol, TState>
                         // again. A timer and new admissions are checked every turn.
                         if (finishBatch) interval = Math.Max(8, n);
                         else if (adaptive) interval = n == 0 ? Math.Min(interval * 2, 32) : Math.Max(2, interval / 2);
-                        for (int i = 0; i < n; i++)
+                        if (Protocols && finishBatch && empty)
+                        {
+                            next = 0;
+                            ready = QueueReady(events[..n]);
+                        }
+                        else for (int i = 0; i < n; i++)
                         {
                             if (Protocols) Notify(events[i], false);
                             else if (server.live.IsCurrent(events[i])) Push((int)events[i]);
                         }
                     }
-                    int id = Pop();
+                    bool fromBatch = next < ready;
+                    int id = fromBatch ? (int)events[next++] : Pop();
                     if (id == 0 && canSteal)
                     {
                         for (int j = 1; j < config.Workers; j++)
@@ -221,6 +245,11 @@ public sealed partial class Server<TProtocol, TState>
                     if (id == 0) continue;
                     ref var entry = ref server.live.Entry(id);
                     ref var c = ref entry.Transport;
+                    if (fromBatch)
+                    {
+                        c.Dispatch = Dispatch.Idle;
+                        count--;
+                    }
 #if RILL_IDLE_PROBES
                     remaining = config.IdleProbes;
 #endif
