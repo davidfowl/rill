@@ -1,0 +1,21 @@
+Top 20 Functions (Inclusive)                                                  Inclusive           Exclusive
+1.  (Non-Activities)                                                          100%                0%
+2.  Threads                                                                   100%                0%
+3.  Thread.StartCallback()                                                    57.18%              0%
+4.  Poller+Epoll.Wait(value class System.Span`1<int64>,int32)                 31.05%              0%
+5.  Poller+Epoll.WaitNative(unsigned int8*,int32,int32)                       31.05%              31.05%
+6.  RealtimeState].Loop()                                                     28.65%              0.02%
+7.  WaitHandle.WaitOneNoCheck(int32,bool,class System.Object,value class W    28.25%              28.25%
+8.  Benchmarks!Program.<Main>$(class System.String[])                         14.33%              0%
+9.  SyncTextReader.ReadLine()                                                 14.33%              0%
+10. StreamReader.ReadLine()                                                   14.33%              0%
+11. StreamReader.ReadBuffer()                                                 14.33%              0%
+12. ConsoleStream.Read(unsigned int8[],int32,int32)                           14.33%              0%
+13. ConsolePal.Read(class Microsoft.Win32.SafeHandles.SafeFileHandle,value    14.33%              0%
+14. Console!Interop+Sys.Read(class System.Runtime.InteropServices.SafeHand    14.33%              14.33%
+15. Console.ReadLine()                                                        14.33%              0%
+16. RealtimeState].AcceptLoop()                                               14.33%              0%
+17. CounterGroup.PollForValues()                                              14.2%               0%
+18. ExecutionContext.RunInternal(class System.Threading.ExecutionContext,c    14.16%              0%
+19. Thread+StartHelper.Callback(class System.Object)                          14.16%              0%
+20. AggregationManager.CollectWorker()                                        14.16%              0%

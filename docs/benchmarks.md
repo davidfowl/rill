@@ -1,6 +1,8 @@
 # Reproducing the TCP benchmarks
 
-Start with the [new Rill 0.5 and Tokio investigation](profiling.md) for mixed traffic, shared responses and syscall profiles. This page keeps the earlier worker, protocol, memory and five-runtime studies. The [measurement archive](../benchmarks/results/README.md) includes the original trials.
+See [heap and wheel trials](deadlines.md), [stress profiles and stack counts](load.md), [Tokio, C++ and Windows RIO](native.md) and the [zero-copy proposal](zero-copy.md).
+
+Start with the [Rill 0.5 and Tokio investigation](profiling.md) for mixed traffic, shared responses and syscall profiles. This page keeps the earlier worker, protocol, memory and five-runtime studies. The [measurement archive](../benchmarks/results/README.md) includes the original trials.
 
 Run from the repository root with .NET 10, Bash and Node 24. Allow TCP loopback and at least 4,200 descriptors per process for the largest memory sweep. CPU contention from unrelated work affects these measurements. Build before testing and avoid other work on the host during comparisons.
 

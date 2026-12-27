@@ -30,6 +30,16 @@ dotnet run --project samples/Rill.Echo -c Release --no-build
 
 Connect with `nc 127.0.0.1 8080`. The server greets the client, echoes complete lines and closes idle connections after 30 seconds. Press Enter in the server terminal to stop.
 
+### Network samples
+
+These [runnable servers](samples/README.md) use the same protocol structs as the benchmarks. Each accepts a port, scheduling policy and worker count.
+
+| Sample | Try it | What it exercises |
+|---|---|---|
+| [HTTP/1.1](samples/Rill.Http/HttpProtocol.cs) | `dotnet run --project samples/Rill.Http -c Release` | A 1 MiB response, short writes and keep-alive |
+| [Redis GET](samples/Rill.Redis/RedisProtocol.cs) | `dotnet run --project samples/Rill.Redis -c Release` | Incremental RESP parsing and pipelined replies |
+| [WebSocket](samples/Rill.WebSockets/WebSocketProtocol.cs) | `dotnet run --project samples/Rill.WebSockets -c Release` | Session state, ordered updates and idle timers |
+
 ## A connection protocol
 
 Implement `IProtocol<TState>` with static callbacks. Each connection gets its own state struct. This example replies with `ok` for each complete line and closes the connection after 100 lines or 30 seconds without a complete line.
@@ -86,7 +96,7 @@ These medians come from four TCP loopback trials per workload on Linux x64. Rill
 
 Cache latency covers a full pipeline. The WebSocket test sends updates to 128 active sessions at a fixed rate and verifies state on all 1,024 connections. Its p99 measures time from the scheduled update to the verified reply. RSS covers the server process at the end of each trial.
 
-[Compare Rill and Tokio](benchmarks/results/paths/summary.md) · [Compare five runtimes](docs/benchmarks.md#runtime-comparison) · [Run the benchmarks](docs/benchmarks.md) · [Browse raw measurements](benchmarks/results/README.md)
+[Compare Rill and Tokio](benchmarks/results/paths/summary.md) · [Compare five runtimes](docs/benchmarks.md#runtime-comparison) · [Heap and timing wheel](docs/deadlines.md) · [Run the benchmarks](docs/benchmarks.md) · [Browse raw measurements](benchmarks/results/README.md)
 
 ## Correctness
 

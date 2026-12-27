@@ -1,0 +1,21 @@
+Top 20 Functions (Inclusive)                                                  Inclusive           Exclusive
+1.  (Non-Activities)                                                          100%                0%
+2.  Threads                                                                   100%                0%
+3.  Thread.StartCallback()                                                    57.2%               0%
+4.  Poller+Epoll.Wait(value class System.Span`1<int64>,int32)                 32.39%              0.01%
+5.  Poller+Epoll.WaitNative(unsigned int8*,int32,int32)                       32.38%              32.38%
+6.  RealtimeState].Loop()                                                     28.67%              0.02%
+7.  WaitHandle.WaitOneNoCheck(int32,bool,class System.Object,value class W    28.05%              28.05%
+8.  EventPipeEventProvider.Callback(unsigned int8*,int32,unsigned int8,int    14.34%              0%
+9.  EventPipeEventProvider.HandleEnableNotification(class System.Diagnosti    14.34%              0%
+10. EventProviderImpl.ProviderCallback(class System.Diagnostics.Tracing.Ev    14.34%              0%
+11. RealtimeState].AcceptLoop()                                               14.34%              0%
+12. Console.ReadLine()                                                        14.34%              0%
+13. SyncTextReader.ReadLine()                                                 14.34%              0%
+14. StreamReader.ReadLine()                                                   14.34%              0%
+15. StreamReader.ReadBuffer()                                                 14.34%              0%
+16. ConsoleStream.Read(unsigned int8[],int32,int32)                           14.34%              0%
+17. ConsolePal.Read(class Microsoft.Win32.SafeHandles.SafeFileHandle,value    14.34%              0%
+18. Console!Interop+Sys.Read(class System.Runtime.InteropServices.SafeHand    14.34%              14.34%
+19. Benchmarks!Program.<Main>$(class System.String[])                         14.34%              0%
+20. EventSource+OverrideEventProvider.OnControllerCommand(value class Syst    14.33%              0%

@@ -1,0 +1,15 @@
+thread,user_s,system_s,vol_cs,invol_cs,stack_vma_KiB,stack_rss_KiB
+dotnet,0.07,0.01,24,3,132,68
+.NET SynchManag,0,0,1,0,8192,8
+.NET EventPipe,0,0,1,0,8192,8
+.NET DebugPipe,0,0,1,0,8192,8
+.NET Debugger,0,0,2,0,8192,8
+.NET Server GC,0,0,3,0,512,40
+.NET Server GC,0,0,4,0,512,8
+.NET Server GC,0,0,3,0,512,8
+.NET Server GC,0,0,4,0,512,8
+.NET Finalizer,0,0,9,0,8192,28
+Rill 0,7.6,24.2,1721072,6390,8192,48
+Rill 1,7.45,24.35,1727304,7177,8192,28
+Rill accept,0.06,0.22,14565,118,8192,48
+.NET SigHandler,0,0,1,0,8192,8

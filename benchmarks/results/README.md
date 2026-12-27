@@ -4,6 +4,9 @@ All runs used TCP loopback on Linux x64. Compare like trials within a study. The
 
 | Study | Data | How to repeat |
 |---|---|---|
+| Deadline refresh, bursts and memory | [Reset](deadlines/reset.csv) · [WebSockets](deadlines/refresh.csv) · [storm](deadlines/storm.csv) | [Timer study](../../docs/deadlines.md) |
+| Linux stress and diagnostics | [Minute runs](deadlines/profile/soak.csv) · [all profiles](deadlines/profile) | [CPU, stacks and syscalls](../../docs/load.md) |
+| Rill, Tokio and C++ epoll | [TCP](deadlines/native/network.csv) · [idle memory](deadlines/native/idle.csv) | [Native comparison](../../docs/native.md) |
 | Rill 0.5 and Tokio, ordinary bytes and shared snapshots, including mixed traffic | [Tables](paths/summary.md) · [TCP trials](paths/network.csv) · [mixed trials](paths/mixed.csv) | [Path comparison and diagnostics](../../docs/profiling.md) |
 | Rill 0.5 follow-up with alternating cache trials and a minute of WebSocket traffic | [Cache](paths/cache-recheck.csv) · [WebSockets](paths/soak.csv) | [Follow-up script](../../scripts/recheck.sh) |
 | Server process diagnostics | [System calls](profile/syscalls.csv) · [runtime counters](profile/counters.csv) · [managed stacks](profile) | [Profile script](../../scripts/profile.sh) |

@@ -1,0 +1,31 @@
+Thread
+  [Native Frames]
+  System.Console!Interop+Sys.Read(class System.Runtime.InteropServices.SafeHandle,unsigned int8*,int32)
+  System.Console!System.ConsolePal.Read(class Microsoft.Win32.SafeHandles.SafeFileHandle,value class System.Span`1<unsigned int8>)
+  System.Console!System.IO.ConsoleStream.Read(unsigned int8[],int32,int32)
+  System.Private.CoreLib!System.IO.StreamReader.ReadBuffer()
+  System.Private.CoreLib!System.IO.StreamReader.ReadLine()
+  System.Console!System.IO.SyncTextReader.ReadLine()
+  System.Console!System.Console.ReadLine()
+  Rill.Benchmarks!Program.<Main>$(class System.String[])
+
+Thread
+  CPU_TIME
+  Rill!Rill.Poller+Epoll.WaitNative(unsigned int8*,int32,int32)
+  Rill!Rill.Poller+Epoll.Wait(value class System.Span`1<int64>,int32)
+  Rill!Rill.Server`2+Shard[Lab.WebSocketProtocol,Lab.RealtimeState].Loop()
+  System.Private.CoreLib!System.Threading.Thread.StartCallback()
+
+Thread
+  CPU_TIME
+  Rill!Rill.Poller+Epoll.WaitNative(unsigned int8*,int32,int32)
+  Rill!Rill.Poller+Epoll.Wait(value class System.Span`1<int64>,int32)
+  Rill!Rill.Server`2+Shard[Lab.WebSocketProtocol,Lab.RealtimeState].Loop()
+  System.Private.CoreLib!System.Threading.Thread.StartCallback()
+
+Thread
+  [Native Frames]
+  Rill!Rill.Poller+Epoll.WaitNative(unsigned int8*,int32,int32)
+  Rill!Rill.Poller+Epoll.Wait(value class System.Span`1<int64>,int32)
+  Rill!Rill.Server`2[Lab.WebSocketProtocol,Lab.RealtimeState].AcceptLoop()
+  System.Private.CoreLib!System.Threading.Thread.StartCallback()

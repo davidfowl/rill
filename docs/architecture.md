@@ -62,7 +62,7 @@ sequenceDiagram
     H->>H: Run OnTimer
 ```
 
-The diagram shows one legal outcome. Either worker can claim the next turn. The heap lock protects deadline updates. The home queue lock protects ownership under Steal. Neither lock is held while application callbacks execute. If a timer expires while the socket is armed for one-shot I/O, the home worker first revokes that interest before allowing a steal. Linux Balanced uses persistent level-triggered interest and one owner. See [polling details](polling.md).
+The diagram shows one legal outcome. Either worker can claim the next turn. Under Steal, the timer lock protects both the [heap and hierarchical wheel](deadlines.md). With one owner, extending a distant wheel deadline can update the timestamp in place. The home worker isolates standalone callbacks in a separate heap in this configuration. The home queue lock protects ownership under Steal. Neither lock is held while application callbacks execute. If a timer expires while the socket is armed for one-shot I/O, the home worker first revokes that interest before allowing a steal. Linux Balanced uses persistent level-triggered interest and one owner. See [polling details](polling.md).
 
 ## Native boundary
 
@@ -71,6 +71,8 @@ The transport uses [P/Invoke](../src/Rill/Native.cs) for socket creation, config
 The [client load generator](../benchmarks/Rill.Benchmarks/Peer.cs) uses the same native primitives for blocking client connections. A [test of assembly references](../tests/Rill.Tests/Tests.cs) checks that neither the runtime nor the native load generator links to managed networking assemblies. The [Kestrel comparison](../benchmarks/peers/Kestrel/Program.cs) runs as a separate executable. Only that project references ASP.NET Core and its socket transport.
 
 The host process selects its GC mode before managed code starts. The example application opts into Server GC. The benchmark parent sets the mode only on .NET server children and [checks the actual mode](../benchmarks/Rill.Benchmarks/ServerRuntime.cs) before reporting a listening port.
+
+The [zero-copy design](zero-copy.md) covers the buffer lifetime and ownership changes needed to send generated payloads directly from transport-owned pages. The [native comparison](native.md) covers the Windows RIO probe and the scheduling choices in Seastar and Tokio.
 
 ## From model to implementation
 

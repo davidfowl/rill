@@ -41,7 +41,7 @@
     <text x="209" y="382" class="name">Socket readiness</text>
     <text x="209" y="407" class="note">epoll · kqueue · WSAPoll</text>
     <rect x="65" y="451" width="288" height="74" rx="9" class="box"/>
-    <text x="209" y="481" class="name">Timer heap</text>
+    <text x="209" y="481" class="name">Deadlines</text>
     <text x="209" y="506" class="note">Due connection deadlines</text>
     <path class="line" d="M353 290H392V365H437"/>
     <path class="line" d="M353 389H437"/>
