@@ -4,6 +4,7 @@ All runs used TCP loopback on Linux x64. Compare like trials within a study. The
 
 | Study | Data | How to repeat |
 |---|---|---|
+| WebSocket CPU locality and Linux scheduling | [Worker polls](locality/idle/summary.md) · [Four hosts](locality/shards/summary.md) · [Batch scheduling](locality/batch/summary.md) · [Deadline index](locality/timers/summary.md) | [Placement and policy](../../docs/locality.md) |
 | Rill Native AOT reply buffer ownership | [Resident memory](buffers/summary.md) · [Throughput and CPU](buffers/speed/summary.md) | [Reuse experiment](../../docs/footprint.md#reusing-output-in-the-shared-protocol) |
 | WebSocket sender and worker placement | [Comparison](placement/summary.md) · [All trials](placement/pressure.csv) | [Linux thread placement](../../docs/kernel.md#does-pairing-each-sender-with-one-worker-help) |
 | Paced WebSocket arrivals and missed deadlines | [Comparison](pacing/summary.md) · [All trials](pacing/pressure.csv) | [Generator timing](../../docs/pacing.md) |

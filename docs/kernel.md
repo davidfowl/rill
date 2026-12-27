@@ -115,6 +115,8 @@ The [guest topology](../benchmarks/results/placement/manifest.txt) reports a com
 
 The two slowest [runs](../benchmarks/results/placement/pressure.csv) delivered 132.6K and 138.3K updates/s. Linux reported 18.9% and 19.4% steal time during those intervals. This is the change in steal ticks divided by the change in total ticks across every guest CPU in `/proc/stat`. It measures time withheld by the hypervisor. It is distinct from cgroup throttling and the scheduler’s work stealing. The report keeps every run unadjusted. These data cannot isolate a cache locality effect.
 
+The [shared CPU follow-up](locality.md) runs each sender on the same logical CPU as its worker and measures Linux scheduling policy, wakeups and fixed arrival rates across three runtimes.
+
 ## Reproduce on Linux
 
 Install the [matched dependencies](native.md#reproduce), Node.js 24, taskset, procps, coreutils and strace. Use a host with adequate file descriptor limits. The [recorded CPU topology](../benchmarks/results/readiness/manifest.txt) has five visible CPUs and four CPUs of quota. Choose appropriate disjoint CPU lists for another machine. The extra client CPU still shares the quota.

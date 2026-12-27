@@ -10,7 +10,7 @@ CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
 if (args is ["allocations", "header"]) { Console.WriteLine(AllocationLab.Header); return; }
 if (args is ["allocations", var allocRun]) { AllocationLab.Run(int.Parse(allocRun)); return; }
 if (args is ["resident", "header"]) { Console.WriteLine(ResidentMemory.Header); return; }
-if (args is ["pressure", ..]) { RefreshLab.Pressure(args); return; }
+if (args is ["pressure" or "pressure-shards", ..]) { RefreshLab.Pressure(args); return; }
 if (args is ["rio"]) { WindowsRioLab.Run(); return; }
 if (args is ["storm"]) { StormLab.Run(); return; }
 if (args is ["refresh", var target, var clients, var period, var preheat, var iteration])
@@ -46,6 +46,9 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
         Workers = int.Parse(num),
         Port = int.Parse(port),
         Policy = Enum.Parse<Scheduling>(policy),
+#if RILL_IDLE_PROBES
+        IdleProbes = int.Parse(Environment.GetEnvironmentVariable("RILL_IDLE_PROBES") ?? "0"),
+#endif
         PollBatch = int.Parse(Environment.GetEnvironmentVariable("RILL_POLL_BATCH") ?? "64"),
         FinishReadyBatch = Environment.GetEnvironmentVariable("RILL_FINISH_BATCH") == "1",
         BalancedPoll = Enum.Parse<EpollMode>(Environment.GetEnvironmentVariable("RILL_EPOLL") ?? "Level"),

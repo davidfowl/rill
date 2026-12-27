@@ -169,6 +169,9 @@ public sealed partial class Server<TProtocol, TState>
             bool finishBatch = config.FinishReadyBatch && config.Policy == Scheduling.Balanced &&
                 Poll.Persistent && !Poll.Edge;
             int interval = 8, turns = 0;
+#if RILL_IDLE_PROBES
+            int remaining = 0;
+#endif
             try
             {
                 while (!server.stopping)
@@ -183,6 +186,15 @@ public sealed partial class Server<TProtocol, TState>
                     if (empty || turns >= interval)
                     {
                         Polls++;
+#if RILL_IDLE_PROBES
+                        // Only an actual turn restores the budget. Return to the top
+                        // after a miss so timers and admissions still make progress.
+                        if (empty && remaining > 0)
+                        {
+                            remaining--;
+                            empty = false;
+                        }
+#endif
                         int n = Poll.Wait(events, empty ? Timers.Timeout(canSteal ? 2000 : 25000) : 0);
                         Events += n;
                         turns = 0;
@@ -209,6 +221,9 @@ public sealed partial class Server<TProtocol, TState>
                     if (id == 0) continue;
                     ref var entry = ref server.live.Entry(id);
                     ref var c = ref entry.Transport;
+#if RILL_IDLE_PROBES
+                    remaining = config.IdleProbes;
+#endif
                     Turns++;
                     turns++;
                     Outcome status;

@@ -17,17 +17,18 @@ static class RefreshLab
         if (args.Length is not (11 or 12) && !(args.Length == 13 && args[12] == "eager"))
             throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s [eager]]");
         int N(int i) => int.Parse(args[i]);
-        Run(args[1], N(2), N(3), N(4), N(5), N(6), N(7), N(8), N(9), args[10], args.Length >= 12 ? N(11) : 0, true, args.Length == 13);
+        Run(args[1], N(2), N(3), N(4), N(5), N(6), N(7), N(8), N(9), args[10], args.Length >= 12 ? N(11) : 0, true, args.Length == 13, args[0] == "pressure-shards");
     }
 
     // Sample outside the timed interval. Counts include all threads alive
     // at both endpoints. Short-lived management threads may be missed.
     readonly record struct Switches(long Voluntary, long Involuntary)
     {
-        internal static Dictionary<string, Switches>? Capture(int pid)
+        internal static Dictionary<string, Switches>? Capture(params int[] pids)
         {
             if (!OperatingSystem.IsLinux()) return null;
             var result = new Dictionary<string, Switches>();
+            foreach (int pid in pids)
             foreach (var path in Directory.EnumerateDirectories($"/proc/{pid}/task"))
             {
                 try
@@ -47,11 +48,11 @@ static class RefreshLab
             return result;
         }
 
-        internal static Switches? Delta(int pid, Dictionary<string, Switches>? start)
+        internal static Switches? Delta(int[] pids, Dictionary<string, Switches>? start)
         {
             if (start == null) return null;
             long voluntary = 0, involuntary = 0;
-            foreach (var (thread, end) in Capture(pid)!)
+            foreach (var (thread, end) in Capture(pids)!)
                 if (start.TryGetValue(thread, out var old))
                 {
                     voluntary += end.Voluntary - old.Voluntary;
@@ -118,7 +119,7 @@ static class RefreshLab
 
     internal static void Run(string engine, int clients, int seconds, int warm, int run,
         int workers = 2, int senders = 2, int window = 64, int refill = 64, string masks = "single",
-        int rate = 0, bool details = false, bool eager = false)
+        int rate = 0, bool details = false, bool eager = false, bool shards = false)
     {
         int idleMs = details && Environment.GetEnvironmentVariable("RILL_WS_IDLE_MS") is { } idle ? int.Parse(idle) : 3000;
         string ordering = details ? Environment.GetEnvironmentVariable("RILL_WS_ORDER") ?? "linear" : "linear";
@@ -147,11 +148,15 @@ static class RefreshLab
         if (Environment.GetEnvironmentVariable("RILL_WS_WORKER_CPUS") != null &&
             (!managed || !engine.StartsWith("match-", StringComparison.Ordinal)))
             throw new ArgumentException("Worker pinning requires a matched JIT Rill server");
-        if (!managed && engine is not ("cpp" or "tokio" or "aot" or "match-tokio" or "match-cpp" or "match-aot" or "match-aot-small" or "match-aot-reuse" or "aot-small" or "aot-reference") &&
+        if (!managed && engine is not ("cpp" or "tokio" or "aot" or "match-tokio" or "match-cpp" or "match-aot" or "match-aot-wheel" or "match-aot-small" or "match-aot-reuse" or "aot-small" or "aot-reference") &&
             (timedIdle || engine is not ("libuv" or "kestrel" or "netty")))
             throw new ArgumentException(nameof(engine));
+        var replicas = shards ? ThreadPlacement.Read("RILL_WS_REPLICA_CPUS", workers) : null;
+        if (shards && (replicas == null || senderCpus == null || ordering != "paired" ||
+            Environment.GetEnvironmentVariable("RILL_SERVER_CPUS") != null))
+            throw new ArgumentException("pressure-shards needs paired order, sender and replica CPU lists and no shared server mask");
         using var client = Process.GetCurrentProcess();
-        using var server = new RuntimePeer(engine, "ws", workers, idleMs, clients);
+        using var server = new WebSocketHosts(engine, workers, idleMs, clients, replicas);
         var peers = new List<Peer>(clients);
         var threads = new List<Thread>();
         using var ready = new CountdownEvent(senders);
@@ -168,7 +173,7 @@ static class RefreshLab
         {
             for (int i = 0; i < clients; i++)
             {
-                var p = new Peer(server.Port);
+                var p = new Peer(server.Port(i));
                 peers.Add(p);
                 p.Upgrade();
                 p.Update(i);
@@ -380,12 +385,12 @@ static class RefreshLab
                 peers[i * 1024].Update(0);
                 peers[i * 1024].Verify();
             }
-            if (managed) server.ManagedSample();
-            var first = managed ? server.ManagedSample() : null;
-            var serverSwitches = details ? Switches.Capture(server.Pid) : null;
+            if (managed) server.Single.ManagedSample();
+            var first = managed ? server.Single.ManagedSample() : null;
+            var serverSwitches = details ? Switches.Capture(server.Pids) : null;
             var clientSwitches = details ? Switches.Capture(client.Id) : null;
 #if RILL_TIMING
-            if (managed) server.SetTiming(true);
+            if (managed) server.Single.SetTiming(true);
             CallTiming.Start();
 #endif
             var guestStart = details ? GuestCpu() : null;
@@ -397,7 +402,7 @@ static class RefreshLab
             startTime = GetTimestamp();
             deadline = startTime + seconds * Frequency;
             go.Set();
-            Console.Error.WriteLine($"MEASURE {server.Pid} {engine} {clients} {seconds}");
+            Console.Error.WriteLine($"MEASURE {string.Join(',', server.Pids)} {engine} {clients} {seconds}");
             Span<byte> one = stackalloc byte[1];
             for (int i = 0; i < silent.Length; i++)
             {
@@ -415,18 +420,18 @@ static class RefreshLab
             double? stealPct = null;
             if (guestStart is { } a && GuestCpu() is { } b && b.Total > a.Total && b.Stolen >= a.Stolen)
                 stealPct = 100.0 * (b.Stolen - a.Stolen) / (b.Total - a.Total);
-            var serverDelta = Switches.Delta(server.Pid, serverSwitches);
-            var clientDelta = Switches.Delta(client.Id, clientSwitches);
+            var serverDelta = Switches.Delta(server.Pids, serverSwitches);
+            var clientDelta = Switches.Delta([client.Id], clientSwitches);
 #if RILL_TIMING
             CallTiming.Stop();
-            if (managed) server.SetTiming(false);
+            if (managed) server.Single.SetTiming(false);
 #endif
             sampled.Set();
             foreach (var thread in threads) thread.Join();
 #if RILL_TIMING
             CallTiming.Report("client");
 #endif
-            var last = managed ? server.ManagedSample() : null;
+            var last = managed ? server.Single.ManagedSample() : null;
             if (failure != null) throw failure;
             long ops = histogram.Count;
             if (first != null && last != null &&

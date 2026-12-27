@@ -1,0 +1,26 @@
+    PID     TID PSR CLS COMMAND
+ 103656  103656   1   B dotnet
+ 103656  103657   2   B .NET SynchManag
+ 103656  103658   0   B .NET EventPipe
+ 103656  103659   3   B .NET DebugPipe
+ 103656  103660   2   B .NET Debugger
+ 103656  103661   0   B .NET Finalizer
+ 103656  103662   2   B .NET Tiered Com
+ 103656  103663   0   B .NET SigHandler
+ 103656  103665   3   B .NET Sockets
+ 103656  103669   2   B .NET Timer
+ 103656  103670   2   B .NET TP Worker
+ 103656  103671   0   B .NET TP Gate
+ 103656  103672   1   B .NET TP Worker
+ 103656  103677   0   B Generator 0
+ 103656  103678   1   B Generator 1
+ 103656  103679   2   B Generator 2
+ 103656  103680   3   B Generator 3
+ 103664  103664   0   B cpp-matched
+ 103664  103666   0   B cpp-matched
+ 103667  103667   1   B cpp-matched
+ 103667  103668   1   B cpp-matched
+ 103673  103673   2   B cpp-matched
+ 103673  103674   2   B cpp-matched
+ 103675  103675   3   B cpp-matched
+ 103675  103676   3   B cpp-matched

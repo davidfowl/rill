@@ -6,6 +6,8 @@ An arrival schedule assigns each request a time to start. Counting all completed
 
 [Results](../benchmarks/results/pacing/summary.md) · [Every run](../benchmarks/results/pacing/pressure.csv) · [Harness](../benchmarks/Rill.Benchmarks/RefreshLab.cs) · [Shared application](matched.md) · [Kernel costs](kernel.md)
 
+The [CPU placement follow-up](locality.md) gives each sender a dedicated single-worker endpoint. It separates the effect of sharing a CPU from each runtime’s connection distribution.
+
 ## What was outstanding at four seconds?
 
 The original FIFO reader ran the same 1.2 million scheduled updates with each server. The rates in the table count only verified replies within four seconds. The CPU and dispatch-to-verification p99 columns cover all updates including catch-up. Each entry is the median of three runs.

@@ -229,6 +229,9 @@ static class Tests
             using var release = new ManualResetEventSlim();
             using var server = new Server<ByteReply, byte>(new()
             {
+#if RILL_IDLE_PROBES
+                IdleProbes = finish ? 16 : 4,
+#endif
                 Workers = 1, PollBatch = batch, FinishReadyBatch = finish
             });
             var control = (IServerControl)server;

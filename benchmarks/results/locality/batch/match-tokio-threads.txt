@@ -1,0 +1,27 @@
+    PID     TID PSR CLS COMMAND
+ 103885  103885   0   B dotnet
+ 103885  103886   0   B .NET SynchManag
+ 103885  103887   3   B .NET EventPipe
+ 103885  103888   2   B .NET DebugPipe
+ 103885  103889   0   B .NET Debugger
+ 103885  103890   3   B .NET Finalizer
+ 103885  103891   1   B .NET Tiered Com
+ 103885  103892   0   B .NET SigHandler
+ 103885  103895   3   B .NET Sockets
+ 103885  103898   2   B .NET Timer
+ 103885  103899   2   B .NET TP Worker
+ 103885  103900   0   B .NET TP Gate
+ 103885  103901   0   B .NET TP Worker
+ 103885  103908   0   B Generator 0
+ 103885  103909   1   B Generator 1
+ 103885  103910   2   B Generator 2
+ 103885  103911   3   B Generator 3
+ 103885  103912   0   B .NET BGC
+ 103893  103893   0   B tokio-matched
+ 103893  103894   0   B tokio-runtime-w
+ 103896  103896   1   B tokio-matched
+ 103896  103897   1   B tokio-runtime-w
+ 103902  103902   2   B tokio-matched
+ 103902  103903   2   B tokio-runtime-w
+ 103904  103904   3   B tokio-matched
+ 103904  103905   3   B tokio-runtime-w

@@ -6,6 +6,9 @@ public sealed record Options
 {
     internal EpollMode BalancedPoll { get; init; } = EpollMode.Level;
     internal int PollBatch { get; init; } = 64;
+#if RILL_IDLE_PROBES
+    internal int IdleProbes { get; init; }
+#endif
     internal bool FinishReadyBatch { get; init; }
     internal bool PreciseTimers { get; init; } = true;
     public int Port { get; init; }
@@ -57,6 +60,9 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         factory = createState;
         config = options ?? new();
         if (config.Workers is < 1 or > 128 || config.MaxConnections < 1 || config.MaxInputBytes is < 1 or > 67108864 ||
+#if RILL_IDLE_PROBES
+            config.IdleProbes is < 0 or > 64 ||
+#endif
             config.PollBatch is < 1 or > 64 ||
             config.MaxResponseBytes < 1 || config.Port is < 0 or > 65535 ||
             config.Quantum is < 1024 or > 16777216 || !Enum.IsDefined(config.Policy) || !Enum.IsDefined(config.ConnectionTimers))

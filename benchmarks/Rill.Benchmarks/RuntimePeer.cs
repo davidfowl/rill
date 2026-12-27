@@ -24,9 +24,10 @@ sealed class RuntimePeer : IEndpoint, IDisposable
         "heap" or "wheel" or "match-rill" or "match-wheel" or "match-edge" or "match-oneshot" or "match-steal" or "match-adaptive"
         or "match-limit" or "match-batch";
 
-    internal RuntimePeer(string name, string work, int workers, int idleMs = 0, int limit = 4096)
+    internal RuntimePeer(string name, string work, int workers, int idleMs = 0, int limit = 4096, int? cpu = null)
     {
         bool matched = name.StartsWith("match-", StringComparison.Ordinal);
+        bool wheel = name is "wheel" or "match-wheel" or "match-aot-wheel";
         bool limitPoll = name == "match-limit", finishBatch = name == "match-batch";
         string policy = name switch
         {
@@ -41,6 +42,7 @@ sealed class RuntimePeer : IEndpoint, IDisposable
             name = name switch
             {
                 "match-wheel" or "match-tokio" or "match-cpp" or "match-aot" or "match-aot-small" or "match-aot-reuse" => name[6..],
+                "match-aot-wheel" => "aot",
                 _ when Controlled(name) => "rill",
                 _ => throw new ArgumentException("Unknown matched peer")
             };
@@ -65,7 +67,7 @@ sealed class RuntimePeer : IEndpoint, IDisposable
         var binary = command[0];
         // Apply before the server creates any threads. The launcher can
         // independently restrict the client with taskset.
-        if (Environment.GetEnvironmentVariable("RILL_SERVER_CPUS") is { Length: > 0 } cpus)
+        if ((cpu?.ToString() ?? Environment.GetEnvironmentVariable("RILL_SERVER_CPUS")) is { Length: > 0 } cpus)
         {
             if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
             if (cpus.Any(c => !char.IsAsciiDigit(c) && c != ',' && c != '-'))
@@ -80,7 +82,10 @@ sealed class RuntimePeer : IEndpoint, IDisposable
         };
         foreach (var arg in command.AsSpan(1)) start.ArgumentList.Add(arg);
         if (binary == "dotnet" || name is "aot" or "aot-small" or "aot-reuse" or "aot-reference") ServerRuntime.Configure(start);
-        start.Environment["RILL_TIMERS"] = name == "wheel" ? "HierarchicalWheel" : "Heap";
+        // A process restricted to one CPU normally selects workstation GC.
+        // This experiment keeps the same verified GC mode on each replica.
+        if (cpu.HasValue && name == "aot") start.Environment["DOTNET_PROCESSOR_COUNT"] = "2";
+        start.Environment["RILL_TIMERS"] = wheel ? "HierarchicalWheel" : "Heap";
         start.Environment["RILL_LIMIT"] = limit.ToString();
         start.Environment["RILL_IDLE_MS"] = idleMs.ToString();
         if (matched) start.Environment["LD_LIBRARY_PATH"] = Path.GetFullPath(Assets);
