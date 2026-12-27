@@ -1,0 +1,46 @@
+name: WebSocket CPU samples
+
+on:
+  push:
+    branches: [perf/ws-turn]
+    paths: ['scripts/profile-turns.sh', 'scripts/leaf-profile.mjs', 'benchmarks/peers/matched/sample.c']
+  workflow_dispatch:
+    inputs:
+      runner:
+        type: choice
+        options: [ubuntu-24.04-arm, ubuntu-latest]
+        default: ubuntu-24.04-arm
+
+permissions:
+  contents: read
+
+jobs:
+  sample:
+    runs-on: ${{ inputs.runner || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build matched servers and verified clients
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-dev libfmt-dev libssl-dev nettle-dev
+          MATCH_HANDSHAKE=nettle bash scripts/build-matched.sh
+      - name: Sample Rill and C++ on the same CPU layout
+        run: bash scripts/profile-turns.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: leaf-samples
+          path: |
+            artifacts/turns/manifest.txt
+            artifacts/turns/pressure.csv
+            artifacts/turns/leaves.csv
+          if-no-files-found: warn

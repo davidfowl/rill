@@ -460,6 +460,7 @@ static class RefreshLab
             if (managed) server.Single.SetTiming(true);
             CallTiming.Start();
 #endif
+            bool profile = details && Environment.GetEnvironmentVariable("RILL_LEAF_US") != null;
             var guestStart = details ? GuestCpu() : null;
             var before = server.Sample();
             var throttled = details ? Throttled() : null;
@@ -470,6 +471,7 @@ static class RefreshLab
             deadline = startTime + seconds * Frequency;
             go.Set();
             Console.Error.WriteLine($"MEASURE {string.Join(',', server.Pids)} {engine} {clients} {seconds}");
+            if (profile) Console.Error.WriteLine($"WINDOW {startTime} {deadline} {Frequency}");
             Span<byte> one = stackalloc byte[1];
             for (int i = 0; i < silent.Length; i++)
             {
