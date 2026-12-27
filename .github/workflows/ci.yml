@@ -77,16 +77,23 @@ jobs:
       - name: Validate archived receive and CPU placement records
         run: |
           dir=benchmarks/results/receive
-          for file in scripts/{build-event-peers,build-wire,receive-lab,compare-disjoint,compare-http-source,compare-handshake,compare-refresh}.sh; do bash -n "$file"; done
+          for file in scripts/{build-event-peers,build-wire,receive-lab,compare-disjoint,compare-http-source,compare-handshake,compare-refresh,compare-allocations}.sh; do bash -n "$file"; done
           node scripts/receive-report.mjs "$dir/paired"
           node scripts/receive-report.mjs "$dir/shared"
           node scripts/disjoint-report.mjs "$dir/split"
           node scripts/http-source-report.mjs "$dir/source"
+          for layout in shared isolated refresh; do
+            node scripts/receive-report.mjs "benchmarks/results/arm64/$layout"
+          done
           node scripts/disjoint-report.mjs benchmarks/results/arm64/split
           node scripts/disjoint-report.mjs benchmarks/results/arm64/lanes
           node scripts/handshake-report.mjs benchmarks/results/handshake/x64
           node scripts/refresh-report.mjs benchmarks/results/refresh/x64
           node scripts/refresh-report.mjs benchmarks/results/refresh/arm64
+          for arch in x64 arm64; do
+            awk -F, 'NR==1 {next} NF!=13 || $10!=0 || $11!=0 || $12<4096 || $13<4096 {exit 1} END {if (NR!=19) exit 1}' \
+              "benchmarks/results/worker-allocations/$arch/allocations.csv"
+          done
           git diff --exit-code -- benchmarks/results
       - name: Build Linux benchmark peers with the shared protocol
         run: |

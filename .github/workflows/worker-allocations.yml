@@ -2,9 +2,6 @@ name: Native AOT worker allocations
 
 on:
   workflow_dispatch:
-  push:
-    branches: [bench/arm64]
-    paths: [scripts/compare-allocations.sh]
 
 permissions:
   contents: read

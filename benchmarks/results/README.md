@@ -4,8 +4,10 @@ Network runs use TCP loopback on Linux. Earlier studies use x64. The Arm64 studi
 
 | Study | Data | How to repeat |
 |---|---|---|
-| WebSocket senders on Arm64 | [CPU split](arm64/split/summary.md) · [Thread counts and depth](arm64/lanes/summary.md) | [Method](../../scripts/compare-disjoint.sh) |
+| Arm64 matched transports | [Separate CPUs](arm64/isolated/summary.md) · [Shared CPUs](arm64/shared/summary.md) · [Timer control](arm64/refresh/summary.md) | [Benchmark design](../../docs/arm64.md) |
+| WebSocket senders on Arm64 | [CPU split](arm64/split/summary.md) · [Thread counts and depth](arm64/lanes/summary.md) | [Method](../../docs/arm64.md#does-the-client-have-headroom) |
 | Idle memory by WebSocket handshake provider | [Six transports on x64](handshake/x64/summary.md) | [Memory attribution](../../docs/handshake.md) |
+| Native AOT worker allocations | [x64](worker-allocations/x64/allocations.csv) · [Arm64](worker-allocations/arm64/allocations.csv) | [Allocation probes](../../docs/footprint.md#native-aot-worker-allocations) |
 | Connection timer refresh | [x64](refresh/x64/summary.md) · [Arm64](refresh/arm64/summary.md) | [Relative deadlines](../../docs/deadlines.md#relative-deadlines-on-the-connection-api) |
 | Receive handoff and six matched transports | [Paired](receive/paired/summary.md) · [Shared](receive/shared/summary.md) · [CPU budgets](receive/split/summary.md) · [HTTP source alignment](receive/source/summary.md) | [Design and reproduction](../../docs/receive.md) |
 | WebSocket epoll interval and slot placement | [Saturation](locality/dispatch/summary.md) · [Fixed arrivals](locality/dispatch-paced/summary.md) · [Lifetime counters](locality/dispatch/lifetime.csv) | [Poll interval study](../../docs/dispatch.md) |

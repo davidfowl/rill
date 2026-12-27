@@ -86,26 +86,47 @@ The [protocol contract](docs/protocol.md) covers pause, resume, yield, close, ab
 
 ## Benchmarks
 
-The [six-server study](docs/receive.md) runs the same compiled application protocol over loopback on one Linux x64 runner. The client and each server share four logical CPUs on two cores. Each cell is a median of three trials. The Rill row uses a **research build** with worker-local receive storage, Native AOT, Server GC, readiness batching, a timing wheel and reply reuse. A [separate comparison](benchmarks/results/receive/paired/summary.md) found no consistent gain from the receive change, so the library keeps its existing buffer ownership.
+The [Arm64 study](docs/arm64.md) runs six TCP servers with the same compiled application protocol and verified loopback clients. Each table shows the median of three trials on one machine. The machines have different CPUs, so compare rows **within** a table. These early results describe specific workloads and builds.
+
+HTTP uses ordinary writes of 1 MiB bodies. Redis pipelines 16 GETs. WebSocket clients check sequence numbers and running totals across 4,096 stateful sessions. Four silent sessions must expire. WebSocket throughput, server CPU and send p99 come from saturation tests. The idle column comes from a separate test with five-minute deadlines.
+
+### Neoverse V3 with separate client and server CPUs
+
+Two cores run the client and two run the server. Rill had the highest median HTTP and Redis throughput in this [rotation](benchmarks/results/arm64/isolated/summary.md). The Redis ranges overlap. C++ epoll led on WebSocket throughput and CPU per update.
 
 | Server | HTTP Gbit/s | Redis M GET/s | WebSocket k/s | Server µs/update | Send p99 µs | Idle RSS MiB |
 |---|---:|---:|---:|---:|---:|---:|
-| Rill candidate | 103.70 | 3.01 | 187.62 | 9.47 | 789 | 10.34 |
-| Tokio | 102.05 | 2.78 | 169.17 | 9.77 | 1216 | 14.09 |
-| C++ epoll | 106.08 | 3.11 | 190.69 | 9.05 | 894 | 11.49 |
-| libuv | 104.46 | 2.99 | 187.35 | 9.82 | 831 | 12.45 |
-| Netty | 101.23 | 2.86 | 152.53 | 11.41 | 946 | 138.89 |
-| Kestrel | 58.76 | 2.24 | 128.13 | 16.91 | 1341 | 85.16 |
+| Rill | 160.46 | 5.60 | 444.52 | 4.27 | 107 | 5.24 |
+| Tokio | 155.12 | 5.18 | 375.56 | 4.88 | 112 | 9.19 |
+| C++ epoll | 129.85 | 5.55 | 472.22 | 4.03 | 100 | 6.75 |
+| libuv | 158.10 | 5.58 | 441.08 | 4.31 | 108 | 7.59 |
+| Netty | 156.62 | 5.26 | 357.68 | 5.24 | 135 | 96.25 |
+| Kestrel | 58.08 | 2.97 | 226.31 | 8.81 | 222 | 80.44 |
 
-HTTP uses ordinary writes of 1 MiB objects. Redis pipelines 16 GETs. The WebSocket client checks every sequence and running total. Send p99 runs from dispatch through verification at saturation. At 300K scheduled arrivals/s the Rill candidate fell behind. Its p99 from intended arrival was **2.364 seconds**. The [CPU split](benchmarks/results/receive/split/summary.md) shows why this runner cannot establish generator headroom at 300K/s.
+All three Rill saturation trials cleared 300K updates/s at under 4.5 µs server CPU/update and under 500 µs send p99. **Scheduled latency remains a gap.** With 300K arrivals/s, p99 measured from the intended arrival was 885 µs. The client was already 781 µs late at dispatch at p99.
 
-[Throughput, latency, CPU and fairness](benchmarks/results/receive/shared/summary.md) · [Raw data](benchmarks/results/receive/shared) · [Earlier two-worker results](benchmarks/results/footprint/speed/summary.md) · [Pinned clients](docs/network-placement.md) · [Epoll scheduling](docs/dispatch.md)
+### Neoverse N2 with four shared CPUs
+
+The client and server compete for the same four cores. In this [rotation](benchmarks/results/arm64/shared/summary.md) Rill missed both the Redis and WebSocket throughput targets. No server sustained 300K verified updates/s.
+
+| Server | HTTP Gbit/s | Redis M GET/s | WebSocket k/s | Server µs/update | Send p99 µs | Idle RSS MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| Rill | 96.87 | 2.83 | 197.63 | 8.64 | 660 | 5.40 |
+| Tokio | 92.38 | 2.53 | 198.02 | 7.82 | 997 | 9.22 |
+| C++ epoll | 97.43 | 2.94 | 195.05 | 8.55 | 585 | 6.78 |
+| libuv | 97.77 | 2.90 | 182.46 | 8.59 | 650 | 7.82 |
+| Netty | 92.72 | 2.43 | 138.60 | 13.15 | 1040 | 114.78 |
+| Kestrel | 57.61 | 1.85 | 117.14 | 19.53 | 1229 | 81.17 |
+
+Rill used speed-optimized Native AOT, Server GC, a timing wheel, ready batch completion and reply reuse. Both rotations preceded the [relative timer optimization](docs/deadlines.md#relative-deadlines-on-the-connection-api). The [before-and-after TCP comparison](docs/arm64.md#measuring-the-timer-change-over-tcp) found no clear throughput change.
+
+[Raw V3 trials](benchmarks/results/arm64/isolated) · [Raw N2 trials](benchmarks/results/arm64/shared) · [Earlier x64 study](docs/receive.md) · [Client CPU budgets](docs/arm64.md#does-the-client-have-headroom) · [All measurements](benchmarks/results/README.md)
 
 ### Memory
 
-Idle RSS includes the entire server process with 4,096 open WebSockets and one five-minute deadline each. The client runs separately. Kernel socket memory is outside process RSS. The Rill candidate used the least idle RSS in this study and missed the 7 MiB target. Its [idle measurements](benchmarks/results/receive/shared/resident.csv) ranged from 10.21 to 10.36 MiB.
+Idle RSS counts the entire server process, including shared libraries. The client and kernel socket memory are outside that total. Both Arm64 rotations used Nettle in the shared WebSocket handshake. In a [separate x64 comparison](docs/handshake.md), Rill used **5.97 MiB** with Nettle and **10.23 MiB** with OpenSSL. Both measurements include 4,096 live WebSockets. The Rill library itself has no dependency on either provider.
 
-Rill used [6.98 MiB on an earlier host](docs/single-process.md#startup-and-reply-buffer-reuse). Runtime versions, host memory mappings and workload settings matter. The [memory study](docs/footprint.md) separates idle, active and shared memory costs.
+The [Native AOT allocation probe](docs/footprint.md#native-aot-worker-allocations) measured zero managed bytes on both warmed workers across 36 intervals on x64 and Arm64. It covers both the C# samples and the matched application with eight clients. Setup, native memory and behavior under heavier backpressure require separate measurements.
 
 ### C# sample measurements
 

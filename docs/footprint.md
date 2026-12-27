@@ -45,6 +45,24 @@ The harness preserves the initial row and the strict zero-byte CI check. After a
 
 The client checks every HTTP byte, Redis value and WebSocket sequence and total. The server’s read and write counters must agree with the expected byte counts. The counters cover managed allocations on the two workers. Admission, connection setup, the control thread, native libraries, OS allocations, and behavior under more severe backpressure require separate measurement.
 
+### Native AOT worker allocations
+
+[Linux x64](../benchmarks/results/worker-allocations/x64/allocations.csv) · [Linux Arm64](../benchmarks/results/worker-allocations/arm64/allocations.csv) · [Workflow run](https://github.com/davidfowl/rill/actions/runs/52168376819)
+
+The [allocation probe](../scripts/compare-allocations.sh) publishes a smaller entry point for the existing [worker measurement](../benchmarks/Rill.Benchmarks/AllocationLab.cs). Both the C# samples and the matched application run under speed-optimized Native AOT with Server GC. The samples use their timed callbacks with the default heap. The matched server enables ready batch completion, reply reuse and the hierarchical wheel with a three-second idle deadline for WebSockets. Each workload owns a new server and two new worker threads.
+
+Every one of **36 measured intervals** recorded zero managed bytes on both workers. Each positive control recorded 4,120 bytes for an intentional 4,096-byte array. There were three runs per protocol, workload and architecture. Each interval had eight connected clients and included the following verified work after warm-up.
+
+| Workload | Operations per interval | Bytes read | Bytes written |
+|---|---:|---:|---:|
+| HTTP | 1,024 bodies | 41,984 | 1,073,827,840 |
+| Redis | 524,288 GETs | 11,534,336 | 37,224,448 |
+| WebSocket | 65,536 updates | 1,441,792 | 1,179,648 |
+
+This test does not measure throughput or prove that a new backpressure pattern will never require another pending reply buffer. It cannot resolve the isolated JIT result above. The counters exclude native allocations, connection establishment, the client and the control thread.
+
+On a Linux machine with at least two logical CPUs, the .NET 10 Native AOT prerequisites and `nettle-dev`, run `MATCH_HANDSHAKE=nettle bash scripts/compare-allocations.sh`. The manual **Native AOT worker allocations** workflow runs both architectures. A nonzero reading fails the driver after all completed measurements are retained.
+
 ## Measuring the entire process
 
 Each [idle trial](../benchmarks/Rill.Benchmarks/RuntimePeer.cs) starts a fresh two-worker server, upgrades TCP clients, sends a first update and checks the sequence and total. The client waits 500 ms at each of 1, 1,024 and 4,096 sockets, then reads the server’s [Linux smaps](../benchmarks/Rill.Benchmarks/ResidentMemory.cs). All sessions receive another verified update and a closing handshake. There is no forced collection. Armed and unarmed runs use separate processes. The C# hosts verify Server GC.

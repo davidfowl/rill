@@ -1,0 +1,13 @@
+revision=3c762c43dc315d84f53230ca131a4bde8aebb3b7 compiler=NativeAOT gc=server rounds=3 handshake=nettle
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               GenuineIntel
+Model name:                              INTEL(R) XEON(R) PLATINUM 8573C
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+Virtualization type:                     full
+10.0.405
+6c23117dd8d879409457679e21f251795a5d17da18ad2e13da9659e8c683b59e  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+f80eadb4f548bc50baedeba7c0f917091893a324619b6abac04b350b430d4ba7  artifacts/worker-allocations/aot/Rill.Benchmarks

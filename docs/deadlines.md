@@ -70,6 +70,8 @@ The [refresh loop](../benchmarks/peers/TimerRefresh.cs) warms 4,096 connection s
 
 Run `bash scripts/compare-refresh.sh` on Linux x64 or Arm64 with Git history, .NET 10, Node and the Native AOT prerequisites. Only `IProtocol.cs` differs between builds. The [conversion tests](../tests/Rill.Tests/TimerTests.cs) also exercise fractional frequencies, a one-tick delay, negative inputs and overflow.
 
+In the [paired TCP study](arm64.md#measuring-the-timer-change-over-tcp), both builds used 2.96 µs of server CPU per WebSocket update in the median saturation trial. The faster reset produced no clear throughput gain. Two of four trials with the new conversion missed the scheduled latency target.
+
 ## Real TCP with idle deadlines
 
 [All trials](../benchmarks/results/deadlines/refresh.csv) · [Workload](../benchmarks/Rill.Benchmarks/RefreshLab.cs) · [Minute runs, bursts and memory](load.md)
