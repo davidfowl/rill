@@ -21,6 +21,27 @@ internal readonly struct MatchedProtocol : IProtocol<MatchedState>
 {
     const uint Invalid = 1, FileReply = 2, Reset = 4, Close = 8;
     static uint work;
+#if RILL_HTTP_LAYOUT
+    static int fileStart;
+
+    // Diagnostic only. Compare the original array with a pinned fixture at
+    // controlled page offsets. Record the offset, never the address.
+    static unsafe void Layout(int size)
+    {
+        if (Environment.GetEnvironmentVariable("RILL_HTTP_OFFSET") is { } text)
+        {
+            int target = int.Parse(text);
+            if ((uint)target >= 4096) throw new ArgumentOutOfRangeException(nameof(target));
+            byte[] pinned = GC.AllocateUninitializedArray<byte>(size + 4095, pinned: true);
+            fixed (byte* p = pinned)
+                fileStart = (target - (int)((nuint)p & 4095)) & 4095;
+            fixture.AsSpan().CopyTo(pinned.AsSpan(fileStart));
+            fixture = pinned;
+        }
+        fixed (byte* p = fixture)
+            Console.Error.WriteLine($"OFFSET,{(nuint)(p + fileStart) & 4095}");
+    }
+#endif
     static byte[] fixture = [];
     static readonly TimeSpan Idle = TimeSpan.FromMilliseconds(int.Parse(Environment.GetEnvironmentVariable("RILL_IDLE_MS") ?? "0"));
 
@@ -40,6 +61,9 @@ internal readonly struct MatchedProtocol : IProtocol<MatchedState>
         fixture = size == 0 ? [] : File.ReadAllBytes($"artifacts/peers/{name}.bin");
         if (fixture.Length != size || Marshal.SizeOf<WireState>() != 32)
             throw new InvalidDataException("Incorrect fixture or ABI");
+#if RILL_HTTP_LAYOUT
+        if (kind == 0) Layout(size);
+#endif
         return new(options with { MaxInputBytes = 512, Quantum = 2 * 1024 * 1024 });
     }
 
@@ -71,13 +95,22 @@ internal readonly struct MatchedProtocol : IProtocol<MatchedState>
         }
 #endif
         ref var s = ref state.Wire;
+#if RILL_HTTP_LAYOUT
+        fixed (byte* src = input, dst = state.Output, data = fixture.AsSpan(fileStart))
+#else
         fixed (byte* src = input, dst = state.Output, data = fixture)
+#endif
             Step(ref s, work, src, (uint)input.Length, dst, data);
         if ((s.Flags & Invalid) != 0) { c.Abort(); return; }
         if (s.Consumed == 0) return;
         c.Consume((int)s.Consumed);
         if ((s.Flags & Reset) != 0 && Idle > TimeSpan.Zero) c.ScheduleAfter(Idle, 1);
+#if RILL_HTTP_LAYOUT
+        c.Write((s.Flags & FileReply) != 0 ? fixture.AsMemory(fileStart, (int)s.Bytes)
+            : state.Output.AsMemory(0, (int)s.Bytes));
+#else
         c.Write(((s.Flags & FileReply) != 0 ? fixture : state.Output).AsMemory(0, (int)s.Bytes));
+#endif
         if ((s.Flags & Close) != 0) c.Close();
     }
 
