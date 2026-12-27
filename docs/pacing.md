@@ -6,7 +6,7 @@ An arrival schedule assigns each request a time to start. Counting all completed
 
 [Results](../benchmarks/results/pacing/summary.md) · [Every run](../benchmarks/results/pacing/pressure.csv) · [Harness](../benchmarks/Rill.Benchmarks/RefreshLab.cs) · [Shared application](matched.md) · [Kernel costs](kernel.md)
 
-A [single-process study](single-process.md) measures the two intervals on each late update and compares fixed and pooled arrival schedules. The [CPU placement follow-up](locality.md) gives each sender a dedicated single-worker endpoint. It separates the effect of sharing a CPU from each runtime’s connection distribution.
+The [sender follow-up](senders.md) compares spinning and sleeping on the same arrival schedule and traces consecutive late starts. A [single-process study](single-process.md) measures the two intervals on each late update and compares fixed and pooled arrival schedules. The [CPU placement follow-up](locality.md) gives each sender a dedicated single-worker endpoint. It separates the effect of sharing a CPU from each runtime’s connection distribution.
 
 ## What was outstanding at four seconds?
 

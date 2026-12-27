@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using Lab;
 using Rill;
 using static System.Diagnostics.Stopwatch;
+using Phase = SenderTrace.Phase;
 
 // One outstanding update per socket. A sender owns a disjoint slice of
 // connections. Every timed send has a matching checked receive, including
@@ -14,11 +15,11 @@ static class RefreshLab
     internal static void Pressure(string[] args)
     {
         if (args is [_, "header"]) { Console.WriteLine(Header + Extra); return; }
-        if (args.Length is not (11 or 12) && !(args.Length == 13 && args[12] is "eager" or "pooled"))
-            throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s [eager|pooled]]");
+        if (args.Length is not (11 or 12) && !(args.Length == 13 && args[12] is "eager" or "pooled" or "batch" or "sleep"))
+            throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s [eager|pooled|batch|sleep]]");
         int N(int i) => int.Parse(args[i]);
         Run(args[1], N(2), N(3), N(4), N(5), N(6), N(7), N(8), N(9), args[10], args.Length >= 12 ? N(11) : 0, true,
-            args.Length == 13 && args[12] == "eager", args[0] == "pressure-shards", args.Length == 13 && args[12] == "pooled");
+            args[0] == "pressure-shards", args.Length == 13 ? args[12] : "fixed");
     }
 
     // Sample outside the timed interval. Counts include all threads alive
@@ -120,8 +121,10 @@ static class RefreshLab
 
     internal static void Run(string engine, int clients, int seconds, int warm, int run,
         int workers = 2, int senders = 2, int window = 64, int refill = 64, string masks = "single",
-        int rate = 0, bool details = false, bool eager = false, bool shards = false, bool pooled = false)
+        int rate = 0, bool details = false, bool shards = false, string pacing = "fixed")
     {
+        bool eager = pacing == "eager", pooled = pacing == "pooled";
+        bool batch = pacing is "batch" or "sleep", sleep = pacing == "sleep";
         int idleMs = details && Environment.GetEnvironmentVariable("RILL_WS_IDLE_MS") is { } idle ? int.Parse(idle) : 3000;
         string ordering = details ? Environment.GetEnvironmentVariable("RILL_WS_ORDER") ?? "linear" : "linear";
         if (idleMs is not (0 or 3000) || ordering is not ("linear" or "shuffle" or "paired")) throw new ArgumentException();
@@ -134,8 +137,16 @@ static class RefreshLab
             throw new ArgumentException("Read probes require Linux FIFO mode and a limit from 0 through 256");
         if (eager && (!OperatingSystem.IsLinux() || readyFirst || rate <= 0 || probes != 0))
             throw new ArgumentException("Eager pacing requires a positive rate, Linux FIFO mode and no read retries");
-        if (pooled && (eager || readyFirst || rate <= 0 || probes != 0))
+        if (batch && (readyFirst || rate <= 0 || probes != 0 || window != refill))
+            throw new ArgumentException("Batched pacing requires a positive rate, FIFO, full refills and no read retries");
+        if (sleep && (!OperatingSystem.IsLinux() || !Environment.Is64BitProcess || Frequency != 1_000_000_000))
+            throw new PlatformNotSupportedException("Sleep pacing requires 64-bit Linux with a nanosecond clock");
+        if (pooled && (readyFirst || rate <= 0 || probes != 0))
             throw new ArgumentException("Pooled pacing requires a positive rate, FIFO and no read retries");
+#if RILL_SENDER_TRACE
+        if (readyFirst || eager || pooled || probes != 0 || rate <= 0)
+            throw new ArgumentException("Trace a paced, fixed-order FIFO run without read probes");
+#endif
         long emptyReads = 0, fallbacks = 0;
         long nextArrival = -1;
         long dispatched = 0, verified = 0, earlyReads = 0, earlyEmpty = 0;
@@ -220,6 +231,7 @@ static class RefreshLab
                         var buffer = masks == "buffer" ? new byte[8192] : null;
                         int maskPosition = 8192;
                         int offset = start;
+                        SenderTrace trace = default;
 
                         void Drive(bool timed)
                         {
@@ -229,9 +241,22 @@ static class RefreshLab
                             long limit = (long)rate * seconds;
                             long stop = timed ? deadline : until;
                             bool paced = timed && rate > 0;
+                            trace.Start(timed ? startTime : GetTimestamp());
                             while (true)
                             {
                                 if (paced ? ordinal >= limit : GetTimestamp() >= stop) break;
+                                if (paced && batch)
+                                {
+                                    // Silent slots take up space, never arrival ordinals.
+                                    int size = timedIdle ? ArrivalBatch.ActiveSlots(start, end, offset, window) : window;
+                                    if (size > 0)
+                                    {
+                                        long last = ArrivalBatch.Last(ordinal, limit, senders, size);
+                                        trace.Enter(Phase.Pace, GetTimestamp());
+                                        ArrivalBatch.Wait(startTime + (long)(((Int128)last * Frequency) / rate), sleep);
+                                        trace.Enter(Phase.Other, GetTimestamp());
+                                    }
+                                }
                                 while (pending < window && (!paced || ordinal < limit))
                                 {
                                     // In pooled mode the next available sender claims the next
@@ -263,12 +288,18 @@ static class RefreshLab
                                         if (paced)
                                         {
                                             targets[slot] = target;
-                                            while (GetTimestamp() < target) Thread.SpinWait(1);
+                                            if (!batch)
+                                            {
+                                                trace.Enter(Phase.Pace, GetTimestamp());
+                                                while (GetTimestamp() < target) Thread.SpinWait(1);
+                                            }
                                             if (!pooled) ordinal += senders;
                                         }
                                         timestamps[slot] = GetTimestamp();
+                                        trace.Dispatch(timestamps[slot], targets[slot]);
                                         if (paced)
                                         {
+                                            if (timestamps[slot] < target) throw new IOException("Early dispatch");
                                             if (timestamps[slot] < deadline) starts++;
                                             lag!.Add(timestamps[slot] - targets[slot]);
                                         }
@@ -283,6 +314,7 @@ static class RefreshLab
                                             peers[id].Update(id % 17 - 8, buffer.AsSpan(maskPosition, 4));
                                             maskPosition += 4;
                                         }
+                                        trace.Enter(Phase.Other, GetTimestamp());
                                     }
                                     if (++write == window) write = 0;
                                     pending++;
@@ -322,6 +354,7 @@ static class RefreshLab
                                     }
                                     if (!timed || !timedIdle || id % 1024 != 0)
                                     {
+                                        trace.Enter(Phase.Verify, GetTimestamp());
                                         if (probe)
                                         {
                                             if (!peers[id].TryVerify()) { empty++; return false; }
@@ -337,6 +370,7 @@ static class RefreshLab
                                         if (timed)
                                         {
                                             long now = GetTimestamp();
+                                            trace.Enter(Phase.Other, now);
                                             h.Add(now - timestamps[slot]);
                                             if (paced)
                                             {
@@ -354,6 +388,7 @@ static class RefreshLab
                                             }
                                             counts[id]++;
                                         }
+                                        else trace.Enter(Phase.Other, GetTimestamp());
                                     }
                                     if (readyFirst) timestamps[slot] = 0;
                                     if (++read == window) read = 0;
@@ -363,7 +398,9 @@ static class RefreshLab
                             }
                         }
 
+                        trace.Prepare();
                         Drive(false);
+                        trace.Prepare();
                         polls = misses = waits = 0;
                         if (poller != null && timedIdle)
                             for (int id = start; id < end; id++)
@@ -373,6 +410,7 @@ static class RefreshLab
                         go.Wait();
                         if (Volatile.Read(ref failure) != null || deadline == 0) return;
                         Drive(true);
+                        trace.Enter(Phase.Other, GetTimestamp());
                         // Capture /proc before any generator exits. Histogram
                         // merging happens after the last verified response.
                         completed = true;
@@ -380,6 +418,7 @@ static class RefreshLab
                         sampled.Wait();
                         lock (histogram)
                         {
+                            trace.Report(lane);
                             lateCount += late;
                             lateDispatch = checked(lateDispatch + beforeSend);
                             lateAfter = checked(lateAfter + afterSend);
@@ -503,7 +542,7 @@ static class RefreshLab
                 idleMs, ordering, serverDelta?.Voluntary, serverDelta?.Involuntary, clientDelta?.Voluntary, clientDelta?.Involuntary,
                 clientUserSeconds, serverUserSeconds, last?.Stats.Arms - first?.Stats.Arms, last?.Stats.Steals - first?.Stats.Steals,
                 completions, readyFirst ? clientPolls : null, last?.Events - first?.Events, last?.Repeats - first?.Repeats,
-                probes, emptyReads, fallbacks, rate == 0 ? "unpaced" : eager ? "eager" : pooled ? "pooled" : "fixed",
+                probes, emptyReads, fallbacks, rate == 0 ? "unpaced" : pacing,
                 rate > 0 ? dispatched : null, rate > 0 ? verified : null,
                 rate > 0 ? dispatchMiss : null, rate > 0 ? scheduledMiss : null, earlyReads, earlyEmpty, stealPct,
                 rate > 0 ? (double)lateDispatch / Frequency : null,

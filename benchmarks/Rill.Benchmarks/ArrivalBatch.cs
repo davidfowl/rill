@@ -1,0 +1,46 @@
+using System.Runtime.InteropServices;
+using static System.Diagnostics.Stopwatch;
+
+// Client-only pacing control. With full FIFO refills, release the group when
+// its LAST arrival is due. Every update keeps its individual target and cost.
+internal static class ArrivalBatch
+{
+    internal static int ActiveSlots(int start, int end, int offset, int window)
+    {
+        // Every 1024th socket is silent. The window spans at most one wrap.
+        static int SilentBefore(int index) => (index + 1023) / 1024;
+        int after = offset + window;
+        int silent = SilentBefore(Math.Min(end, after)) - SilentBefore(offset);
+        if (after > end) silent += SilentBefore(start + (after - end)) - SilentBefore(start);
+        return window - silent;
+    }
+
+    internal static long Last(long ordinal, long limit, int stride, int capacity) =>
+        ordinal + Math.Min((limit - ordinal - 1) / stride, capacity - 1) * stride;
+
+    [StructLayout(LayoutKind.Sequential)]
+    readonly struct Timespec(long seconds, long nanoseconds)
+    {
+        internal readonly long Seconds = seconds;
+        internal readonly long Nanoseconds = nanoseconds;
+    }
+
+    [DllImport("libc", SetLastError = true)]
+    static extern int nanosleep(in Timespec request, nint remaining);
+
+    internal static void Wait(long release, bool sleep)
+    {
+        long left;
+        while ((left = release - GetTimestamp()) > 0)
+        {
+            if (!sleep) { Thread.SpinWait(1); continue; }
+            // 64-bit Linux Stopwatch ticks are ns. Use relative time so the
+            // clocks need no common epoch. Recheck on interruption or wake.
+            if (nanosleep(new(left / Frequency, left % Frequency), 0) != 0)
+            {
+                int error = Marshal.GetLastPInvokeError();
+                if (error != 4) throw new System.ComponentModel.Win32Exception(error); // EINTR
+            }
+        }
+    }
+}

@@ -1,0 +1,12 @@
+base=d28a5cf6afc2c0024d1ce5638dbb26e0b61a2d35
+CPU CORE L1d:L1i:L2:L3
+  0    0 0:0:0:0
+  1    1 0:0:0:0
+  2    2 1:1:1:0
+  3    3 1:1:1:0
+  4    4 2:2:2:0
+Linux 6.18.64 x86_64 GNU/Linux
+400000 100000
+4b6a0bc7b13c7e29e0d281ccbdf871475d904dfae3dd8b451293b2363a8ccedb  artifacts/peers/aot-speed-reuse/RillAot
+6c1dcd68d8f18f083123d61a6c14efe1a061b18517d6fb80cca242e223e04054  artifacts/peers/librill_wire.so
+a88fab06972481ee60ad98daf88aa441dddf44c29c786e4b5f0c1d13c66d0ce5  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll

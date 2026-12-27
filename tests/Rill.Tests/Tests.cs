@@ -59,6 +59,7 @@ static class Tests
         TestSlots();
         TestReadiness();
         TestSenderOrder();
+        TestArrivalBatch();
         if (OperatingSystem.IsLinux()) TestPlacementList();
         if (OperatingSystem.IsLinux()) TestReadyBurst();
         TimerTests.Test();
@@ -235,6 +236,29 @@ static class Tests
             }
         }
         finally { Environment.SetEnvironmentVariable(variable, prior); }
+    }
+
+    static void TestArrivalBatch()
+    {
+        foreach (var (start, end) in new[] { (0, 1024), (1011, 1035), (1024, 4096), (4090, 8199) })
+        foreach (int width in new[] { 1, 12, end - start })
+        {
+            int active = 0;
+            for (int i = start; i < start + width; i++) if (i % 1024 != 0) active++;
+            for (int offset = start; offset < end; offset++)
+            {
+                Require(ArrivalBatch.ActiveSlots(start, end, offset, width) == active, "Silent slot at FIFO wrap");
+                if (offset % 1024 == 0) active++;
+                if ((start + (offset - start + width) % (end - start)) % 1024 == 0) active--;
+            }
+        }
+        for (int lane = 0; lane < 3; lane++)
+        for (int ordinal = lane; ordinal < 101; ordinal += 3)
+        {
+            long last = ArrivalBatch.Last(ordinal, 101, 3, 7);
+            Require(last >= ordinal && last < 101 && last % 3 == lane &&
+                (last == ordinal + 18 || last + 3 >= 101), "Incorrect arrival group boundary");
+        }
     }
 
     static void TestSenderOrder()

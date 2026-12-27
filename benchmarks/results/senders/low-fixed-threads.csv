@@ -1,0 +1,27 @@
+side,thread,elapsed_ms,user_ms,kernel_ms,on_cpu_ms,run_queue_ms,slices,voluntary,involuntary
+server,RillAot,6010.495,0,0,0.000,0.000,0,0,0
+server,.NET Finalizer,6010.495,0,0,0.000,0.000,0,0,0
+server,.NET Server GC,6010.495,0,0,0.000,0.000,0,0,0
+server,.NET Server GC,6010.495,0,0,0.000,0.000,0,0,0
+server,.NET Server GC,6010.495,0,0,0.000,0.000,0,0,0
+server,.NET Server GC,6010.495,0,0,0.000,0.000,0,0,0
+server,.NET SigHandler,6010.495,0,0,0.000,0.000,0,0,0
+server,Rill 0,6010.495,190,1180,1369.166,4476.860,18900,18861,39
+server,Rill 1,6010.495,200,1190,1377.612,4474.437,18966,18920,46
+server,Rill 2,6010.495,290,1100,1387.256,4467.662,18921,18876,45
+server,Rill 3,6010.495,390,960,1359.324,4495.951,18921,18881,41
+server,Rill accept,6010.495,0,0,1.682,29.549,239,239,0
+client,dotnet,6010.495,0,0,0.446,22.214,10,2,8
+client,.NET SynchManag,6010.495,0,0,0.000,0.000,0,0,0
+client,.NET EventPipe,6010.495,0,0,0.000,0.000,0,0,0
+client,.NET DebugPipe,6010.495,0,0,0.000,0.000,0,0,0
+client,.NET Debugger,6010.495,0,0,0.000,0.000,0,0,0
+client,.NET Finalizer,6010.495,0,0,0.703,0.287,3,3,0
+client,.NET Tiered Com,6010.495,0,0,1.145,0.394,2,2,0
+client,.NET SigHandler,6010.495,0,0,0.000,0.000,0,0,0
+client,.NET Sockets,6010.495,0,0,0.000,0.000,0,0,0
+client,Generator 0,6010.495,4120,490,4617.260,1153.533,18875,18726,148
+client,Generator 1,6010.495,250,4350,4602.780,1160.234,18928,18594,334
+client,Generator 2,6010.495,3900,700,4601.758,1161.224,18879,18700,178
+client,Generator 3,6010.495,4020,600,4621.241,1136.690,18883,18692,191
+client,.NET BGC,6010.495,0,0,0.000,0.000,0,0,0

@@ -1,0 +1,5 @@
+# WebSocket client pilots
+
+Each row is a single exploratory run with four sender and worker pairs, one listener, 4,096 sockets and a three-second idle deadline. Linux SCHED_BATCH, Server GC, the speed-optimized Native AOT host with WebSocket reply reuse, two seconds of warm-up and four seconds of measurement. Each digit of the CPU field names one CPU. The placement run varies which four of the VM's five CPUs are assigned to the pairs. Refill varies the outstanding window and how many replies free slots at a time. Wait tests grouped dispatch at several window sizes. See the [sender experiment](../../../../docs/senders.md).
+
+The manifest hashes identify the exact binaries. The first line gives the checkout at the time. Placement and refill ran before any client changes. Wait used a development client with a linear scan for silent sockets before the constant-time count and the early dispatch check were added. Keep these exploratory measurements separate from the three full comparison rounds.

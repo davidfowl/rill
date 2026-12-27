@@ -42,3 +42,19 @@ assert.ok(+p.expired===1 && +p.least>0 && +p.least*1023<=+p.updates && +p.most*1
 assert.ok(+p.dispatch_by_end>=+p.verified_by_end && +p.dispatch_by_end- +p.verified_by_end<=3*17)
 assert.ok(+p.dispatch_miss_500us<=+p.scheduled_miss_500us)
 console.log('Verified '+p.updates+' pooled arrivals and per-socket progress')
+
+// Full-window releases cross silent slots and wrap. The last batch on
+// each lane may have fewer requests than fit in the window.
+for (const pacing of ['batch','sleep']) {
+  const row = pressure('match-rill','1024','4','1','3','2','3','17','17','buffer','20003',pacing)
+  assert.equal(row.length,keys.length)
+  const b = Object.fromEntries(keys.map((k,i)=>[k,row[i]]))
+  assert.equal(b.pacing,pacing)
+  assert.equal(+b.expired,1)
+  assert.equal(+b.updates,80012)
+  assert.ok(+b.least>0 && +b.most- +b.least<=2)
+  assert.ok(+b.dispatch_by_end>=+b.verified_by_end && +b.dispatch_by_end- +b.verified_by_end<=3*17)
+  assert.ok(+b.dispatch_miss_500us<=+b.scheduled_miss_500us)
+  assert.ok(+b.scheduled_p99_us>=Math.max(+b.dispatch_p99_us,+b.p99_us))
+  console.log('Verified '+b.updates+' '+pacing+' arrivals through silent slots and partial final groups')
+}
