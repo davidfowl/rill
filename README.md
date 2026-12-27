@@ -149,9 +149,9 @@ RILL_API=inline-timed node tests/interop.mjs
 
 | Platform | Native I/O | Validation |
 |---|---|---|
-| Linux x64, glibc | epoll, eventfd, high-resolution waits when supported | Tested locally |
+| Linux x64 and Arm64, glibc | epoll, eventfd, high-resolution waits when supported | Tested on both architectures |
 | macOS | kqueue and EVFILT_USER | Experimental |
 | Windows x64 | Winsock WSAPoll | Experimental |
 | Linux x64, optional | io_uring POLL_ADD | Legacy ISession only, synthetic queue tests |
 
-See [native polling behavior and limitations](docs/polling.md). Rill is experimental, IPv4 only and bound to loopback by default. The benchmark protocols implement a narrow subset of their wire formats. Keep them local. Rill does not provide TLS, authentication, graceful draining or preemption of application code.
+See [native polling behavior](docs/polling.md) and the [cross-platform study of native waits and wakeups](docs/native-pollers.md). Rill is experimental, IPv4 only and bound to loopback by default. The benchmark protocols implement a narrow subset of their wire formats. Keep them local. Rill does not provide TLS, authentication, graceful draining or preemption of application code.

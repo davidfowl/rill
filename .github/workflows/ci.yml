@@ -94,6 +94,11 @@ jobs:
             awk -F, 'NR==1 {next} NF!=13 || $10!=0 || $11!=0 || $12<4096 || $13<4096 {exit 1} END {if (NR!=19) exit 1}' \
               "benchmarks/results/worker-allocations/$arch/allocations.csv"
           done
+          for batch in initial repeat; do
+            for os in linux macos windows; do
+              node scripts/poller-report.mjs "benchmarks/results/pollers/$batch/$os"
+            done
+          done
           git diff --exit-code -- benchmarks/results
       - name: Build Linux benchmark peers with the shared protocol
         run: |

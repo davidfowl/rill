@@ -1,9 +1,10 @@
 # Benchmark records
 
-Network runs use TCP loopback on Linux. Earlier studies use x64. The Arm64 studies identify the processor in each manifest. Compare like trials within a study. The client and server use the CPU limits and placement recorded in each study. A row from a different study can have a different warm-up, load pattern, runtime revision or GC setting.
+Transport throughput runs use TCP loopback on Linux. The poller diagnostics also run on Windows and macOS. Earlier studies use x64. The Arm64 studies identify the processor in each manifest. Compare like trials within a study. The client and server use the CPU limits and placement recorded in each study. A row from a different study can have a different warm-up, load pattern, runtime revision or GC setting.
 
 | Study | Data | How to repeat |
 |---|---|---|
+| Native waits, wakeups and admission | [Linux](pollers/repeat/linux/summary.md) · [macOS](pollers/repeat/macos/summary.md) · [Windows](pollers/repeat/windows/summary.md) | [Methods and earlier run](../../docs/native-pollers.md) |
 | Arm64 matched transports | [Separate CPUs](arm64/isolated/summary.md) · [Shared CPUs](arm64/shared/summary.md) · [Timer control](arm64/refresh/summary.md) | [Benchmark design](../../docs/arm64.md) |
 | WebSocket senders on Arm64 | [CPU split](arm64/split/summary.md) · [Thread counts and depth](arm64/lanes/summary.md) | [Method](../../docs/arm64.md#does-the-client-have-headroom) |
 | Idle memory by WebSocket handshake provider | [Six transports on x64](handshake/x64/summary.md) | [Memory attribution](../../docs/handshake.md) |
