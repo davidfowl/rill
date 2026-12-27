@@ -10,7 +10,15 @@ for (const file of ['manifest.txt','network.csv','pressure.csv','resident.csv','
 writeFileSync(join(dir,'summary.md'),report(files))
 
 function report(files) {
-  const shared = files['manifest.txt'].includes('layout=shared')
+  const manifest = files['manifest.txt']
+  const isolated = manifest.includes('layout=isolated')
+  const shared = isolated || manifest.includes('layout=shared')
+  const workers = isolated ? 2 : 4
+  if (isolated) {
+    const cpus = manifest.match(/\bcpus=([\d,]+)/)?.[1].split(',')
+    check(cpus?.length===4 && new Set(cpus).size===4 &&
+      manifest.includes('client='+cpus.slice(0,2)+' server='+cpus.slice(2)+' workers=2'), 'isolated masks')
+  }
   const rounds = Number(files['manifest.txt'].match(/rounds=(\d+)/)[1])
   const warm = Number(files['manifest.txt'].match(/warm=(\d+)/)[1])
   const working = files['manifest.txt'].includes('version=working')
@@ -42,7 +50,7 @@ function report(files) {
         check(t.finish===1 && t.turns>0 && t.polls>0 && t.events>=t.repeats,id+' counters')
         continue
       }
-      check(t.workers===4 && (t.engine??t.runtime)===engine,id+' configuration')
+      check(t.workers===workers && (t.engine??t.runtime)===engine,id+' configuration')
       if (rows===idle) {
         check(t.idle_ms===300000 && t.rss_KiB>=t.pss_KiB && t.pss_KiB>0 &&
               t.rss_KiB>=t.private_KiB && t.private_KiB>0, id+' idle')
@@ -58,14 +66,14 @@ function report(files) {
       check(near(rate*t.seconds,ops) && near(server*ops/1e6,t.cpu_s) &&
             near(client*ops/1e6,t.client_cores*t.seconds), id+' accounting')
       if (ws) {
-        check(t.clients===4096 && t.senders===4 && t.expired===4 && t.idle_ms===3000 &&
+        check(t.clients===4096 && t.senders===workers && t.expired===4 && t.idle_ms===3000 &&
               t.least>0 && ops>=4092*t.least && ops<=4092*t.most && t.rss_after_MiB>0, id+' sessions')
         check(t.ordering===(shared?'shuffle':'paired') && t.window===16 && t.refill===1 &&
               t.masks==='buffer' && t.completions==='fifo' && t.read_probes===0, id+' generator')
         if (t.rate===0) check(t.pacing==='unpaced',id+' saturation')
         else check(t.rate===300000 && t.pacing==='fixed' && t.updates===1200000 &&
               t.verified_by_end>0 && t.dispatch_by_end<=ops && t.verified_by_end<=t.dispatch_by_end &&
-              t.dispatch_by_end-t.verified_by_end<=64 && t.scheduled_p99_us>=Math.max(t.p99_us,t.dispatch_p99_us) &&
+              t.dispatch_by_end-t.verified_by_end<=workers*t.window && t.scheduled_p99_us>=Math.max(t.p99_us,t.dispatch_p99_us) &&
               t.scheduled_miss_500us>=t.dispatch_miss_500us && t.scheduled_miss_500us<=ops, id+' fixed arrivals')
       } else {
         const http = t.work==='http'
@@ -76,12 +84,14 @@ function report(files) {
     }
     return a
   }
-  const out = ['# '+(shared?'Shared CPU mask':'Paired workers and senders'),'',
+  const out = ['# '+(isolated?'Separate client and server CPU masks':shared?'Shared CPU mask':'Paired workers and senders'),'',
     'Each cell is the median over '+rounds+' trials on a single Linux runner. Ranges span every trial. '+
     'Each trial has '+warm+' seconds of warm-up and four measured seconds. '+
-    (shared?'The client and each server share four logical CPUs under SCHED_OTHER. Workers use their native scheduling.':
+    (isolated?'Client and server each have two separate logical CPUs under SCHED_OTHER. The two WebSocket senders are pinned individually. The server uses two workers with native scheduling.':
+     shared?'The client and each server share four logical CPUs under SCHED_OTHER. Workers use their native scheduling.':
       'Four client and server pairs share four logical CPUs under SCHED_BATCH. Each pair is pinned to one CPU.'),
-    '', 'Each server uses the same compiled application protocol. Rill uses speed-optimized Native AOT, Server GC, worker reply reuse, a timing wheel and readiness batching. Shutdown counters are enabled on Rill.','']
+    '', 'Each server uses the same compiled application protocol. Rill uses speed-optimized Native AOT, Server GC, worker reply reuse, a timing wheel and readiness batching.'+
+        (optimized?' Rill runs without diagnostic lifetime counters.':' Shutdown counters are enabled on Rill.'),'']
   const row = (...cells)=>out.push('| '+cells.join(' | ')+' |')
   function stat(a,key,places=2,span=false) {
     const values=a.map(t=>typeof key==='function'?key(t):t[key]).sort((x,y)=>x-y)
@@ -131,10 +141,7 @@ function report(files) {
     row(names[id],...groups.map(g=>stat(g,rss)),stat(end,rss,2,true),
         end.filter(t=>rss(t)<7).length+'/'+rounds,stat(end,t=>t.pss_KiB/1024),stat(end,t=>t.private_KiB/1024))
   }
-  if (optimized) {
-    out.push('', 'Rill uses speed-optimized Native AOT with the ready batch option enabled. The diagnostic lifetime counters are disabled.')
-    return out.join('\n')+'\n'
-  }
+  if (optimized) return out.join('\n')+'\n'
   out.push('','## Rill readiness counters','',
     'Includes admission, warm-up, final protocol checks and shutdown. These counters cover a longer period than the CPU and latency samples.','')
   row('Workload','Server','Polls per 1,000 turns','Repeated events','Turns')

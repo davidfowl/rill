@@ -13,12 +13,12 @@ case $layout in
     profiles=(baseline candidate tokio cpp)
     order=(0 1 3 2)
     rounds=4 stride=1 warm=2 policy=batch ordering=paired ;;
-  shared)
+  shared|isolated)
     builds=(candidate)
     profiles=(candidate tokio cpp libuv netty kestrel)
     order=(0 1 5 2 4 3)
     rounds=3 stride=2 warm=4 policy=other ordering=shuffle ;;
-  *) echo "Expected LAYOUT=paired or shared" >&2; exit 1 ;;
+  *) echo "Expected LAYOUT=paired, shared or isolated" >&2; exit 1 ;;
 esac
 out=$root/artifacts/receive
 if [[ -e $out ]]; then out=$(mktemp -d "$root/artifacts/receive.XXXXXXXX"); fi
@@ -43,7 +43,7 @@ case $(uname -m) in
 esac
 build=diagnostic
 symbols=RILL_SLOT_STUDY%3BRILL_REUSE_OUTPUT
-if [[ $layout == shared && $version == working ]]; then
+if [[ $layout != paired && $version == working ]]; then
   build=optimized
   symbols=RILL_REUSE_OUTPUT
 fi
@@ -78,15 +78,26 @@ done
 # Select explicitly allowed CPUs. Do not report a four-pair run with fewer.
 cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:4])))')}
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]] || { echo "Need four allowed logical CPUs" >&2; exit 1; }
+workers=4
+client=$cpus
 export RILL_GC=server RILL_GC_REPORT=1 RILL_GROUP_SLOTS=0 RILL_AOT_FINISH_BATCH=1
 export RILL_WS_IDLE_MS=3000 RILL_WS_ORDER=$ordering RILL_WS_COMPLETIONS=fifo RILL_SERVER_CPUS=$cpus
 unset RILL_WS_WORKER_CPUS RILL_WS_SENDER_CPUS RILL_NET_CPUS
 if [[ $layout == paired ]]; then
   export RILL_WS_WORKER_CPUS=$cpus RILL_NET_CPUS=$cpus RILL_WS_SENDER_CPUS=$cpus
+elif [[ $layout == isolated ]]; then
+  # Two disjoint CPU masks. The OS can schedule the two workers on either
+  # server CPU. Each WebSocket sender has its own core on a non-SMT guest.
+  IFS=, read -r a b c d <<< "$cpus"
+  if [[ $(printf '%s\n' "$a" "$b" "$c" "$d" | sort -nu | wc -l) != 4 ]]; then exit 1; fi
+  workers=2
+  client=$a,$b
+  export RILL_SERVER_CPUS=$c,$d RILL_WS_SENDER_CPUS=$client
 fi
 unset RILL_WS_READ_PROBES RILL_WS_REPLICA_CPUS
 {
   echo "baseline=$base candidate=$revision version=$version harness=$(git rev-parse HEAD) cpus=$cpus layout=$layout rounds=$rounds warm=$warm seconds=4 policy=SCHED_${policy^^}"
+  echo "client=$client server=$RILL_SERVER_CPUS workers=$workers"
   echo "build=$build rid=$rid provider=$provider $(pkg-config --modversion "$provider")"
   uname -srmo
   LC_ALL=C lscpu | grep -E '^(Architecture|Vendor ID|Model name|Thread\(s\) per core|Hypervisor vendor|Virtualization type):'
@@ -98,7 +109,7 @@ unset RILL_WS_READ_PROBES RILL_WS_REPLICA_CPUS
   sha256sum artifacts/peers/{librill_wire.so,http.bin,redis.bin,cpp-matched,rust/release/tokio-matched} \
     "$relative" benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.dll
   for name in "${builds[@]}"; do (cd "$stage" && sha256sum "$name/artifacts/peers/aot-speed/RillAot"); done
-  if [[ $layout == shared ]]; then
+  if [[ $layout != paired ]]; then
     java -version 2>&1
     pkg-config --modversion libuv
     sha256sum artifacts/peers/{uv-matched,libnetty_wire.so,netty/Matched*.class} \
@@ -129,17 +140,17 @@ for ((r=1;r<=rounds;r++)); do
           rate=0
           if [[ $mode == fixed ]]; then rate=300000; fi
           file=pressure
-          args=(pressure "$engine" 4096 4 "$warm" "$r" 4 4 16 1 buffer "$rate") ;;
+          args=(pressure "$engine" 4096 4 "$warm" "$r" "$workers" "$workers" 16 1 buffer "$rate") ;;
         http|redis)
           file=network
-          args=(network "$engine" "$mode" 4 4 "$warm" "$r") ;;
+          args=(network "$engine" "$mode" "$workers" 4 "$warm" "$r") ;;
         idle)
           file=resident
-          args=(runtime "$engine" resident-timed 4 1 1 "$r") ;;
+          args=(runtime "$engine" resident-timed "$workers" 1 1 "$r") ;;
       esac
       echo "Trial $r $mode $name"
       log=$out/$r-$mode-$name.log
-      if ! (cd "$dir" && chrt --"$policy" 0 taskset -c "$cpus" dotnet "$app" "${args[@]}" 2>"$log") \
+      if ! (cd "$dir" && chrt --"$policy" 0 taskset -c "$client" dotnet "$app" "${args[@]}" 2>"$log") \
           | sed "s/^/$name,/" | tee -a "$out/$file.csv"; then
         cat "$log" >&2
         exit 1

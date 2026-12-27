@@ -16,7 +16,7 @@ on:
         default: openssl
       layout:
         type: choice
-        options: [paired, shared]
+        options: [paired, shared, isolated]
         default: paired
 
 permissions:
@@ -27,7 +27,7 @@ jobs:
     runs-on: ${{ inputs.runner || 'ubuntu-24.04-arm' }}
     timeout-minutes: 30
     env:
-      LAYOUT: ${{ inputs.layout || 'shared' }}
+      LAYOUT: ${{ inputs.layout || 'isolated' }}
       MATCH_HANDSHAKE: ${{ inputs.handshake || 'nettle' }}
     steps:
       - uses: actions/checkout@v4
@@ -48,7 +48,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libboost-dev libfmt-dev libssl-dev libuv1-dev nettle-dev
-          if [[ $LAYOUT == shared ]]; then
+          if [[ $LAYOUT != paired ]]; then
             MATCH_SHARED=1 bash scripts/build-matched.sh
             node tests/matched.mjs --shared
           else
