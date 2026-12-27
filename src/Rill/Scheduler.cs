@@ -131,22 +131,26 @@ public sealed partial class Server<TProtocol, TState>
             count++;
             return true;
         }
-        int Pop(bool steal = false)
+
+        int PopShared(bool steal = false)
         {
-            if (!canSteal) return Take();
-            lock (gate) return steal && count < 2 ? 0 : Take();
+            lock (gate)
+            {
+                int id = first;
+                if (id == 0 || (steal && count < 2)) return 0;
+                UnlinkFirst(ref server.live.At(id));
+                return id;
+            }
         }
-        int Take()
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void UnlinkFirst(ref Connection c)
         {
-            int id = first;
-            if (id == 0) return 0;
-            ref var c = ref server.live.At(id);
             first = c.Next;
             if (first == 0) last = 0;
             c.Next = 0;
             c.Dispatch = Protocols && canSteal ? Dispatch.Owned : Dispatch.Idle;
             count--;
-            return id;
         }
 
         void RunTimers()
@@ -209,18 +213,22 @@ public sealed partial class Server<TProtocol, TState>
                             else if (server.live.IsCurrent(events[i])) Push((int)events[i]);
                         }
                     }
-                    int id = Pop();
+                    // Only a stealable queue can change between reading its
+                    // head and unlinking it. The owner can reuse the lookup
+                    // needed for Service, including on a yielded turn.
+                    int id = canSteal ? PopShared() : first;
                     if (id == 0 && canSteal)
                     {
                         for (int j = 1; j < config.Workers; j++)
                         {
-                            id = server.shards[(index + j) % config.Workers].Pop(true);
+                            id = server.shards[(index + j) % config.Workers].PopShared(true);
                             if (id != 0) { Steals++; break; }
                         }
                     }
                     if (id == 0) continue;
                     ref var entry = ref server.live.Entry(id);
                     ref var c = ref entry.Transport;
+                    if (!canSteal) UnlinkFirst(ref c);
 #if RILL_IDLE_PROBES
                     remaining = config.IdleProbes;
 #endif

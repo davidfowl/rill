@@ -8,7 +8,7 @@ relative=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
 app=$root/$relative
 layout=${LAYOUT:-paired}
 study=$layout
-if [[ $study == refresh || $study == turn || $study == write ]]; then layout=paired; fi
+if [[ $study == refresh || $study == turn || $study == write || $study == dequeue ]]; then layout=paired; fi
 case $layout in
   paired)
     builds=(baseline candidate)
@@ -20,7 +20,7 @@ case $layout in
     profiles=(candidate tokio cpp libuv netty kestrel)
     order=(0 1 5 2 4 3)
     rounds=3 stride=2 warm=4 policy=other ordering=shuffle ;;
-  *) echo "Expected LAYOUT=paired, shared, isolated, refresh, turn or write" >&2; exit 1 ;;
+  *) echo "Expected LAYOUT=paired, shared, isolated, refresh, turn, write or dequeue" >&2; exit 1 ;;
 esac
 out=$root/artifacts/receive
 if [[ -e $out ]]; then out=$(mktemp -d "$root/artifacts/receive.XXXXXXXX"); fi
@@ -40,6 +40,9 @@ elif [[ $study == turn ]]; then
   version=archived
 elif [[ $study == write ]]; then
   base=b4a0feab10444b76676ff82d6928f4d337f794c6
+  version=working
+elif [[ $study == dequeue ]]; then
+  base=85b4f7f300ec9073f2811586125e24fd9c5e05e9
   version=working
 elif [[ -z $version ]]; then
   if [[ $layout == paired ]]; then version=scratch; else version=working; fi
@@ -81,10 +84,10 @@ if [[ $version != working ]]; then
 fi
 if [[ $layout == paired ]]; then
   mkdir "$stage/baseline"
-  if [[ $study == turn || $study == refresh || $study == write ]]; then
+  if [[ $study == turn || $study == refresh || $study == write || $study == dequeue ]]; then
     # Both hosts use the same protocol, compiler flags and common wire library.
     file=src/Rill/IProtocol.cs
-    if [[ $study == turn ]]; then file=src/Rill/Scheduler.cs; fi
+    if [[ $study == turn || $study == dequeue ]]; then file=src/Rill/Scheduler.cs; fi
     if [[ $study == write ]]; then file=benchmarks/Rill.Benchmarks/MatchedProtocol.cs; fi
     git archive "$revision" Directory.Build.props global.json src samples benchmarks | tar -x -C "$stage/baseline"
     git show "$base:$file" > "$stage/baseline/$file"
