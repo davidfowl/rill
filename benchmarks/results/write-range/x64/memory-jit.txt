@@ -1,0 +1,237 @@
+; Assembly listing for method Program:<<Main>$>g__Exercise|0_1[MemoryPath](int,byref):long (FullOpts)
+; Emitting BLENDED_CODE for generic X64 + VEX + EVEX on Unix
+; FullOpts code
+; optimized code
+; rbp based frame
+; fully interruptible
+; No PGO data
+; 1 inlinees with PGO data; 9 single block inlinees; 3 inlinees without PGO data
+
+G_M000_IG01:                ;; offset=0x0000
+       push     rbp
+       push     r15
+       push     r14
+       push     r13
+       push     r12
+       push     rbx
+       push     rax
+       lea      rbp, [rsp+0x30]
+       mov      r15d, edi
+       mov      rbx, rsi
+
+G_M000_IG02:                ;; offset=0x0016
+       xor      r14d, r14d
+       xor      r13d, r13d
+       cmp      r13d, r15d
+       jge      G_M000_IG11
+
+G_M000_IG03:                ;; offset=0x0025
+       xor      r12d, r12d
+       jmp      G_M000_IG09
+
+G_M000_IG04:                ;; offset=0x002D
+       cmp      r12d, dword ptr [rsi+0x08]
+       jae      G_M000_IG17
+       imul     rdx, r12, 56
+       lea      rax, bword ptr [rsi+rdx+0x10]
+       mov      bword ptr [rbp-0x30], rax
+       mov      esi, dword ptr [rax+0x10]
+       movzx    rdx, r12b
+       mov      rsi, gword ptr [rbx+0x10]
+       mov      edi, dword ptr [rbx+0x20]
+       test     rsi, rsi
+       je       G_M000_IG13
+
+G_M000_IG05:                ;; offset=0x005B
+       mov      ecx, edx
+       mov      r8d, edi
+       add      rcx, r8
+       mov      r8d, dword ptr [rsi+0x08]
+       cmp      rcx, r8
+       ja       G_M000_IG15
+
+G_M000_IG06:                ;; offset=0x0070
+       test     edi, edi
+       je       G_M000_IG16
+       cmp      edi, 0x470
+       jg       G_M000_IG16
+       cmp      byte  ptr [rax+0x25], 0
+       jne      SHORT G_M000_IG14
+
+G_M000_IG07:                ;; offset=0x008A
+       cmp      dword ptr [rax+0x34], 0
+       jne      SHORT G_M000_IG14
+
+G_M000_IG08:                ;; offset=0x0090
+       mov      edi, edi
+       shl      rdi, 32
+       mov      edx, edx
+       or       rdx, rdi
+       lea      rdi, bword ptr [rax+0x28]
+       call     [Rill.PendingWrite:Set(System.ReadOnlyMemory`1[byte]):this]
+       mov      rdi, bword ptr [rbp-0x30]
+       call     [Program:<<Main>$>g__Drain|0_2(byref):int]
+       movsxd   rdi, eax
+       add      r14, rdi
+       inc      r12d
+
+G_M000_IG09:                ;; offset=0x00B8
+       mov      rsi, gword ptr [rbx]
+       cmp      dword ptr [rsi+0x08], r12d
+       jg       G_M000_IG04
+
+G_M000_IG10:                ;; offset=0x00C5
+       inc      r13d
+       cmp      r13d, r15d
+       jl       G_M000_IG03
+
+G_M000_IG11:                ;; offset=0x00D1
+       mov      rax, r14
+
+G_M000_IG12:                ;; offset=0x00D4
+       add      rsp, 8
+       pop      rbx
+       pop      r12
+       pop      r13
+       pop      r14
+       pop      r15
+       pop      rbp
+       ret
+
+G_M000_IG13:                ;; offset=0x00E3
+       mov      esi, edx
+       or       esi, edi
+       jne      SHORT G_M000_IG15
+       xor      rsi, rsi
+       xor      edx, edx
+       xor      edi, edi
+       jmp      G_M000_IG06
+
+G_M000_IG14:                ;; offset=0x00F4
+       mov      rdi, <address>
+       call     CORINFO_HELP_NEWSFAST
+       mov      r14, rax
+       mov      edi, 561
+       mov      rsi, <address>
+       call     [CORINFO_HELP_STRCNS]
+       mov      rsi, rax
+       mov      rdi, r14
+       call     [System.InvalidOperationException:.ctor(System.String):this]
+       mov      rdi, r14
+       call     CORINFO_HELP_THROW
+       int3
+
+G_M000_IG15:                ;; offset=0x0130
+       call     [System.ThrowHelper:ThrowArgumentOutOfRangeException()]
+       int3
+
+G_M000_IG16:                ;; offset=0x0137
+       mov      rdi, <address>
+       call     CORINFO_HELP_NEWSFAST
+       mov      rbx, rax
+       mov      edi, 551
+       mov      rsi, <address>
+       call     [CORINFO_HELP_STRCNS]
+       mov      rsi, rax
+       mov      rdi, rbx
+       call     [System.ArgumentOutOfRangeException:.ctor(System.String):this]
+       mov      rdi, rbx
+       call     CORINFO_HELP_THROW
+       int3
+
+G_M000_IG17:                ;; offset=0x0173
+       call     CORINFO_HELP_RNGCHKFAIL
+       int3
+
+; Total bytes of code 377
+
+; Assembly listing for method Rill.PendingWrite:Set(System.ReadOnlyMemory`1[byte]):this (FullOpts)
+; Emitting BLENDED_CODE for generic X64 + VEX + EVEX on Unix
+; FullOpts code
+; optimized code
+; rbp based frame
+; partially interruptible
+; No PGO data
+; 0 inlinees with PGO data; 7 single block inlinees; 1 inlinees without PGO data
+
+G_M000_IG01:                ;; offset=0x0000
+       push     rbp
+       push     r15
+       push     r14
+       push     r13
+       push     rbx
+       sub      rsp, 48
+       lea      rbp, [rsp+0x50]
+       vxorps   xmm8, xmm8, xmm8
+       vmovdqu  ymmword ptr [rbp-0x50], ymm8
+       mov      gword ptr [rbp-0x30], rsi
+       mov      qword ptr [rbp-0x28], rdx
+       mov      rbx, rdi
+       mov      r15, rsi
+
+G_M000_IG02:                ;; offset=0x0029
+       mov      gword ptr [rbp-0x50], r15
+       mov      qword ptr [rbp-0x48], rdx
+       lea      r14, bword ptr [rbx+0x08]
+       mov      esi, dword ptr [rbp-0x48]
+       mov      dword ptr [r14], esi
+       mov      r13d, dword ptr [rbp-0x44]
+       mov      rsi, gword ptr [rbp-0x50]
+       mov      rdi, <address>
+       call     CORINFO_HELP_ISINSTANCEOFCLASS
+       test     rax, rax
+       je       SHORT G_M000_IG04
+
+G_M000_IG03:                ;; offset=0x0057
+       mov      rdi, rbx
+       mov      rsi, rax
+       call     CORINFO_HELP_CHECKED_ASSIGN_REF
+       mov      dword ptr [rbx+0x0C], r13d
+       jmp      SHORT G_M000_IG05
+
+G_M000_IG04:                ;; offset=0x0068
+       xor      edi, edi
+       mov      dword ptr [r14], edi
+       mov      rdi, r15
+       mov      rsi, qword ptr [rbp-0x28]
+       lea      rdx, [rbp-0x40]
+       call     [System.Runtime.InteropServices.MemoryMarshal:TryGetArray[byte](System.ReadOnlyMemory`1[byte],byref):bool]
+       test     eax, eax
+       je       SHORT G_M000_IG06
+       mov      rsi, gword ptr [rbp-0x40]
+       mov      r15d, dword ptr [rbp-0x38]
+       mov      r14d, dword ptr [rbp-0x34]
+       mov      rdi, rbx
+       call     CORINFO_HELP_CHECKED_ASSIGN_REF
+       mov      dword ptr [rbx+0x08], r15d
+       mov      dword ptr [rbx+0x0C], r14d
+
+G_M000_IG05:                ;; offset=0x009E
+       add      rsp, 48
+       pop      rbx
+       pop      r13
+       pop      r14
+       pop      r15
+       pop      rbp
+       ret
+
+G_M000_IG06:                ;; offset=0x00AB
+       mov      rdi, <address>
+       call     CORINFO_HELP_NEWSFAST
+       mov      rbx, rax
+       mov      edi, 0x7AD
+       mov      rsi, <address>
+       call     [CORINFO_HELP_STRCNS]
+       mov      r15, rax
+       mov      edi, 0x7DF
+       mov      rsi, <address>
+       call     [CORINFO_HELP_STRCNS]
+       mov      rdx, rax
+       mov      rsi, r15
+       mov      rdi, rbx
+       call     [System.ArgumentException:.ctor(System.String,System.String):this]
+       mov      rdi, rbx
+       call     CORINFO_HELP_THROW
+       int3
+
+; Total bytes of code 258

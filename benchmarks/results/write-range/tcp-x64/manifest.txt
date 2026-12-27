@@ -1,0 +1,29 @@
+baseline=b4a0feab10444b76676ff82d6928f4d337f794c6 candidate=bf6683c3f658d77adc56f6f4f36fc75f55159ae7 version=working harness=bf6683c3f658d77adc56f6f4f36fc75f55159ae7 cpus=0,1,2,3 layout=paired rounds=4 warm=2 seconds=4 policy=SCHED_BATCH
+study=write client=0,1,2,3 server=0,1,2,3 workers=4
+build=optimized rid=linux-x64 provider=nettle 3.10.1
+Linux 6.18.64 x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 0:0:0:0
+  2    2      0 1:1:1:0
+  3    3      0 1:1:1:0
+  4    4      0 2:2:2:0
+400000 100000
+10.0.405
+rustc 1.90.0 (1159e78c4 2025-09-14)
+14.2.0
+13bd92eb1af842e0391f9d54a11ea3d3e9c4d8050aceea498edcbcd1b6b04ffe  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+01917417e40bfb7ee5a8884a60c6ab0857b8889b16f30fa47111f6b5332bfce8  artifacts/peers/cpp-matched
+c1d452a2f9f6141a503a9f3f21a13ca3d79fe2b9730726118bad9f6c8d29af9a  artifacts/peers/rust/release/tokio-matched
+34db7947e48283d6d9730565092d203dad0f9dc304cb6423fc94f6a258f93a8a  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+cbb6d032a1caef600bc761b2ab2ef4f5b550265dc406fcacaad7f92ee35d3331  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.dll
+093e8b81bddb370fab24a6ea48aed0cd12144d358b8d8576cf4e250177990bdd  baseline/artifacts/peers/aot-speed/RillAot
+dfa6a0ebd08812c177bb9aa6904f93f7b06c2419932400c69894640a59b7a5c7  candidate/artifacts/peers/aot-speed/RillAot

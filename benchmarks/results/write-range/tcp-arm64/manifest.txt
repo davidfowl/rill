@@ -1,0 +1,25 @@
+baseline=b4a0feab10444b76676ff82d6928f4d337f794c6 candidate=bf6683c3f658d77adc56f6f4f36fc75f55159ae7 version=working harness=bf6683c3f658d77adc56f6f4f36fc75f55159ae7 cpus=0,1,2,3 layout=paired rounds=4 warm=2 seconds=4 policy=SCHED_BATCH
+study=write client=0,1,2,3 server=0,1,2,3 workers=4
+build=optimized rid=linux-arm64 provider=nettle 3.9.1
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Vendor ID:                               ARM
+Model name:                              Neoverse-V3
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+10.0.405
+rustc 1.100.1 (20ddd0171 2026-11-25)
+13.3.0
+a46cdfbe4ef1e28a5a7737d117cff52379e83f44c522027d0d2c6949d263cdae  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+3d239a47db1bc76c868588abd396b847d56bcf7f111220cec5f027f2b25f57b4  artifacts/peers/cpp-matched
+5b540fb992ad15c6e9e106befebfbfbc1ab3f55786656dec0da303ba452b4d81  artifacts/peers/rust/release/tokio-matched
+2d940621b1e52dcd5aeca0171696ac094e51cf6a601997ae9868817096783386  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+2c8f7a2ad33e9d7aa8b92ffb3e4de7dc47479475d6884583399e9b888fcf6741  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.dll
+cb3963968f642bb130be84f3543905ab85a875aca1a03d99d57b8decb2ba992c  baseline/artifacts/peers/aot-speed/RillAot
+c919b205295645f7aa85988489e215df0d5e551e94fe274e0d986341439ccb33  candidate/artifacts/peers/aot-speed/RillAot

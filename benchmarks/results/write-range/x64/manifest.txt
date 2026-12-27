@@ -1,0 +1,15 @@
+revision=bf6683c3f658d77adc56f6f4f36fc75f55159ae7 cpu=0 trials=10 warm=32 tiering=off
+Linux 6.18.64 x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+10.0.405
+7f7413e0099911fa9f10ec151d4faeb23aa0cf4f7238309c9b7af4aa78be73b4  src/Rill/IProtocol.cs
+b733d30e62400c74b4fafacdd54f1da6496848eb88d23c8501bedc5af1b01092  src/Rill/SharedPayload.cs
+de45854b67f47556adae09d9f99eacd19e37531693106934a19be373f84575ab  benchmarks/Rill.Benchmarks/Program.cs
+c0823e6d4dc35b8789e2cb622b77e7613c15cd1f066b0765055de40efef89c78  jit/Rill.dll
+96ed81a91f42ecf0db0ca11fc83c35b9c05059a9406d0049855e954a89fdf065  jit/Rill.Benchmarks.dll
+fff7d5cf83c6e85491d4c386d616df0efe5efd25addfd19feba4e52ae2c168ea  aot/Rill.Benchmarks

@@ -1,0 +1,13 @@
+revision=bf6683c3f658d77adc56f6f4f36fc75f55159ae7 cpu=0 trials=10 warm=32 tiering=off
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Vendor ID:                               ARM
+Model name:                              Neoverse-V3
+Thread(s) per core:                      1
+10.0.405
+7f7413e0099911fa9f10ec151d4faeb23aa0cf4f7238309c9b7af4aa78be73b4  src/Rill/IProtocol.cs
+b733d30e62400c74b4fafacdd54f1da6496848eb88d23c8501bedc5af1b01092  src/Rill/SharedPayload.cs
+de45854b67f47556adae09d9f99eacd19e37531693106934a19be373f84575ab  benchmarks/Rill.Benchmarks/Program.cs
+8aefcc64d7aefdca78f4fcc99ab2d16505553c6270373c745f19a11e1fbc2873  jit/Rill.dll
+8b2701850676e6caeb911829a0a9f4971ae1ab1c2f8d150eb82c4f2720f2b339  jit/Rill.Benchmarks.dll
+da383978ba44dbe5afd58425f577a294426f14e9dbac02ee640e4efd64d8010c  aot/Rill.Benchmarks
