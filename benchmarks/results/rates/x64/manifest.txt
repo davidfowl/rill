@@ -1,0 +1,34 @@
+revision=ad150d0e099c6f17a07014289cc0e0a67e2a7bb3 layout=rates cpus=0,1,2,3 rounds=3 warm=2 seconds=4 policy=SCHED_OTHER
+client=0,1 server=2,3 workers=2 senders=2 window=16 refill=8
+Linux 6.18.64 x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 0:0:0:0
+  2    2      0 1:1:1:0
+  3    3      0 1:1:1:0
+  4    4      0 2:2:2:0
+400000 100000
+10.0.405
+3.10.1
+rustc 1.90.0 (1159e78c4 2025-09-14)
+14.2.0
+1ed9e8a61a08696ba453c3494507b7dc87ed442cd52f73da6bc138ee5b9f2468  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+58297f1088f035b815e884f90c3e4047548ae829134b87ab5f6183a7bd073ad2  artifacts/timeline/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
+13bd92eb1af842e0391f9d54a11ea3d3e9c4d8050aceea498edcbcd1b6b04ffe  artifacts/peers/librill_wire.so
+62129cc721519e869ef6913f9e41c8898b05020b3098440be0f6a812b8f977d0  artifacts/peers/aot-speed/RillAot
+01917417e40bfb7ee5a8884a60c6ab0857b8889b16f30fa47111f6b5332bfce8  artifacts/peers/cpp-matched
+c1d452a2f9f6141a503a9f3f21a13ca3d79fe2b9730726118bad9f6c8d29af9a  artifacts/peers/rust/release/tokio-matched
+openjdk version "21.0.13" 2026-10-20
+OpenJDK Runtime Environment (build 21.0.13+9-1-deb13u2-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13+9-1-deb13u2-Debian, mixed mode, sharing)
+bb6d2a8696cf005c4690b0519b97504147a5d0dcafcb4e4e6ffd2846ff1e6926  artifacts/peers/uv-matched
+fd8d93f21f9e581643604d4dc76df51b38c1e69e964af8c2b950295c475f6a03  artifacts/peers/libnetty_wire.so
+27f27c6cafbe0bb8d7d6af76d775f8e838a0b1ff25571b490654e8b9d566ed30  artifacts/peers/netty/MatchedPeer$1.class
+8f45c3abb9c51acb526b26048d74e621d27d522ba6684343c55a170cd431832a  artifacts/peers/netty/MatchedPeer.class
+de157627d1fd896514aa2f5b799a9d4339427ffd0d69123564d4234cce3b6c08  benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll
