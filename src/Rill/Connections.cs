@@ -174,28 +174,55 @@ internal struct Connection(nint fd, int home)
         Input = null;
         Start = End = 0;
     }
-    public Span<byte> Tail(int max, ref byte[]? spare)
+
+    // A slot with retained bytes owns its array. Otherwise this turn can
+    // parse straight from worker-local storage without publishing a reference.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Span<byte> Tail(int max, ref byte[]? scratch)
     {
-        if (Input == null)
+        byte[] buffer = Input ?? (scratch ??= ArrayPool<byte>.Shared.Rent(Math.Min(4096, max)));
+        int size = Math.Min(buffer.Length, max);
+        if (End == size) return MakeRoom(buffer, size, max, ref scratch);
+        return buffer.AsSpan(End, size - End);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    Span<byte> MakeRoom(byte[] buffer, int size, int max, ref byte[]? scratch)
+    {
+        if (Start != 0)
         {
-            Input = spare ?? ArrayPool<byte>.Shared.Rent(Math.Min(4096, max));
-            spare = null;
-        }
-        int size = Math.Min(Input.Length, max);
-        if (End == size && Start != 0)
-        {
-            Input.AsSpan(Start, End - Start).CopyTo(Input);
+            buffer.AsSpan(Start, End - Start).CopyTo(buffer);
             End -= Start;
             Start = 0;
+            return buffer.AsSpan(End, size - End);
         }
-        if (End == size && size < max)
+        if (size == max) return default;
+
+        byte[] next = ArrayPool<byte>.Shared.Rent(Math.Min(max, 2 * size));
+        buffer.AsSpan(0, End).CopyTo(next);
+        if (Input == null) scratch = null;
+        Input = next;
+        ArrayPool<byte>.Shared.Return(buffer);
+        return next.AsSpan(End, Math.Min(max, next.Length) - End);
+    }
+
+    // Complete the handoff before a timer, I/O event or thief can start
+    // the next turn. A dropped connection goes through Release instead.
+    public void FinishInput(ref byte[]? scratch)
+    {
+        if (Start != End)
         {
-            var bigger = ArrayPool<byte>.Shared.Rent(Math.Min(max, 2 * size));
-            Input.AsSpan(0, End).CopyTo(bigger);
-            ArrayPool<byte>.Shared.Return(Input);
-            Input = bigger;
-            size = Math.Min(max, bigger.Length);
+            if (Input == null)
+            {
+                Input = scratch;
+                scratch = null;
+            }
+            return;
         }
-        return Input.AsSpan(End, size - End);
+        Start = End = 0;
+        if (Input == null) return;
+        if (scratch == null && Input.Length <= 4096) scratch = Input;
+        else ArrayPool<byte>.Shared.Return(Input);
+        Input = null;
     }
 }

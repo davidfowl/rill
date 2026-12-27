@@ -1,0 +1,38 @@
+name: Receive buffer study
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [bench/receive]
+
+permissions:
+  contents: read
+
+jobs:
+  matched:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build shared protocol and verified clients
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-dev libfmt-dev libssl-dev
+          bash scripts/build-matched.sh
+      - name: Compare on one runner
+        run: bash scripts/receive-lab.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: receive
+          path: artifacts/receive/*
+          if-no-files-found: warn
