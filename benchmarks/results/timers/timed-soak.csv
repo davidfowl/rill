@@ -1,0 +1,2 @@
+run,work,policy,workers,clients,seconds,operations,ops_s,body_gbps,p50_us,p99_us,p999_us,max_us,miss_50ms,cpu_s,cpu_cores,cpu_us_op,alloc_B_op,gen0,rss_ready_MiB,rss_end_MiB,rss_high_MiB,heap_end_MiB,turns,polls,rearms,steals,blocked,rx_bytes,tx_bytes,slowest_client_ops,fastest_client_ops
+1,ws,Balanced,2,1024,60.0003809,153600,2559.9837483698375,0.00032767791979133924,2658,10662,16618,20148,0,2.316937,0.03861537152341644,15.084225260416666,0.79296875,0,47.1875,48.80078125,48.80078125,0.8809967041015625,153600,63125,0,0,0,3379200,2764800,1200,1200

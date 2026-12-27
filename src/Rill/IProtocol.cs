@@ -54,13 +54,25 @@ public readonly ref struct ConnectionContext
     {
         if (data.IsEmpty || data.Length > maxResponse) throw new ArgumentOutOfRangeException(nameof(data));
         if (!CanWrite) return false;
-        slot.Pending = data;
+        slot.Pending.Set(data);
         return true;
     }
 
     public void Write(ReadOnlyMemory<byte> data)
     {
         if (!TryWrite(data)) throw new InvalidOperationException("The connection is closing or has pending output.");
+    }
+
+    /// <summary>Submit a borrowed range of an immutable snapshot. The same
+    /// output limits, turn budgets and OnWritable contract apply.</summary>
+    public void WriteShared(SharedPayload payload, int offset, int count)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        if ((uint)offset >= (uint)payload.Length) throw new ArgumentOutOfRangeException(nameof(offset));
+        if (count <= 0 || count > maxResponse || count > payload.Length - offset)
+            throw new ArgumentOutOfRangeException(nameof(count));
+        if (!CanWrite) throw new InvalidOperationException("The connection is closing or has pending output.");
+        slot.Pending.Set(payload, offset, count);
     }
 
     public void PauseReads() => slot.Paused = true;

@@ -1,0 +1,8 @@
+variant,work,recvfrom,sendto,sendfile,epoll_wait,send_calls_per_recv
+bulk,http,12541,12533,0,3992,0.9994
+rill,http,7032,35124,0,4681,4.9949
+rill,redis,46543,46519,0,5928,0.9995
+shared-bulk,http,13103,0,13097,4257,0.9995
+tokio,http,12618,12610,0,2064,0.9994
+tokio,redis,46976,46953,0,2445,0.9995
+shared,http,9736,0,48656,6565,4.9975

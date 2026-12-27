@@ -1,0 +1,15 @@
+# Benchmark records
+
+All runs used TCP loopback on Linux x64. Compare like trials within a study. The client and server shared a four-CPU quota. A row from a different study can have a different warm-up, load pattern, runtime revision or GC setting.
+
+| Study | Data | How to repeat |
+|---|---|---|
+| Rill 0.5 and Tokio, ordinary bytes and shared snapshots, including mixed traffic | [Tables](paths/summary.md) · [TCP trials](paths/network.csv) · [mixed trials](paths/mixed.csv) | [Path comparison and diagnostics](../../docs/profiling.md) |
+| Rill 0.5 follow-up with alternating cache trials and a minute of WebSocket traffic | [Cache](paths/cache-recheck.csv) · [WebSockets](paths/soak.csv) | [Follow-up script](../../scripts/recheck.sh) |
+| Server process diagnostics | [System calls](profile/syscalls.csv) · [runtime counters](profile/counters.csv) · [managed stacks](profile) | [Profile script](../../scripts/profile.sh) |
+| Rill 0.2 and 0.3 scheduling, connection timers and memory | [Tables](timers/summary.md) · [trials](timers/trials.csv) | [Historical runs](../../docs/benchmarks.md#historical-02-and-03-linux-comparison) |
+| Rill 0.4 protocol, timers, worker count, quantum and memory | [Tables](inline/summary.md) · [all files](inline) · [JIT](inline/jit.txt) | [Scheduler experiments](../../docs/benchmarks.md) |
+| Rill 0.4 and Kestrel with Server GC, other peers carried over | [Tables](server-gc/summary.md) · [trials](server-gc/runtime.csv) · [idle memory](server-gc/idle.csv) · [minute-long stateful runs](server-gc/soak.csv) | [Peer instructions](../peers/README.md) |
+| Initial five runtimes, .NET workstation GC | [Tables](workstation/summary.md) · [all files](workstation) | Set `RILL_GC=workstation` when running the peer comparison |
+
+The historical source revisions are `e884b5a` (0.3) and `4d2eb79` (0.4). The optional `previous` control in the 0.5 path comparison uses a separate build of 0.4. Profiling changes the measurements. Never combine instrumented samples with the uninstrumented timing trials. Generated traces and binaries stay out of Git.

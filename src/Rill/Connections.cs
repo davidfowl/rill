@@ -149,7 +149,7 @@ internal struct Connection(nint fd, int home)
     public bool Armed { readonly get => (state & State.Armed) != 0; set => Set(State.Armed, value); }
     public bool WatchingWrite { readonly get => (state & State.WatchingWrite) != 0; set => Set(State.WatchingWrite, value); }
 
-    public ReadOnlyMemory<byte> Pending;
+    public PendingWrite Pending;
 
     public void Release()
     {

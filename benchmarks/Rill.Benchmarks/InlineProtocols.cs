@@ -6,6 +6,24 @@ namespace Lab;
 // the connection slot, including any references to managed output buffers.
 internal struct HttpState { }
 
+internal readonly record struct SharedHttpState(SharedPayload Response);
+
+internal readonly struct SharedHttpProtocol : IProtocol<SharedHttpState>
+{
+    public static void OnRead(ref ConnectionContext c, ref SharedHttpState state, ReadOnlySpan<byte> input)
+    {
+        var frame = Objects.Parse(input);
+        if (!frame.Output.Equals(Objects.Response.AsMemory()))
+        {
+            ProtocolDriver.Apply(ref c, frame);
+            return;
+        }
+        c.Consume(frame.Consumed);
+        c.WriteShared(state.Response, 0, state.Response.Length);
+        if (frame.Close) c.Close();
+    }
+}
+
 internal readonly struct HttpProtocol : IProtocol<HttpState>
 {
     public static void OnOpen(ref ConnectionContext c, ref HttpState state)

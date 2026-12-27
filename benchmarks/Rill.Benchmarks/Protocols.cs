@@ -33,6 +33,7 @@ internal sealed class Objects : ISession, IProtocol
 {
     public const int Size = 1 << 20;
     public static readonly byte[] Response = Make();
+    internal static readonly byte[] Probe = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"u8.ToArray();
     static byte[] Make()
     {
         var header = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 1048576\r\n\r\n"u8;
@@ -53,6 +54,7 @@ internal sealed class Objects : ISession, IProtocol
     {
         int end = input.IndexOf("\r\n\r\n"u8);
         if (end < 0) return Reply.More;
+        if (input.StartsWith("GET /probe HTTP/1.1\r\n"u8)) return new(end + 4, Probe);
         if (!input.StartsWith("GET /object HTTP/1.1\r\n"u8))
             return new(end + 4, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"u8.ToArray(), true);
         return new(end + 4, Response, input[..end].IndexOf("Connection: close"u8) >= 0);

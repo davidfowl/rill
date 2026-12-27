@@ -34,7 +34,11 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
         MaxConnections = 4096
     };
     if (args.Length == 6) options = options with { Quantum = int.Parse(args[5]) };
-    using IServerControl server = Environment.GetEnvironmentVariable("RILL_API") switch
+    string? api = Environment.GetEnvironmentVariable("RILL_API");
+    using var shared = api == "shared" ? new SharedPayload(Objects.Response) : null;
+    if (shared is { UsesSendFile: false } && Environment.GetEnvironmentVariable("RILL_REQUIRE_SENDFILE") == "1")
+        throw new NotSupportedException("A shared-payload trial requires Linux sendfile.");
+    using IServerControl server = api switch
     {
         null or "session" => new Server(make, options),
         "protocol" or "timed" => Server.StartProtocol(() => (IProtocol)make(), options),
@@ -46,6 +50,8 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
             _ => throw new ArgumentException("Unknown protocol")
         },
         "direct" when work == "redis" => new Server<DirectCacheProtocol, CacheState>(options),
+        "shared" when work == "http" => new Server<SharedHttpProtocol, SharedHttpState>(options,
+            () => new SharedHttpState(shared!)),
         _ => throw new ArgumentException("Unknown RILL_API mode")
     };
     Console.WriteLine(server.Port);
@@ -228,23 +234,25 @@ static class Load
         }
         return (Encoding.ASCII.GetBytes(req.ToString()), result.ToArray());
     }
-    public static Result Saturated(IEndpoint remote, string work, int seconds, int warmup = 1)
+    public static Result Saturated(IEndpoint remote, string work, int seconds, int warmup = 1,
+        Histogram? probeDue = null, Histogram? probeService = null)
     {
         bool bulk = work == "http";
         int clients = bulk ? 8 : 24;
+        int total = clients + (probeDue == null ? 0 : 4);
         var peers = new List<Peer>();
         var hist = Enumerable.Range(0, clients).Select(_ => new Histogram()).ToArray();
-        using var ready = new CountdownEvent(clients);
+        using var ready = new CountdownEvent(total);
         using var go = new ManualResetEventSlim();
-        using var done = new CountdownEvent(clients);
+        using var done = new CountdownEvent(total);
         Exception? failure = null;
         long start = 0, end = 0;
         long warm = GetTimestamp() + warmup * Frequency;
         var threads = new List<Thread>();
         try
         {
-            for (int i = 0; i < clients; i++) peers.Add(new Peer(remote.Port));
-            for (int i = 0; i < clients; i++)
+            for (int i = 0; i < total; i++) peers.Add(new Peer(remote.Port));
+            for (int i = 0; i < total; i++)
             {
                 int id = i;
                 var t = new Thread(() =>
@@ -252,17 +260,43 @@ static class Load
                     bool signaled = false;
                     try
                     {
-                        var (req, answer) = Request(work, id);
+                        bool probe = id >= clients;
+                        var (req, answer) = probe
+                            ? ("GET /probe HTTP/1.1\r\nHost: localhost\r\n\r\n"u8.ToArray(), Objects.Probe)
+                            : Request(work, id);
                         var buffer = new byte[answer.Length];
+                        var dueTimes = probe ? new Histogram() : null;
+                        var serviceTimes = probe ? new Histogram() : null;
                         void Roundtrip()
                         {
                             peers[id].Send(req);
                             peers[id].Read(buffer);
                             if (!answer.AsSpan().SequenceEqual(buffer)) throw new IOException("Incorrect body");
                         }
-                        do { Roundtrip(); } while (GetTimestamp() < warm);
+                        do { Roundtrip(); if (probe) Thread.Sleep(4); } while (GetTimestamp() < warm);
                         ready.Signal(); signaled = true;
                         go.Wait();
+                        if (probe)
+                        {
+                            // One small request each millisecond across four clients.
+                            // Retain misses by measuring from the original scheduled tick.
+                            for (int k = 0; k < 250 * seconds; k++)
+                            {
+                                long due = start + (k * 4L + id - clients) * Frequency / 1000;
+                                while (GetTimestamp() < due) Thread.Sleep(1);
+                                long sent = GetTimestamp();
+                                Roundtrip();
+                                long now = GetTimestamp();
+                                dueTimes!.Add(now - due);
+                                serviceTimes!.Add(now - sent);
+                            }
+                            lock (probeDue!)
+                            {
+                                probeDue.Merge(dueTimes!);
+                                probeService!.Merge(serviceTimes!);
+                            }
+                            return;
+                        }
                         do
                         {
                             long ts = GetTimestamp();

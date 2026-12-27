@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+: "${TLA_JAR:?Set TLA_JAR to the absolute path of tla2tools.jar}"
+out=${MODEL_RESULTS:-artifacts/tlc}
+mkdir -p "$out"
+for config in Steal Level; do
+  java -XX:+UseParallelGC -Xmx1g -cp "$TLA_JAR" tlc2.TLC -workers 2 -cleanup \
+    -metadir "$out/$config" -config "model/$config.cfg" model/Rill.tla | tee "$out/$config.log"
+done
+
+# A negative control. Dropping a wake during a stolen turn must strand a
+# ready timer. Operate on an isolated copy so the checked spec stays intact.
+mkdir -p "$out/negative"
+sed 's/phase\x27 = \[phase EXCEPT !\[1\] = "repeat"\]/phase\x27 = phase/' model/Rill.tla > "$out/negative/Rill.tla"
+cp model/Steal.cfg "$out/negative/"
+(
+  cd "$out/negative"
+  if java -XX:+UseParallelGC -Xmx768m -cp "$TLA_JAR" tlc2.TLC -workers 1 \
+    -metadir states -cleanup -config Steal.cfg Rill.tla >counterexample.log 2>&1; then
+    echo "The deliberately broken timer handoff passed unexpectedly" >&2
+    exit 1
+  fi
+  grep -F 'Invariant TimerSafety is violated' counterexample.log
+  echo "Negative control detected a lost wake"
+)

@@ -96,6 +96,7 @@ name = "rill-tokio-peer"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "libc",
  "sha1",
  "tokio",
 ]

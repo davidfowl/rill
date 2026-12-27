@@ -73,11 +73,11 @@ public sealed partial class Server<TProtocol, TState>
                 if (!c.Pending.IsEmpty)
                 {
                     int size = Math.Min(c.Pending.Length, drain ? 262144 : budget);
-                    int n = Native.Write(c.Fd, c.Pending.Span[..size]);
+                    int n = c.Pending.Send(c.Fd, size);
                     if (n < 0 && Native.Again(Native.Error)) { Blocks++; return Outcome.Write; }
                     if (n <= 0) return Outcome.Closed;
                     WrittenBytes += n;
-                    c.Pending = n == c.Pending.Length ? default : c.Pending[n..];
+                    c.Pending.Advance(n);
                     if (!drain) budget -= n;
                     if (rearm && !c.Pending.IsEmpty) return Outcome.Write;
                     if (Protocols && c.Pending.IsEmpty && !c.Closing)

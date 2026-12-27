@@ -1,0 +1,52 @@
+# Checking the scheduler with TLA+
+
+The [model](Rill.tla) asks what can happen between a timer leaving the heap and a connection being scheduled for its callback. Those operations take different locks. A thief can finish its turn, change a deadline or close a connection in between them. The connection owner must publish exactly once. An old notification must never give another worker concurrent access.
+
+## Reproduce
+
+Use Java 21 and the [TLA+ tools jar from v1.7.4](https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar). The SHA-256 of the tested jar is `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`.
+
+```sh
+TLA_JAR="$HOME/tools/tla2tools.jar" bash scripts/check-model.sh
+```
+
+The script runs TLC on [one-shot with stealing](Steal.cfg) and [persistent level readiness](Level.cfg). Logs and a deliberately incorrect copy of the specification are written under `artifacts/tlc`. The script succeeds only when both real configurations pass and the incorrect one violates `TimerSafety`.
+
+| Configuration | States generated | Distinct states | Depth | Safety and progress |
+|---|---:|---:|---:|---|
+| Steal | 6,184 | 1,057 | 22 | Passed |
+| Level | 3,274 | 629 | 18 | Passed |
+
+## The lost wakeup
+
+```mermaid
+sequenceDiagram
+    participant H as Home loop
+    participant Q as Home FIFO
+    participant W as Thief
+    H->>Q: Admit A, then B
+    W->>Q: Claim A, leave B runnable
+    W->>W: Set A's timer
+    H->>H: Expire timer and release heap lock
+    H->>Q: Notify A while thief owns it
+    Note over Q,W: Record Repeat under the home lock
+    W->>Q: Publish A to the tail, even if it wanted to wait
+    Q->>H: Grant a later turn
+    H->>H: Check the timer again before calling application code
+```
+
+The negative control deletes the transition from Owned to Repeat. TLC reaches a counterexample in seven states, including the initial state. After the two admissions, a thief takes the first slot, sets its timer and continues executing. The home loop expires the timer, then drops the notification. The timer is due and there is no hint, pending notification or repeat marker to bring it back. Enqueuing an owned slot immediately would instead risk two simultaneous owners.
+
+## Relation to the code
+
+| Action | Runtime operation |
+|---|---|
+| Admit, Ready | [Publish a slot with a generation](../src/Rill/Connections.cs) and [enqueue once](../src/Rill/Scheduler.cs) |
+| Take, Publish | Remove the FIFO head and publish an outcome under the home gate in Steal mode |
+| ChangeTimer, Expire | Schedule, replace, cancel and remove from the [indexed heap](../src/Rill/Timers.cs) |
+| Notify | Validate the lifetime and revoke one-shot interest, or record a repeat when already owned |
+| CheckTimer | [Check the current ready entry](../src/Rill/Transport.cs) at the start of a worker turn |
+
+`Exclusive` checks owner multiplicity, queue multiplicity and registration state. `TimerSafety` checks that a due timer has a pending wake or a path to a worker. `QueueProgress` checks that queued work gets a turn. `TimerProgress` allows a due timer to be claimed, cancelled, replaced or removed by close. It does not promise a deadline or insist that every scheduled callback must fire.
+
+The bounds are two slots, one distinguished timer, two lifetimes per slot, one home FIFO and at most one thief. The single timer represents one ID and only two deadline classes, future and due. FIFO, heap and ownership changes stand for atomic operations under the corresponding lock. Scheduling progress assumes callbacks eventually return, pending notifications and hints are processed, and a repeatedly enabled home dequeue eventually runs. Input, output, byte counts, the .NET memory model, actual kernel delivery, shutdown and generation wrap are outside this model. A passing model is evidence for the protocol under those assumptions. The native tests exercise the implementation separately.

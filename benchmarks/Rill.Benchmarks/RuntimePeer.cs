@@ -22,8 +22,13 @@ sealed class RuntimePeer : IEndpoint, IDisposable
         string[] command = name switch
         {
             "rill" => ["dotnet", typeof(RuntimePeer).Assembly.Location, "serve", work, "Balanced", workers.ToString(), "0"],
+            "bulk" or "shared" or "shared-bulk" when work == "http" =>
+                ["dotnet", typeof(RuntimePeer).Assembly.Location, "serve", work, "Balanced", workers.ToString(),
+                    "0", name == "shared" ? "65536" : "524288"],
             "kestrel" => ["dotnet", "benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll", work, workers.ToString()],
             "tokio" => [Assets + "/rust/release/rill-tokio-peer", work, workers.ToString(), Assets],
+            "tokio-shared" when work == "http" =>
+                [Assets + "/rust/release/rill-tokio-peer", work, workers.ToString(), Assets, "shared"],
             "netty" => ["java", "-cp", Assets + "/netty" + Path.PathSeparator + Assets + "/netty/*",
                         "NettyPeer", work, workers.ToString(), Assets],
             "libuv" => [Assets + "/uv-peer", work, workers.ToString(), Assets],
@@ -36,8 +41,9 @@ sealed class RuntimePeer : IEndpoint, IDisposable
             RedirectStandardOutput = true
         };
         foreach (var arg in command.AsSpan(1)) start.ArgumentList.Add(arg);
-        if (name is "rill" or "kestrel") ServerRuntime.Configure(start);
-        start.Environment["RILL_API"] = "inline";
+        if (command[0] == "dotnet") ServerRuntime.Configure(start);
+        start.Environment["RILL_API"] = name is "shared" or "shared-bulk" ? "shared" : "inline";
+        start.Environment["RILL_REQUIRE_SENDFILE"] = "1";
         start.Environment.Remove("RILL_EPOLL");
         start.Environment.Remove("RILL_RING");
         child = Process.Start(start)!;
@@ -73,7 +79,21 @@ sealed class RuntimePeer : IEndpoint, IDisposable
     public static void Measure(string name, string work, int workers, int seconds, int warm, int run)
     {
         if (seconds < 1 || warm < 1 || workers < 1 || run < 1) throw new ArgumentOutOfRangeException();
-        using var peer = new RuntimePeer(name, work == "idle" ? "ws" : work, workers);
+        using var peer = new RuntimePeer(name, work switch { "idle" => "ws", "mixed" => "http", _ => work }, workers);
+        if (work == "mixed")
+        {
+            var due = new Histogram();
+            var service = new Histogram();
+            var bulk = Load.Saturated(peer, "http", seconds, warm, due, service);
+            if (due.Count != 1000L * seconds || service.Count != due.Count || bulk.Least <= 0)
+                throw new IOException("Incomplete mixed workload");
+            double cpuTime = (bulk.After.Cpu - bulk.Before.Cpu) / 1e7;
+            Console.WriteLine(string.Join(",", name, run, workers, bulk.Seconds, bulk.Latency.Count,
+                bulk.Latency.Count * Objects.Size * 8e-9 / bulk.Seconds, cpuTime, bulk.Latency.P(990),
+                due.Count, service.P(990), due.P(990), due.P(999), due.Max, due.Missed,
+                bulk.Least, bulk.Most, bulk.After.Rss / MiB));
+            return;
+        }
         if (work == "idle")
         {
             Idle(peer, name, workers, run);

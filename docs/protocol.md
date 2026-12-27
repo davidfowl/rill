@@ -60,3 +60,11 @@ The public scheduling options work with all protocols on the normal platform pol
 `Server.StartProtocol(factory, options)` adapts the original object-based `IProtocol`. Its factory runs on the acceptor and must return a fresh object per connection. The adapter calls `IDisposable.Dispose` after `OnClose` if implemented. Inline state has no implicit disposal.
 
 `ISession.Receive(ReadOnlySpan<byte> input)` returns a `Reply` value. Return `Reply.More` for incomplete input, `Reply.Abort` to disconnect, or `new Reply(consumed, output, close)`. Keep the reply stable until the next call or disposal. This path uses the same bounded I/O and scheduler. It does not offer connection-bound callbacks.
+
+## Sending one snapshot to many connections
+
+For a frequently reused immutable object, prepare a `SharedPayload` off the event loop. It copies the source **once**. Pass a reference through your state factory and call `c.WriteShared(state.Payload, offset, count)` where you would use `Write`. The range must be nonempty, within the snapshot and no larger than `MaxResponseBytes`. The same backpressure, turn budget and completion rules apply. Each connection has its own offset, including after a short send.
+
+Keep the payload undisposed until **every** borrowing connection has received `OnWritable` or `OnClose`. A simple lifetime is to create the payload first and dispose the server before disposing the payload. Treat early disposal as a programming error. It can interrupt outstanding sends.
+
+Linux uses an anonymous memory file and `sendfile` when available. `UsesSendFile` tells you which representation was selected. Other platforms, missing kernel support and permission denial with EPERM use one owned array. Resource exhaustion still throws. A later send failure follows the normal transport error path. Account for the file descriptor and kernel pages in addition to process RSS. Keep ordinary `Write` for per-request data. See the [HTTP workload](../benchmarks/Rill.Benchmarks/InlineProtocols.cs) and [measurements](profiling.md).

@@ -8,3 +8,4 @@ publish = false
 tokio = { version = "=1.48.0", features = ["rt-multi-thread", "net", "io-util"] }
 base64 = "0.22"
 sha1 = "0.10"
+libc = "0.2"

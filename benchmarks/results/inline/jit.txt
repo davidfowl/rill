@@ -1,0 +1,43 @@
+Redis worker Service on Linux x64, selected JIT output, .NET 10.0.16
+Separate diagnostic runs. No timing results were taken from these processes.
+With tiering enabled, the object variant has guarded fallback paths.
+
+jit protocol
+; Assembly listing for method Rill.Server`2+Shard[Rill.ObjectAdapter,Rill.ObjectAdapter]:Service(byref,byref,int,Rill.Server`2+Shard[Rill.ObjectAdapter,Rill.ObjectAdapter]):int:this (FullOpts)
+; 7 inlinees with PGO data; 54 single block inlinees; 2 inlinees without PGO data
+       call     [r11]Rill.IProtocol:OnRead(byref,System.ReadOnlySpan`1[byte]):this
+       call     [r11]Rill.IProtocol:OnWritable(byref):this
+; Total bytes of code 2001
+
+jit inline
+; Assembly listing for method Rill.Server`2+Shard[Lab.CacheProtocol,Lab.CacheState]:Service(byref,byref,int,Rill.Server`2+Shard[Lab.CacheProtocol,Lab.CacheState]):int:this (FullOpts)
+; 7 inlinees with PGO data; 54 single block inlinees; 2 inlinees without PGO data
+       call     [Lab.Cache:Parse(System.ReadOnlySpan`1[byte],byte[]):Rill.Reply]
+       call     [Lab.ProtocolDriver:Apply(byref,Rill.Reply)]
+; Total bytes of code 1931
+
+jit direct
+; Assembly listing for method Rill.Server`2+Shard[Lab.DirectCacheProtocol,Lab.CacheState]:Service(byref,byref,int,Rill.Server`2+Shard[Lab.DirectCacheProtocol,Lab.CacheState]):int:this (FullOpts)
+; 8 inlinees with PGO data; 60 single block inlinees; 7 inlinees without PGO data
+       call     [Lab.Cache:Fill(System.ReadOnlySpan`1[byte],byte[],byref):int]
+; Total bytes of code 2064
+
+tiered protocol
+; Assembly listing for method Rill.Server`2+Shard[Rill.ObjectAdapter,Rill.ObjectAdapter]:Service(byref,byref,int,Rill.Server`2+Shard[Rill.ObjectAdapter,Rill.ObjectAdapter]):int:this (Tier1)
+; optimized using Synthesized PGO
+; 47 inlinees with PGO data; 151 single block inlinees; 13 inlinees without PGO data
+       call     [r11]Rill.IProtocol:OnWritable(byref):this
+       call     [r11]Rill.IProtocol:OnRead(byref,System.ReadOnlySpan`1[byte]):this
+; Total bytes of code 4026
+
+tiered inline
+; Assembly listing for method Rill.Server`2+Shard[Lab.CacheProtocol,Lab.CacheState]:Service(byref,byref,int,Rill.Server`2+Shard[Lab.CacheProtocol,Lab.CacheState]):int:this (Tier1)
+; optimized using Synthesized PGO
+; 45 inlinees with PGO data; 151 single block inlinees; 13 inlinees without PGO data
+; Total bytes of code 3826
+
+tiered direct
+; Assembly listing for method Rill.Server`2+Shard[Lab.DirectCacheProtocol,Lab.CacheState]:Service(byref,byref,int,Rill.Server`2+Shard[Lab.DirectCacheProtocol,Lab.CacheState]):int:this (Tier1)
+; optimized using Synthesized PGO
+; 44 inlinees with PGO data; 140 single block inlinees; 13 inlinees without PGO data
+; Total bytes of code 3627

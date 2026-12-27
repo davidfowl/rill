@@ -1,6 +1,8 @@
 // Only implements the benchmark wire formats on a loopback listener.
 use base64::{engine::general_purpose::STANDARD, Engine};
 use sha1::{Digest, Sha1};
+use std::io::Write;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::{env, fs, io, sync::Arc};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -8,7 +10,55 @@ use tokio::{
     runtime::Builder,
 };
 
-async fn requests(mut stream: TcpStream, data: Arc<[u8]>, http: bool) -> io::Result<()> {
+// Same Linux memfd/sendfile primitive as Rill's optional shared payload.
+// The descriptor is owned by File and offsets are private to each write.
+fn snapshot(data: &[u8]) -> io::Result<fs::File> {
+    let fd = unsafe { libc::memfd_create(c"tokio-payload".as_ptr(), libc::MFD_CLOEXEC) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut f = unsafe { fs::File::from_raw_fd(fd) };
+    f.write_all(data)?;
+    Ok(f)
+}
+
+async fn send_pages(stream: &TcpStream, file: &fs::File, size: usize) -> io::Result<()> {
+    let mut offset: libc::off_t = 0;
+    while (offset as usize) < size {
+        stream.writable().await?;
+        let result = stream.try_io(tokio::io::Interest::WRITABLE, || {
+            let count = size - offset as usize;
+            let n =
+                unsafe { libc::sendfile(stream.as_raw_fd(), file.as_raw_fd(), &mut offset, count) };
+            if n < 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(n)
+            }
+        });
+        match result {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(_) => (),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                ) =>
+            {
+                continue
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+async fn requests(
+    mut stream: TcpStream,
+    data: Arc<[u8]>,
+    http: bool,
+    file: Option<Arc<fs::File>>,
+) -> io::Result<()> {
     let mut buf = [0; 2048];
     let mut used = 0;
     let mut output = [0; 16 * 71];
@@ -21,10 +71,19 @@ async fn requests(mut stream: TcpStream, data: Arc<[u8]>, http: bool) -> io::Res
         let mut pos = 0;
         if http {
             while let Some(end) = buf[pos..used].windows(4).position(|s| s == b"\r\n\r\n") {
-                if !buf[pos..used].starts_with(b"GET /object HTTP/1.1\r\n") {
+                if buf[pos..used].starts_with(b"GET /object HTTP/1.1\r\n") {
+                    if let Some(ref f) = file {
+                        send_pages(&stream, f, data.len()).await?;
+                    } else {
+                        stream.write_all(&data).await?;
+                    }
+                } else if buf[pos..used].starts_with(b"GET /probe HTTP/1.1\r\n") {
+                    stream
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                        .await?;
+                } else {
                     return Ok(());
                 }
-                stream.write_all(&data).await?;
                 pos += end + 4;
             }
         } else {
@@ -133,6 +192,11 @@ fn main() -> io::Result<()> {
     } else {
         fs::read(format!("{}/{}.bin", args[3], work))?.into()
     };
+    let file = if args.get(4).map(String::as_str) == Some("shared") {
+        Some(Arc::new(snapshot(&data)?))
+    } else {
+        None
+    };
     let listener = runtime.block_on(TcpListener::bind("127.0.0.1:0"))?;
     println!("{}", listener.local_addr()?.port());
     runtime.spawn(async move {
@@ -141,7 +205,7 @@ fn main() -> io::Result<()> {
             if ws {
                 tokio::spawn(state(stream));
             } else {
-                tokio::spawn(requests(stream, data.clone(), http));
+                tokio::spawn(requests(stream, data.clone(), http, file.clone()));
             }
         }
     });

@@ -3,7 +3,7 @@
     <Description>Lightweight .NET TCP runtime with native I/O, explicit scheduling and connection-bound timers.</Description>
     <RepositoryUrl>https://github.com/davidfowl/rill</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
-    <Version>0.4.0</Version>
+    <Version>0.5.0</Version>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>

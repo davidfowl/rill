@@ -1,0 +1,12 @@
+Selected Tier 1 output, .NET 10.0.16 on Linux x64, shared HTTP workload.
+Reproduce with bash scripts/profile.sh shared. Timing data excluded.
+
+; Assembly listing for method Rill.Server`2+Shard[Lab.SharedHttpProtocol,Lab.SharedHttpState]:Service(byref,byref,int,Rill.Server`2+Shard[Lab.SharedHttpProtocol,Lab.SharedHttpState]):int:this (Tier1)
+; 11 inlinees with PGO data; 59 single block inlinees; 0 inlinees without PGO data
+       call     [Rill.PendingWrite:get_Span():System.ReadOnlySpan`1[byte]:this]
+       call     [Rill.Native:Write(nint,System.ReadOnlySpan`1[byte]):int]
+       call     Rill.SharedPayload:sendfile(int,Microsoft.Win32.SafeHandles.SafeFileHandle,byref,nuint):nint
+       call     Rill.Native:recv(nint,ptr,nuint,int):int
+       call     [Lab.SharedHttpProtocol:OnRead(byref,byref,System.ReadOnlySpan`1[byte])]
+       call     [Rill.Native:Write(nint,System.ReadOnlySpan`1[byte]):int]
+; Total bytes of code 2025

@@ -71,3 +71,9 @@ The transport uses [P/Invoke](../src/Rill/Native.cs) for socket creation, config
 The [client load generator](../benchmarks/Rill.Benchmarks/Peer.cs) uses the same native primitives for blocking client connections. A [test of assembly references](../tests/Rill.Tests/Tests.cs) checks that neither the runtime nor the native load generator links to managed networking assemblies. The [Kestrel comparison](../benchmarks/peers/Kestrel/Program.cs) runs as a separate executable. Only that project references ASP.NET Core and its socket transport.
 
 The host process selects its GC mode before managed code starts. The example application opts into Server GC. The benchmark parent sets the mode only on .NET server children and [checks the actual mode](../benchmarks/Rill.Benchmarks/ServerRuntime.cs) before reporting a listening port.
+
+## From model to implementation
+
+The [TLA+ specification](../model/README.md) isolates the ownership and timer race above. The home worker can release the timer lock before acquiring the queue lock. A stolen turn can end in that interval. The model exercises both orders, including cancellation, slot reuse and stale notifications. A deliberate mutation checks whether the model detects a lost wakeup.
+
+The [send path](../src/Rill/SharedPayload.cs) stores one reference and two integers in the pending write. The reference selects an array, a memory manager or a Linux file handle. The integers track the unsent range. Short writes advance this cursor. A worker that takes over the next turn sees the remaining range under the same ownership rule as protocol state. The scheduler charges actual bytes in both directions regardless of the representation.
