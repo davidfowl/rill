@@ -1,8 +1,19 @@
-name: Receive buffer study
+name: Matched transport comparison
 
 on:
+  push:
+    branches: [bench/arm64]
+    paths: [scripts/receive-lab.sh]
   workflow_dispatch:
     inputs:
+      runner:
+        type: choice
+        options: [ubuntu-latest, ubuntu-24.04-arm]
+        default: ubuntu-latest
+      handshake:
+        type: choice
+        options: [openssl, nettle]
+        default: openssl
       layout:
         type: choice
         options: [paired, shared]
@@ -13,10 +24,11 @@ permissions:
 
 jobs:
   matched:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || 'ubuntu-24.04-arm' }}
     timeout-minutes: 30
     env:
-      LAYOUT: ${{ inputs.layout }}
+      LAYOUT: ${{ inputs.layout || 'shared' }}
+      MATCH_HANDSHAKE: ${{ inputs.handshake || 'nettle' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,7 +47,7 @@ jobs:
       - name: Build shared protocol and verified clients
         run: |
           sudo apt-get update
-          sudo apt-get install -y libboost-dev libfmt-dev libssl-dev libuv1-dev
+          sudo apt-get install -y libboost-dev libfmt-dev libssl-dev libuv1-dev nettle-dev
           if [[ $LAYOUT == shared ]]; then
             MATCH_SHARED=1 bash scripts/build-matched.sh
             node tests/matched.mjs --shared

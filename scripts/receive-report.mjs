@@ -14,6 +14,8 @@ function report(files) {
   const rounds = Number(files['manifest.txt'].match(/rounds=(\d+)/)[1])
   const warm = Number(files['manifest.txt'].match(/warm=(\d+)/)[1])
   const working = files['manifest.txt'].includes('version=working')
+  const optimized = files['manifest.txt'].includes('build=optimized')
+  check(!optimized || shared && working, 'optimized configuration')
   const profiles = shared ? ['candidate','tokio','cpp','libuv','netty','kestrel'] : ['baseline','candidate','tokio','cpp']
   const names = {baseline:'Rill before', candidate:working?'Rill':'Rill scratch', tokio:'Tokio', cpp:'C++ epoll',
                  libuv:'libuv', netty:'Netty', kestrel:'Kestrel'}
@@ -30,7 +32,7 @@ function report(files) {
   const pressure = csv('pressure'), network = csv('network'), idle = csv('resident'), loops = csv('lifetime')
   const n = profiles.length*rounds
   check(rounds>0 && network.length===2*n && pressure.length===2*n && idle.length===3*n, 'rotation')
-  check(loops.length===(shared?1:2)*rounds*5, 'loop counts')
+  check(loops.length===(optimized?0:shared?1:2)*rounds*5, 'loop counts')
   function group(rows,id,filter) {
     const a = rows.filter(t=>t.profile===id && filter(t))
     const engine = id==='baseline' || id==='candidate' ? 'match-aot-speed-wheel' : 'match-'+id
@@ -128,6 +130,10 @@ function report(files) {
     const end=groups[2], rss=t=>t.rss_KiB/1024
     row(names[id],...groups.map(g=>stat(g,rss)),stat(end,rss,2,true),
         end.filter(t=>rss(t)<7).length+'/'+rounds,stat(end,t=>t.pss_KiB/1024),stat(end,t=>t.private_KiB/1024))
+  }
+  if (optimized) {
+    out.push('', 'Rill uses speed-optimized Native AOT with the ready batch option enabled. The diagnostic lifetime counters are disabled.')
+    return out.join('\n')+'\n'
   }
   out.push('','## Rill readiness counters','',
     'Includes admission, warm-up, final protocol checks and shutdown. These counters cover a longer period than the CPU and latency samples.','')

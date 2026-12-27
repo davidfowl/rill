@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run after scripts/build-matched.sh on a Linux x64 machine with four CPUs.
+# Run after scripts/build-matched.sh on a Linux x64 or Arm64 machine with four CPUs.
 # Baseline and candidate have identical compiler options and one shared parser.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -36,6 +36,25 @@ case $version in
   scratch) revision=3b25bd18c31e10526d4fc0677e27caa284812a1e ;;
   *) echo "Expected RILL_RX_VERSION=working or scratch" >&2; exit 1 ;;
 esac
+case $(uname -m) in
+  x86_64) rid=linux-x64 ;;
+  aarch64) rid=linux-arm64 ;;
+  *) exit 1 ;;
+esac
+build=diagnostic
+symbols=RILL_SLOT_STUDY%3BRILL_REUSE_OUTPUT
+if [[ $layout == shared && $version == working ]]; then
+  build=optimized
+  symbols=RILL_REUSE_OUTPUT
+fi
+wire=artifacts/peers/librill_wire.so
+if readelf -d "$wire" | grep -q 'NEEDED.*libnettle\.'; then
+  provider=nettle
+elif readelf -d "$wire" | grep -q 'NEEDED.*libcrypto\.'; then
+  provider=libcrypto
+else
+  echo "Unknown WebSocket handshake provider" >&2; exit 1
+fi
 stage=$(mktemp -d "$root/artifacts/hosts.XXXXXXXX")
 if [[ $version == scratch ]]; then
   mkdir "$stage/candidate"
@@ -49,9 +68,9 @@ for name in "${builds[@]}"; do
   src=$root
   if [[ $name == baseline || $version == scratch ]]; then src=$stage/$name; fi
   dst=$stage/$name/artifacts/peers
-  (cd "$src" && dotnet publish benchmarks/peers/RillAot -c Release -r linux-x64 -m:1 \
+  (cd "$src" && dotnet publish benchmarks/peers/RillAot -c Release -r "$rid" -m:1 \
     -p:CppCompilerAndLinker=gcc -p:UseSharedCompilation=false -p:OptimizationPreference=Speed \
-    -p:DefineConstants=RILL_SLOT_STUDY%3BRILL_REUSE_OUTPUT \
+    -p:DefineConstants="$symbols" \
     --artifacts-path "$stage/build-$name" -o "$dst/aot-speed")
   ln -s "$root"/artifacts/peers/{librill_wire.so,http.bin,redis.bin} "$dst/"
 done
@@ -68,7 +87,9 @@ fi
 unset RILL_WS_READ_PROBES RILL_WS_REPLICA_CPUS
 {
   echo "baseline=$base candidate=$revision version=$version harness=$(git rev-parse HEAD) cpus=$cpus layout=$layout rounds=$rounds warm=$warm seconds=4 policy=SCHED_${policy^^}"
+  echo "build=$build rid=$rid provider=$provider $(pkg-config --modversion "$provider")"
   uname -srmo
+  LC_ALL=C lscpu | grep -E '^(Architecture|Vendor ID|Model name|Thread\(s\) per core|Hypervisor vendor|Virtualization type):'
   lscpu -e=CPU,CORE,SOCKET,CACHE
   if [[ -r /sys/fs/cgroup/cpu.max ]]; then cat /sys/fs/cgroup/cpu.max; fi
   dotnet --version
@@ -126,6 +147,24 @@ for ((r=1;r<=rounds;r++)); do
       if [[ $engine == match-kestrel ]]; then grep -q '^kestrel GC=server ' "$log"; fi
       if [[ $engine == match-aot-speed-wheel ]]; then
         grep -q '^RillAot GC=server ' "$log"
+        if [[ $build == optimized ]]; then
+          grep -q '^RillAot finish=True timers=HierarchicalWheel
+        sed -n "s/^READY,/$name,$r,$mode,/p" "$log" | tee -a "$out/lifetime.csv"
+      fi
+    done
+  done
+done
+
+# Run the separate instrumented JIT control only after the AOT measurements.
+DOTNET_gcServer=1 RILL_API=inline-timed RILL_ALLOCATION_PROBES=1 dotnet "$app" allocations 1 \
+  2> "$out/intervals.txt" | tee "$out/allocations.csv"
+cat "$out/intervals.txt"
+node scripts/receive-report.mjs "$out"
+cat "$out/summary.md"
+ "$log"
+          if grep -q '^READY,' "$log"; then exit 1; fi
+          continue
+        fi
         grep -q '^READY,1,' "$log"
         sed -n "s/^READY,/$name,$r,$mode,/p" "$log" | tee -a "$out/lifetime.csv"
       fi

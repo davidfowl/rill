@@ -5,10 +5,13 @@ using Rill;
 ServerRuntime.Verify("RillAot");
 var options = new Options
 {
+    FinishReadyBatch = Environment.GetEnvironmentVariable("RILL_AOT_FINISH_BATCH") == "1",
     Workers = int.Parse(args[1]),
     MaxConnections = int.Parse(Environment.GetEnvironmentVariable("RILL_LIMIT") ?? "4096"),
     ConnectionTimers = Enum.Parse<TimerIndex>(Environment.GetEnvironmentVariable("RILL_TIMERS") ?? "Heap")
 };
+if (Environment.GetEnvironmentVariable("RILL_GC_REPORT") == "1")
+    Console.Error.WriteLine($"RillAot finish={options.FinishReadyBatch} timers={options.ConnectionTimers}");
 if (Environment.GetEnvironmentVariable("RILL_API") == "matched")
 {
     using var peer = MatchedProtocol.Start(args[0], options);

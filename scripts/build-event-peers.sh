@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux x64 Netty and libuv controls. Build the shared parser first for matched mode.
+# Linux x64 and Arm64 Netty and libuv controls. Build the shared parser first for matched mode.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 src=benchmarks/peers
@@ -7,8 +7,14 @@ out=artifacts/peers
 mkdir -p "$out/netty"
 version=4.1.127.Final
 base=https://repo.maven.apache.org/maven2/io/netty
+case $(uname -m) in
+  x86_64) native=linux-x86_64 ;;
+  aarch64) native=linux-aarch_64 ;;
+  *) echo "Unsupported Netty platform" >&2; exit 1 ;;
+esac
 cp_entries=()
 while read -r digest jar; do
+  if [[ $jar == *-linux-*.jar && $jar != *-"$native".jar ]]; then continue; fi
   module=${jar%-$version*}
   path="$out/netty/$jar"
   if [[ ! -f "$path" ]]; then
