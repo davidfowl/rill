@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rill · Protocol benchmark</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#182f40;background:#f7f8f6;font:15px/1.55 system-ui,sans-serif}
+main{max-width:1120px;margin:auto;padding:42px clamp(16px,4vw,56px)}
+h1,h2,h3,p{margin:0 0 12px}
+h1{font-size:clamp(32px,4vw,48px);letter-spacing:-.045em;line-height:1.1}
+h2{margin-top:30px;font-size:23px;letter-spacing:-.025em}
+p{color:#4f606b;max-width:880px}
+small{display:block;color:#106c61;letter-spacing:.14em;text-transform:uppercase;font-weight:750;margin-bottom:12px}
+nav{display:flex;gap:7px;margin:25px 0 12px;flex-wrap:wrap}
+button,select{border:1px solid #bccbc8;border-radius:5px;color:inherit;background:white;padding:9px 14px;cursor:pointer;font:inherit}
+button[aria-pressed=true]{background:#183649;border-color:#183649;color:white}
+section{background:white;border:1px solid #dde5e1;border-radius:9px;padding:20px;margin:16px 0}
+.row{display:grid;grid-template-columns:115px minmax(40px,1fr) 80px;gap:10px;align-items:center;margin:16px 0;font-variant-numeric:tabular-nums}
+.row b{text-align:right}
+.track{background:#ecf1f1;height:6px;position:relative}
+.line,.point,.median{position:absolute;background:#9aafb7}
+.line{height:2px;top:2px}
+.point{width:6px;height:6px;border-radius:50%;margin-left:-3px;background:#6c868f}
+.median{width:4px;height:18px;top:-6px;margin-left:-2px;background:#00796b}
+.scroll{overflow:auto}
+table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid #d8e1df;text-align:right;padding:9px 12px}
+th:first-child,td:first-child{text-align:left}
+th{background:#ebf1ef;color:#39515f;font-size:13px}
+summary{cursor:pointer;font-weight:650;margin:14px 0}
+.note{font-size:13px;margin-top:10px}
+</style>
+</head>
+<body>
+<main>
+<small>Rill &nbsp; / &nbsp; Native TCP &nbsp; / &nbsp; Balanced</small>
+<h1>What does a connection callback cost?</h1>
+<p id="intro"></p>
+<nav id="work"></nav>
+<p id="description"></p>
+<section>
+<label for="metric">Compare &nbsp;</label><select id="metric"></select>
+<div id="chart"></div>
+<p class="note">Each dot represents one trial. The green mark shows the median. The thin line spans the full observed range. Hover for exact values.</p>
+</section>
+<div class="scroll"><table id="medians"></table></div>
+<p class="note">CPU and allocations are per server operation. The last column totals all observations at or above 50 ms. Peak RSS includes startup. Rates include the cost of client validation.</p>
+<details><summary>Individual trials</summary><div class="scroll"><table id="trials"></table></div></details>
+<h2>Memory with 4,096 idle WebSockets</h2>
+<p>Median growth over a warmed server in three processes after forced collections. The heap is included in RSS. Kernel socket memory is excluded.</p>
+<div class="scroll"><table id="memory"></table></div>
+<div id="long" hidden>
+<h2>Longer WebSocket runs</h2>
+<p>All 1,024 sessions retain their own state. After the timed interval every client sends another update and verifies its sequence and total.</p>
+<div class="scroll"><table id="soak"></table></div>
+</div>
+<div id="heartbeat" hidden>
+<h2>Simultaneous timer deadlines</h2>
+<p>128 clients receive 100 verified server pushes each at 50 Hz on one worker. Lateness is measured on entry to the timer callback.</p>
+<div class="scroll"><table id="beats"></table></div>
+</div>
+<p class="note">These are loopback measurements. Repeated local tests cannot establish capacity on a production network.</p>
+</main>
+<script>
+const {variants,rounds,trials,results,memory,longRuns,heartbeats}=@@DATA@@
+const el=id=>document.getElementById(id)
+const f=(n,d=2)=>n.toFixed(d)
+const label={baseline:'0.2 session',session:'0.3 session',protocol:'Protocol',timed:'With timer'}
+const works={http:'HTTP downloads', redis:'Redis GETs',ws:'WebSocket state'}
+const descriptions={
+  http:'Eight persistent clients each download and verify a 1 MiB object. Goodput counts response bodies.',
+  redis:'24 clients use 16-command RESP2 pipelines. Rates count individual GETs. Latency covers an entire pipeline.',
+  ws:'128 of 1,024 connections update every 50 ms. Throughput is paced at 2,560/s. Latency includes client wake-up and ordered reads.'
+}
+const rates={http:'Gbit/s',redis:'M GET/s',ws:'updates/s'}
+const metrics={rate:['Throughput',1,2],cpu_us_op:['CPU µs/op',1,3],p99_us:['p99 ms',0.001,3],
+  p999_us:['p99.9 ms',0.001,3],rss_high_MiB:['Peak RSS MiB',1,2],alloc_B_op:['Allocated B/op',1,4]}
+let work='http'
+function table(id,headers,rows){
+  el(id).innerHTML='<thead><tr>'+headers.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+
+    rows.map(row=>'<tr>'+row.map(value=>'<td>'+value+'</td>').join('')+'</tr>').join('')+'</tbody>'
+}
+function render(){
+  for(const button of el('work').children)button.setAttribute('aria-pressed',button.value===work)
+  el('description').textContent=descriptions[work]
+  const key=el('metric').value
+  const [,scale,digits]=metrics[key]
+  const rows=results.filter(r=>r.work===work)
+  const raw=trials.filter(r=>r.work===work)
+  const width=Math.max(...raw.map(r=>r[key]))*1.02||1
+  const pct=v=>100*v/width+'%'
+  el('chart').innerHTML=rows.map(r=>{
+    const a=r[key+'_min'], b=r[key+'_max']
+    const dots=raw.filter(t=>t.variant===r.variant).map(t=>
+      '<i class="point" style="left:'+pct(t[key])+'" title="Trial '+t.run+' · '+f(t[key]*scale,digits)+'"></i>').join('')
+    return '<div class="row"><span>'+label[r.variant]+'</span><div class="track" title="'+f(a*scale,digits)+' – '+f(b*scale,digits)+'">'+
+      '<i class="line" style="left:'+pct(a)+';width:'+pct(b-a)+'"></i>'+dots+
+      '<i class="median" style="left:'+pct(r[key])+'"></i></div><b>'+f(r[key]*scale,digits)+'</b></div>'
+  }).join('')
+  const headers=['Variant',rates[work],'CPU µs/op','p50 ms','p99 ms','p99.9 ms','Alloc B/op','Peak MiB','≥50 ms']
+  const cells=r=>[label[r.variant],f(r.rate),f(r.cpu_us_op,3),f(r.p50_us/1000,3),f(r.p99_us/1000,3),
+    f(r.p999_us/1000,3),f(r.alloc_B_op,4),f(r.rss_high_MiB),r.missed??r.miss_50ms]
+  table('medians',headers,rows.map(cells))
+  table('trials',['Run',...headers],raw.map(r=>[r.run,...cells(r)]))
+}
+el('intro').textContent=rounds+' trials per variant on two workers. Compare the session API with the new protocol callbacks. The timed variant refreshes a five-minute idle deadline on every exchange.'
+for(const [id,name] of Object.entries(works)){
+  const button=document.createElement('button')
+  button.value=id
+  button.textContent=name
+  button.onclick=()=>{work=id;render()}
+  el('work').append(button)
+}
+for(const [key,[name]] of Object.entries(metrics))el('metric').add(new Option(name,key))
+el('metric').onchange=render
+render()
+table('memory',['Variant','Heap B/connection','RSS growth MiB','Retained heap KiB after close'],memory.map(([v,...row])=>[label[v],...row]))
+if(longRuns.length){
+  el('long').hidden=false
+  table('soak',['Variant','Seconds','Updates','p99 ms','Max ms','≥50 ms','CPU seconds','Peak MiB'],longRuns.map(([v,...row])=>[label[v],...row]))
+}
+if(heartbeats.length){
+  el('heartbeat').hidden=false
+  table('beats',['Run','Callbacks','p50 µs','p99 µs','Max µs','≥20 ms'],heartbeats.map(r=>[r.run,r.callbacks,r.p50_us,r.p99_us,r.max_us,r.late_periods]))
+}
+</script>
+</body>
+</html>

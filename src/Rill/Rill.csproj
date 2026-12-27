@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Lightweight .NET TCP runtime with native I/O, explicit scheduling and connection-bound timers.</Description>
+    <RepositoryUrl>https://github.com/davidfowl/rill</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <Version>0.3.0</Version>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <InternalsVisibleTo Include="Rill.Benchmarks" />
+    <InternalsVisibleTo Include="Rill.Tests" />
+  </ItemGroup>
+</Project>

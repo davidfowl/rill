@@ -1,0 +1,298 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using static System.Diagnostics.Stopwatch;
+using Rill;
+using Lab;
+
+CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+if (args is ["serve", var work, var policy, var num, var port])
+{
+    Func<ISession> make = work switch
+    {
+        "http" => () => new Objects(),
+        "redis" => () => new Cache(),
+        "ws" => () => new Realtime(),
+        _ => throw new ArgumentException("Unknown protocol")
+    };
+    using var proc = Process.GetCurrentProcess();
+    var options = new Options
+    {
+        Workers = int.Parse(num),
+        Port = int.Parse(port),
+        Policy = Enum.Parse<Scheduling>(policy),
+        BalancedPoll = Enum.Parse<EpollMode>(Environment.GetEnvironmentVariable("RILL_EPOLL") ?? "Level"),
+        UseIoUring = Environment.GetEnvironmentVariable("RILL_RING") == "1",
+        MaxConnections = 4096
+    };
+    using var server = Environment.GetEnvironmentVariable("RILL_API") switch
+    {
+        null or "session" => new Server(make, options),
+        "protocol" or "timed" => Server.StartProtocol(() => (IProtocol)make(), options),
+        _ => throw new ArgumentException("RILL_API must be session, protocol or timed.")
+    };
+    Console.WriteLine(server.Port);
+    while (Console.ReadLine() is string command && command is "sample" or "collect")
+    {
+        if (command == "collect") GC.GetTotalMemory(true);
+        proc.Refresh();
+        Console.WriteLine(JsonSerializer.Serialize(new Snapshot(server.Stats,
+            proc.TotalProcessorTime.Ticks, proc.WorkingSet64, proc.PeakWorkingSet64,
+            GC.GetTotalAllocatedBytes(true), GC.GetTotalMemory(false), GC.CollectionCount(0))));
+    }
+    if (server.Failure is { } failure) throw failure;
+    return;
+}
+if (args is ["timers"]) { TimersLab.Bench(); return; }
+if (args is ["heartbeats"]) { BoundTimersLab.Run(); return; }
+if (args is ["memory"]) { IdleMemory.Run(); return; }
+if (args is ["cycles"]) { IdleMemory.Run(true); return; }
+if (args is ["bench", var repeats, var seconds, var wsSeconds, var workers, var kind, var variant])
+{
+    string[] names = kind == "all" ? ["redis", "http", "ws"] : [kind];
+    string[] modes = variant == "all" ? Enum.GetNames<Scheduling>() : variant.Split(',');
+    Console.WriteLine("run,work,policy,workers,clients,seconds,operations,ops_s,body_gbps,p50_us,p99_us,p999_us,max_us,miss_50ms,cpu_s,cpu_cores,cpu_us_op,alloc_B_op,gen0,rss_ready_MiB,rss_end_MiB,rss_high_MiB,heap_end_MiB,turns,polls,rearms,steals,blocked,rx_bytes,tx_bytes,slowest_client_ops,fastest_client_ops");
+    for (int r = 0; r < int.Parse(repeats); r++)
+        foreach (string name in names)
+            for (int i = 0; i < modes.Length; i++)
+            {
+                string mode = modes[(i + r * 2) % modes.Length];
+                int duration = int.Parse(name == "ws" ? wsSeconds : seconds);
+                using var remote = new Remote(name, mode, workers);
+                if (duration < 1) throw new ArgumentOutOfRangeException(nameof(duration));
+                var m = name == "ws" ? Load.State(remote, duration) : Load.Saturated(remote, name, duration);
+                m.Print(r + 1, name, mode, workers);
+            }
+    return;
+}
+Console.Error.WriteLine("timers | heartbeats | memory | cycles | serve <redis|http|ws> <policy> <workers> <port> | bench <repeats> <seconds> <wsSeconds> <workers> <all|redis|http|ws> <all|comma-separated policies>");
+Environment.ExitCode = 2;
+
+record Snapshot(Statistics Stats, long Cpu, long Rss, long High, long Alloc, long Heap, int Gen0);
+
+sealed class Remote : IDisposable
+{
+    readonly Process child;
+    public readonly int Port;
+    public Remote(string name, string mode, string workers)
+    {
+        var info = new ProcessStartInfo(Environment.ProcessPath!)
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true
+        };
+        if (Path.GetFileNameWithoutExtension(info.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            info.ArgumentList.Add(typeof(Remote).Assembly.Location);
+        foreach (var word in new[] { "serve", name, mode, workers, "0" }) info.ArgumentList.Add(word);
+        child = Process.Start(info)!;
+        Port = int.Parse(child.StandardOutput.ReadLine() ?? throw new IOException("Server startup failed"));
+    }
+    public Snapshot Sample(bool collect = false)
+    {
+        child.StandardInput.WriteLine(collect ? "collect" : "sample");
+        return JsonSerializer.Deserialize<Snapshot>(child.StandardOutput.ReadLine() ?? throw new IOException("Lost server"))!;
+    }
+    public void Dispose()
+    {
+        child.StandardInput.Close();
+        if (!child.WaitForExit(10000)) { child.Kill(); throw new TimeoutException("Server shutdown"); }
+        if (child.ExitCode != 0) throw new Exception("Server failed");
+        child.Dispose();
+    }
+}
+
+sealed class Histogram
+{
+    // 1 us buckets to 100 ms, then 100 us buckets through 10 s. Exact maximum.
+    public readonly long[] Bins = new long[200001];
+    public long Count, Max, Missed;
+    public void Add(long ticks)
+    {
+        long us = ticks * 1000000 / Frequency;
+        Bins[us < 100000 ? us : Math.Min(200000, 100000 + (us - 100000) / 100)]++;
+        Count++;
+        Max = Math.Max(Max, us);
+        if (us >= 50000) Missed++;
+    }
+    public long P(int permille)
+    {
+        long sum = 0;
+        for (int i = 0; i < Bins.Length; i++)
+        {
+            sum += Bins[i];
+            if (sum * 1000 >= Count * permille) return i == 200000 ? Max : i < 100000 ? i : 100000 + (i - 100000) * 100L;
+        }
+        throw new Exception();
+    }
+    public void Merge(Histogram other)
+    {
+        for (int i = 0; i < Bins.Length; i++) Bins[i] += other.Bins[i];
+        Count += other.Count;
+        Missed += other.Missed;
+        Max = Math.Max(Max, other.Max);
+    }
+}
+
+record Result(Snapshot Before, Snapshot After, Histogram Latency, double Seconds, int Clients,
+              int Batch, int BodyBytes, long Least, long Most)
+{
+    public void Print(int run, string work, string mode, string workers)
+    {
+        long ops = Latency.Count * Batch;
+        double rate = ops / Seconds, cpu = (After.Cpu - Before.Cpu) / 1e7;
+        var a = After.Stats; var b = Before.Stats;
+        if (a.Faults != 0 || a.Rejected != 0 || b.Active != Clients || a.Active != Clients || Least == 0 ||
+            ops <= 0) throw new Exception($"Failed run {work} {mode}: {a}, minimum {Least}, max {Latency.Max} us");
+        Console.WriteLine(string.Join(",", run, work, mode, workers, Clients, Seconds, ops, rate,
+            rate * BodyBytes * 8e-9, Latency.P(500), Latency.P(990), Latency.P(999), Latency.Max,
+            Latency.Missed, cpu, cpu / Seconds, cpu * 1e6 / ops, (After.Alloc - Before.Alloc) / (double)ops,
+            After.Gen0 - Before.Gen0, Before.Rss / 1048576d, After.Rss / 1048576d, After.High / 1048576d,
+            After.Heap / 1048576d, a.Turns - b.Turns, a.Polls - b.Polls, a.Arms - b.Arms,
+            a.Steals - b.Steals, a.WouldBlock - b.WouldBlock, a.ReadBytes - b.ReadBytes,
+            a.WrittenBytes - b.WrittenBytes, Least, Most));
+    }
+}
+
+static class Load
+{
+    public static (byte[], byte[]) Request(string work, int id)
+    {
+        if (work == "http") return ("GET /object HTTP/1.1\r\nHost: localhost\r\n\r\n"u8.ToArray(), Objects.Response);
+        if (work != "redis") throw new ArgumentException(work);
+        var req = new StringBuilder();
+        var result = new MemoryStream();
+        for (int i = 0; i < Cache.Batch; i++)
+        {
+            int key = (id * 57 + i * 13) % 1000;
+            req.Append($"*2\r\n$3\r\nGET\r\n$3\r\n{key:D3}\r\n");
+            result.Write("$64\r\n"u8);
+            byte[] bytes = new byte[64];
+            new Random(key + 1).NextBytes(bytes);
+            result.Write(bytes);
+            result.Write("\r\n"u8);
+        }
+        return (Encoding.ASCII.GetBytes(req.ToString()), result.ToArray());
+    }
+    public static Result Saturated(Remote remote, string work, int seconds)
+    {
+        bool bulk = work == "http";
+        int clients = bulk ? 8 : 24;
+        var peers = new List<Peer>();
+        var hist = Enumerable.Range(0, clients).Select(_ => new Histogram()).ToArray();
+        using var ready = new CountdownEvent(clients);
+        using var go = new ManualResetEventSlim();
+        using var done = new CountdownEvent(clients);
+        Exception? failure = null;
+        long start = 0, end = 0;
+        long warm = GetTimestamp() + Frequency;
+        var threads = new List<Thread>();
+        try
+        {
+            for (int i = 0; i < clients; i++) peers.Add(new Peer(remote.Port));
+            for (int i = 0; i < clients; i++)
+            {
+                int id = i;
+                var t = new Thread(() =>
+                {
+                    bool signaled = false;
+                    try
+                    {
+                        var (req, answer) = Request(work, id);
+                        var buffer = new byte[answer.Length];
+                        void Roundtrip()
+                        {
+                            peers[id].Send(req);
+                            peers[id].Read(buffer);
+                            if (!answer.AsSpan().SequenceEqual(buffer)) throw new IOException("Incorrect body");
+                        }
+                        do { Roundtrip(); } while (GetTimestamp() < warm);
+                        ready.Signal(); signaled = true;
+                        go.Wait();
+                        do
+                        {
+                            long ts = GetTimestamp();
+                            Roundtrip();
+                            hist[id].Add(GetTimestamp() - ts);
+                        } while (GetTimestamp() < end);
+                    }
+                    catch (Exception ex) { Interlocked.CompareExchange(ref failure, ex, null); }
+                    finally { if (!signaled) ready.Signal(); done.Signal(); }
+                })
+                { IsBackground = true };
+                t.Start();
+                threads.Add(t);
+            }
+            ready.Wait();
+            remote.Sample(); // prime the control channel
+            var before = remote.Sample();
+            start = GetTimestamp();
+            end = start + Frequency * seconds;
+            go.Set();
+            done.Wait();
+            double elapsed = GetElapsedTime(start).TotalSeconds;
+            var after = remote.Sample();
+            if (failure != null) throw failure;
+            var merged = new Histogram();
+            foreach (var h in hist) merged.Merge(h);
+            int batch = bulk ? 1 : Cache.Batch;
+            return new(before, after, merged, elapsed, clients, batch, bulk ? Objects.Size : Cache.ValueSize,
+                batch * hist.Min(h => h.Count), batch * hist.Max(h => h.Count));
+        }
+        finally
+        {
+            go.Set();
+            foreach (var t in threads) t.Join();
+            foreach (var peer in peers) peer.Dispose();
+        }
+    }
+
+    public static Result State(Remote remote, int seconds)
+    {
+        const int count = 1024, active = 128, hz = 20;
+        var peers = new List<Peer>();
+        try
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var peer = new Peer(remote.Port);
+                peers.Add(peer);
+                peer.Upgrade();
+                peer.Update(i + 10);
+                peer.Verify();
+            }
+            var hist = new Histogram();
+            remote.Sample();
+            var before = remote.Sample();
+            long start = GetTimestamp();
+            for (int tick = 0; tick < seconds * hz; tick++)
+            {
+                if (seconds >= 60 && tick > 0 && tick % (hz * 10) == 0)
+                {
+                    var checkpoint = remote.Sample();
+                    Console.Error.WriteLine($"{tick / hz},{checkpoint.Stats.Active},{checkpoint.Rss},{checkpoint.Heap},{checkpoint.Cpu - before.Cpu},{hist.Count},{hist.Missed}");
+                }
+                long due = start + Frequency * tick / hz;
+                while (GetTimestamp() < due) Thread.Sleep(1);
+                for (int j = 0; j < active; j++) peers[j].Update((tick + j) % 17 - 8);
+                for (int j = 0; j < active; j++)
+                {
+                    peers[j].Verify();
+                    hist.Add(GetTimestamp() - due);
+                }
+            }
+            while (GetTimestamp() < start + seconds * Frequency) Thread.Sleep(1);
+            double elapsed = GetElapsedTime(start).TotalSeconds;
+            var after = remote.Sample();
+            foreach (var peer in peers)
+            {
+                peer.Update(1);
+                peer.Verify();
+                peer.Goodbye();
+            }
+            return new(before, after, hist, elapsed, count, 1, 16, seconds * hz, seconds * hz);
+        }
+        finally { foreach (var peer in peers) peer.Dispose(); }
+    }
+}

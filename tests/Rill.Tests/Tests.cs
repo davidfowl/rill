@@ -1,0 +1,232 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text;
+using Lab;
+using Rill;
+
+static class Tests
+{
+    sealed class Echo : ISession, IDisposable
+    {
+        internal static int Disposals;
+        int busy;
+        public Reply Receive(ReadOnlySpan<byte> input)
+        {
+            if (Interlocked.Exchange(ref busy, 1) != 0) throw new Exception("Concurrent owner");
+            try
+            {
+                int end = input.IndexOf((byte)10);
+                if (end < 0) return Reply.More;
+                if (input[0] == '!') throw new ApplicationException("intentional");
+                if (input[0] == '?') return new(int.MaxValue, default);
+                return new(end + 1, input[..(end + 1)].ToArray(), input[0] == '#');
+            }
+            finally { Volatile.Write(ref busy, 0); }
+        }
+        public void Dispose() => Interlocked.Increment(ref Disposals);
+    }
+    static void Require(bool success, string reason)
+    {
+        if (!success) throw new Exception(reason);
+    }
+    static void Wait(Func<bool> done)
+    {
+        if (!SpinWait.SpinUntil(done, 5000)) throw new TimeoutException("Server did not reach expected state");
+    }
+    static void Closed(Peer p)
+    {
+        Span<byte> one = stackalloc byte[1];
+        int n = Native.Read(p.Fd, one);
+        Require(n == 0 || (n < 0 && Native.Error is 104 or 54 or 10054), "Expected EOF or connection reset");
+    }
+
+    public static void Run()
+    {
+        PollRing.LayoutTest();
+        TestSlots();
+        TestReadiness();
+        TimerTests.Test();
+        ProtocolTests.Run();
+        Require(Realtime.Accept("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", "WebSocket handshake");
+        foreach (var mode in Enum.GetValues<Scheduling>())
+            foreach (var poll in mode == Scheduling.Balanced && OperatingSystem.IsLinux()
+                ? Enum.GetValues<EpollMode>() : new[] { EpollMode.OneShot })
+            {
+                int initial = Echo.Disposals;
+                using var s = new Server(() => new Echo(), new() { Workers = 3, Policy = mode, BalancedPoll = poll, MaxInputBytes = 12000, Quantum = 1024 });
+                using (var p = new Peer(s.Port))
+                {
+                    p.Send("spl"u8);
+                    Wait(() => s.Stats.ReadBytes == 3);
+                    p.Send("it\nnext\n"u8);
+                    p.Expect("split\nnext\n"u8);
+                    byte[] line = Encoding.ASCII.GetBytes(new string('x', 11999) + "\n");
+                    p.Send(line); p.Expect(line);
+                    p.Send("#end\n"u8); p.Expect("#end\n"u8);
+                    Closed(p);
+                }
+                using (var p = new Peer(s.Port))
+                {
+                    p.Send("final\nline\n"u8);
+                    Native.Check(Native.shutdown(p.Fd, 1)); // FIN after the last request
+                    p.Expect("final\nline\n"u8);
+                    Closed(p);
+                }
+                using (var p = new Peer(s.Port)) { p.Send(new byte[12000]); Closed(p); }
+                using (var p = new Peer(s.Port)) { p.Send("!\n"u8); Closed(p); }
+                using (var p = new Peer(s.Port)) { p.Send("?\n"u8); Closed(p); }
+                var failures = new ConcurrentQueue<Exception>();
+                var tasks = Enumerable.Range(0, 8).Select(i => new Thread(() =>
+                {
+                    try
+                    {
+                        byte[] input = Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat($"message-{i}\n", 512)));
+                        for (int k = 0; k < 8; k++)
+                        {
+                            using var p = new Peer(s.Port);
+                            p.Send(input);
+                            p.Expect(input);
+                        }
+                    }
+                    catch (Exception e) { failures.Enqueue(e); }
+                })).ToArray();
+                foreach (var thread in tasks) thread.Start();
+                foreach (var thread in tasks) thread.Join();
+                if (!failures.IsEmpty) throw new AggregateException(failures);
+                Wait(() => s.Stats.Active == 0 && Echo.Disposals == initial + 69);
+                Require(s.Failure == null && s.Stats.Faults == 2, "Handler isolation or shutdown");
+                using (var http = new Server(() => new Objects(), new() { Workers = 1, Policy = mode, BalancedPoll = poll }))
+                {
+                    var (q, r) = Load.Request("http", 0);
+                    using var slow = new Peer(http.Port);
+                    for (int k = 0; k < 12; k++) slow.Send(q);
+                    Wait(() => mode == Scheduling.Rearm ? http.Stats.WrittenBytes > 0 : http.Stats.WouldBlock > 0);
+                    using var other = new Peer(http.Port);
+                    other.Send(q); other.Expect(r);
+                    Require(http.Stats.WrittenBytes < 13L * r.Length, "Slow reader should still have outstanding data");
+                    for (int k = 0; k < 12; k++) slow.Expect(r);
+                    Require(http.Failure == null && http.Stats.Faults == 0, "Backpressure");
+                }
+                using (var cache = new Server(() => new Cache(), new() { Workers = 1, Policy = mode, BalancedPoll = poll }))
+                {
+                    var (q, r) = Load.Request("redis", 23);
+                    using var p = new Peer(cache.Port);
+                    p.Send(q.AsSpan(0, 9)); p.Send(q.AsSpan(9)); p.Expect(r);
+                }
+                using (var ws = new Server(() => new Realtime(), new() { Workers = 1, Policy = mode, BalancedPoll = poll }))
+                {
+                    using var p = new Peer(ws.Port);
+                    p.Upgrade();
+                    p.Send([0x89, 0x81, 0x01, 0, 0, 0, 0x40]); p.Expect([0x8a, 1, 0x41]);
+                    byte[] ping = new byte[131];
+                    ping[0] = 0x89; ping[1] = 0xfd;
+                    for (int i = 2; i < ping.Length; i++) ping[i] = (byte)i;
+                    p.Send(ping.AsSpan(0, 8)); p.Send(ping.AsSpan(8));
+                    byte[] pong = new byte[127];
+                    pong[0] = 0x8a; pong[1] = 125;
+                    for (int i = 0; i < 125; i++) pong[i + 2] = (byte)(ping[6 + i] ^ ping[2 + i % 4]);
+                    p.Expect(pong);
+                    for (int i = 0; i < 100; i++) { p.Update(i - 55); p.Verify(); }
+                    p.Goodbye(); Closed(p);
+                }
+                Console.WriteLine($"{mode}/{poll}: framing, FIN, limits, callback isolation, churn, backpressure and three protocol checks passed");
+            }
+        using (var cap = new Server(() => new Echo(), new() { Workers = 1, MaxConnections = 1 }))
+        {
+            using var keep = new Peer(cap.Port);
+            keep.Send("a\n"u8); keep.Expect("a\n"u8);
+            using var reject = new Peer(cap.Port);
+            Closed(reject);
+            Require(cap.Stats.Rejected == 1, "Admission control");
+            cap.Dispose();
+            Closed(keep);
+        }
+        Console.WriteLine("Admission limit and shutdown passed");
+        TestSteals();
+    }
+    static void TestSlots()
+    {
+        var slots = new Server.Slots(128);
+        var entry = new Server.Connection(42, 0, new Echo());
+        for (int i = 1; i <= 65; i++) Require(slots.Add(entry) == i, "slot index");
+        foreach (int id in new[] { 1, 65 }) // Both a retained and a reclaimed page
+        {
+            long stale = slots.At(id).Tag(id);
+            Require(slots.IsCurrent(stale), "current cookie");
+            slots.Remove(id);
+            Require(!slots.IsCurrent(stale), "released cookie");
+            Require(slots.Add(entry) == id, "slot reuse");
+            Require(!slots.IsCurrent(stale) && slots.IsCurrent(slots.At(id).Tag(id)), "stale cookie accepted");
+        }
+        Require(!slots.IsCurrent(0) && !slots.IsCurrent(-1), "reserved cookie");
+        Console.WriteLine("Stale readiness rejected across slot and page reuse");
+    }
+
+    static void TestReadiness()
+    {
+        using var server = new Server(() => new Echo(), new() { Workers = 1 });
+        long[] events = new long[4];
+        const long cookie = unchecked((long)0x89abcdef00000001UL);
+        foreach (var mode in OperatingSystem.IsLinux() ? Enum.GetValues<EpollMode>() : new[] { EpollMode.OneShot })
+        {
+            using var peer = new Peer(server.Port);
+            using var poll = Poller.Create(mode);
+            void Ready()
+            {
+                int n = 0;
+                Wait(() => (n = poll.Wait(events, 25000)) != 0);
+                Require(n == 1 && events[0] == cookie, $"Readiness count {n}, cookie {events[0]:x}");
+            }
+            poll.Arm(peer.Fd, false, true, cookie);
+            peer.Send("readable\n"u8);
+            Ready();
+            // Consume only a single byte. LT repeats, ET needs another edge,
+            // and EPOLLONESHOT must be explicitly rearmed.
+            peer.Expect("r"u8);
+            Require(poll.Wait(events, 0) == (mode == EpollMode.Level ? 1 : 0), "unexpected repeated readiness");
+            if (mode == EpollMode.OneShot)
+            {
+                poll.Arm(peer.Fd, false, false, cookie);
+                Ready();
+            }
+            peer.Expect("eadable\n"u8);
+            Require(poll.Wait(events, 0) == 0, "idle read interest");
+            if (mode == EpollMode.Level)
+            {
+                poll.Arm(peer.Fd, true, false, cookie);
+                Ready();
+                Require(poll.Wait(events, 0) == 1, "writable level");
+                poll.Arm(peer.Fd, false, false, cookie);
+                Require(poll.Wait(events, 0) == 0, "left writable interest armed");
+            }
+        }
+        Console.WriteLine("Native poll cookies, one-shot rearm and readiness transitions passed");
+    }
+
+    sealed class SlowSession : ISession
+    {
+        public Reply Receive(ReadOnlySpan<byte> input)
+        {
+            Thread.Sleep(5);
+            return new Reply(1, new byte[] { input[0] });
+        }
+    }
+
+    static void TestSteals()
+    {
+        using var server = new Server(() => new SlowSession(), new Options { Workers = 2, Policy = Scheduling.Steal });
+        var peers = new List<Peer>();
+        try
+        {
+            // Every other peer is idle. One shard is processing a slow
+            // callback when the rest of its queued requests become ready.
+            for (int i = 0; i < 48; i++) peers.Add(new Peer(server.Port));
+            Wait(() => server.Stats.Active == peers.Count);
+            for (int i = 0; i < peers.Count; i += 2) peers[i].Send([(byte)i]);
+            for (int i = 0; i < peers.Count; i += 2) peers[i].Expect([(byte)i]);
+            Require(server.Stats.Steals > 0 && server.Stats.Faults == 0, "Expected the idle shard to steal");
+            Console.WriteLine($"Skewed callback test passed with {server.Stats.Steals} steals");
+        }
+        finally { foreach (var peer in peers) peer.Dispose(); }
+    }
+}

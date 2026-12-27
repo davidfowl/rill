@@ -1,0 +1,164 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Buffers.Binary;
+namespace Rill;
+
+// Only the IPv4 stream subset. All accepted descriptors are nonblocking.
+// SOCKET is pointer-sized on Windows, while POSIX file descriptors are int.
+internal static unsafe class Native
+{
+    internal static readonly bool Win = OperatingSystem.IsWindows();
+    internal static readonly bool Mac = OperatingSystem.IsMacOS();
+    const string Lib = "rill-sockets";
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Address
+    {
+        public ushort Family, Port;
+        public uint Ip;
+        public ulong Padding;
+        public Address(int port, bool any = false)
+        {
+            Family = Mac ? (ushort)0x210 : (ushort)2;
+            Port = BinaryPrimitives.ReverseEndianness(checked((ushort)port));
+            Ip = any ? 0u : 0x0100007fu;
+        }
+    }
+    static Native()
+    {
+        if (!BitConverter.IsLittleEndian || !Environment.Is64BitProcess ||
+            !(Win || Mac || OperatingSystem.IsLinux())) throw new PlatformNotSupportedException();
+        nint handle = NativeLibrary.Load(Win ? "ws2_32.dll" : Mac ? "/usr/lib/libSystem.B.dylib" : "libc.so.6");
+        NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, (name, _, _) => name == Lib ? handle : 0);
+        if (Win)
+        {
+            byte* data = stackalloc byte[512];
+            int error = WSAStartup(0x202, data);
+            if (error != 0) throw new Win32Exception(error);
+        }
+    }
+    [DllImport(Lib)] static extern int WSAStartup(ushort version, byte* data);
+    [DllImport(Lib, SetLastError = true)] static extern nint socket(int af, int type, int protocol);
+    [DllImport(Lib, SetLastError = true)] static extern int bind(nint s, ref Address address, int size);
+    [DllImport(Lib, SetLastError = true)] static extern int listen(nint s, int backlog);
+    [DllImport(Lib, SetLastError = true)] static extern nint accept(nint s, nint address, nint length);
+    [DllImport(Lib, SetLastError = true)] static extern int connect(nint s, ref Address address, int size);
+    [DllImport(Lib, SetLastError = true)] static extern int getsockname(nint s, ref Address address, ref int len);
+    [DllImport(Lib, SetLastError = true)] static extern int setsockopt(nint s, int level, int key, void* value, int len);
+    [DllImport(Lib, SetLastError = true)] static extern int ioctlsocket(nint s, uint code, ref uint mode);
+    [DllImport(Lib, SetLastError = true)] static extern int ioctl(int s, nuint code, ref uint mode);
+    [DllImport(Lib, SetLastError = true)] static extern int fcntl(int s, int cmd, int arg);
+    // Darwin arm64 passes variadic arguments on the stack after the fixed arguments.
+    [DllImport(Lib, EntryPoint = "fcntl", SetLastError = true)]
+    static extern int DarwinFcntl(int s, int cmd, nint a, nint b, nint c, nint d, nint e, nint f, int arg);
+    [DllImport(Lib, EntryPoint = "ioctl", SetLastError = true)]
+    static extern int DarwinIoctl(int s, nuint cmd, nint a, nint b, nint c, nint d, nint e, nint f, ref uint mode);
+    [DllImport(Lib, SetLastError = true)] static extern int recv(nint s, byte* p, nuint len, int flags);
+    [DllImport(Lib, SetLastError = true)] static extern int send(nint s, byte* p, nuint len, int flags);
+    [DllImport(Lib, SetLastError = true)] internal static extern int shutdown(nint fd, int how);
+    [DllImport(Lib)] static extern int closesocket(nint s);
+    [DllImport(Lib)] static extern int close(int s);
+
+    internal static int Error => Marshal.GetLastPInvokeError();
+    internal static int Check(int value)
+    {
+        if (value < 0) throw new Win32Exception(Error);
+        return value;
+    }
+    internal static void Close(nint s)
+    {
+        if (Win) closesocket(s); else close((int)s);
+    }
+    static nint Handle(nint value) => Win ? value : (nint)(int)value;
+    internal static bool Again(int code) => code == (Win ? 10035 : Mac ? 35 : 11);
+    internal static void Option(nint fd, int level, int key, int value) =>
+        Check(setsockopt(fd, level, key, &value, 4));
+
+    static void Configure(nint fd, bool async)
+    {
+        bool armMac = Mac && RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+        if (armMac) Check(DarwinFcntl((int)fd, 2, 0, 0, 0, 0, 0, 0, 1));
+        else if (!Win) Check(fcntl((int)fd, 2, 1)); // FD_CLOEXEC
+        if (Mac) Option(fd, 65535, 0x1022, 1); // SO_NOSIGPIPE
+        if (!async) return;
+        uint mode = 1;
+        if (Win) Check(ioctlsocket(fd, 0x8004667e, ref mode));
+        else if (armMac) Check(DarwinIoctl((int)fd, 0x8004667eu, 0, 0, 0, 0, 0, 0, ref mode));
+        else Check(ioctl((int)fd, Mac ? 0x8004667eu : 0x5421u, ref mode));
+    }
+    internal static nint Listen(int port, bool any, out int actual)
+    {
+        var addr = new Address(port, any);
+        nint fd = Handle(socket(2, 1, 6));
+        if (fd == -1) throw new Win32Exception(Error);
+        try
+        {
+            Configure(fd, true);
+            if (!Win) Option(fd, Mac ? 65535 : 1, Mac ? 4 : 2, 1);
+            Check(bind(fd, ref addr, 16));
+            Check(listen(fd, 512));
+            int len = 16;
+            Check(getsockname(fd, ref addr, ref len));
+            actual = BinaryPrimitives.ReverseEndianness(addr.Port);
+            return fd;
+        }
+        catch { Close(fd); throw; }
+    }
+    internal static nint Accept(nint listener)
+    {
+        nint fd = Handle(accept(listener, 0, 0));
+        if (fd == -1)
+        {
+            int code = Error;
+            if (Again(code) || code is 4 or 103 or 53 or 10053 or 10054) return -1;
+            throw new Win32Exception(code);
+        }
+        try { Configure(fd, true); Option(fd, 6, 1, 1); return fd; }
+        catch { Close(fd); throw; }
+    }
+
+    // Blocking loopback peer for the external load generator and protocol tests.
+    internal static nint Connect(int port)
+    {
+        var addr = new Address(port);
+        nint fd = Handle(socket(2, 1, 6));
+        if (fd == -1) throw new Win32Exception(Error);
+        try
+        {
+            Configure(fd, false);
+            if (Win)
+            {
+                Option(fd, 65535, 0x1005, 15000);
+                Option(fd, 65535, 0x1006, 15000);
+            }
+            else
+            {
+                long* tv = stackalloc long[2] { 15, 0 };
+                Check(setsockopt(fd, Mac ? 65535 : 1, Mac ? 0x1005 : 21, tv, 16));
+                Check(setsockopt(fd, Mac ? 65535 : 1, Mac ? 0x1006 : 20, tv, 16));
+            }
+            Check(connect(fd, ref addr, 16));
+            Option(fd, 6, 1, 1);
+            return fd;
+        }
+        catch { Close(fd); throw; }
+    }
+    internal static int Read(nint fd, Span<byte> bytes)
+    {
+        fixed (byte* p = bytes)
+        {
+            int n;
+            do { n = recv(fd, p, (nuint)bytes.Length, 0); } while (n < 0 && Error == 4);
+            return n;
+        }
+    }
+    internal static int Write(nint fd, ReadOnlySpan<byte> bytes)
+    {
+        fixed (byte* p = bytes)
+        {
+            int n;
+            do { n = send(fd, p, (nuint)bytes.Length, Win || Mac ? 0 : 0x4000); } while (n < 0 && Error == 4);
+            return n;
+        }
+    }
+}

@@ -1,0 +1,91 @@
+using System.Diagnostics;
+
+namespace Rill;
+
+/// <summary>Callbacks are serialized per connection, including during work stealing.</summary>
+public interface IProtocol
+{
+    void OnOpen(ref ConnectionContext connection) { }
+    void OnRead(ref ConnectionContext connection, ReadOnlySpan<byte> input);
+    void OnWritable(ref ConnectionContext connection) { }
+    void OnTimer(ref ConnectionContext connection, int timerId) { }
+    void OnClose(ref ConnectionContext connection) { }
+}
+
+/// <summary>Borrowed for the duration of a protocol callback. Copies refer to the same slot.</summary>
+public readonly ref struct ConnectionContext
+{
+    readonly ref Server.Connection slot;
+    readonly Timers timers;
+    readonly int maxResponse;
+    readonly bool reading;
+
+    internal ConnectionContext(ref Server.Connection slot, int id, Timers timers, int maxResponse, bool reading = false)
+    {
+        this.slot = ref slot;
+        this.timers = timers;
+        this.maxResponse = maxResponse;
+        this.reading = reading;
+        Id = slot.Tag(id);
+    }
+
+    /// <summary>Identifies one lifetime of a connection slot on this server.</summary>
+    public long Id { get; }
+    public bool CanWrite => !slot.Closing && slot.Pending.IsEmpty;
+    public int PendingBytes => slot.Pending.Length;
+    public bool ReadsPaused => slot.Paused;
+
+    /// <summary>Advance through the current OnRead input. Unconsumed bytes stay buffered.</summary>
+    public void Consume(int count)
+    {
+        if (!reading) throw new InvalidOperationException("Consume is only valid in OnRead.");
+        if ((uint)count > (uint)(slot.End - slot.Start)) throw new ArgumentOutOfRangeException(nameof(count));
+        slot.Start += count;
+    }
+
+    /// <summary>Borrow a single buffer until OnWritable or OnClose. Returns false if busy or closing.</summary>
+    public bool TryWrite(ReadOnlyMemory<byte> data)
+    {
+        if (data.IsEmpty || data.Length > maxResponse) throw new ArgumentOutOfRangeException(nameof(data));
+        if (!CanWrite) return false;
+        slot.Pending = data;
+        return true;
+    }
+
+    public void Write(ReadOnlyMemory<byte> data)
+    {
+        if (!TryWrite(data)) throw new InvalidOperationException("The connection is closing or has pending output.");
+    }
+
+    public void PauseReads() => slot.Paused = true;
+    public void ResumeReads() => slot.Paused = false;
+    public void Yield() => slot.Yielding = true;
+
+    /// <summary>Flush any pending write and then close.</summary>
+    public void Close() => slot.Closing = true;
+
+    /// <summary>Discard pending output and close.</summary>
+    public void Abort()
+    {
+        slot.Pending = default;
+        slot.Closing = true;
+    }
+
+    /// <summary>Replace any outstanding timer of the same ID on this connection.</summary>
+    public void ScheduleAfter(TimeSpan delay, int timerId)
+    {
+        if (delay < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(delay));
+        long delta = checked((long)(((Int128)delay.Ticks * Stopwatch.Frequency +
+            TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond));
+        ScheduleAt(checked(Stopwatch.GetTimestamp() + delta), timerId);
+    }
+
+    /// <summary>Set a one-shot deadline in absolute Stopwatch timestamp units.</summary>
+    public void ScheduleAt(long timestamp, int timerId)
+    {
+        if (slot.Closing) throw new InvalidOperationException("The connection is closing.");
+        timers.Schedule(ref slot.TimerHead, Id, timestamp, timerId);
+    }
+
+    public bool CancelTimer(int timerId) => timers.CancelBound(ref slot.TimerHead, timerId);
+}

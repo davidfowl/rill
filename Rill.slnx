@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Rill/Rill.csproj" />
+  </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/Rill.Echo/Rill.Echo.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Rill.Tests/Rill.Tests.csproj" />
+  </Folder>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/Rill.Benchmarks/Rill.Benchmarks.csproj" />
+  </Folder>
+</Solution>
