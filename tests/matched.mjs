@@ -173,6 +173,21 @@ for (const peer of peers) {
     })
   })
   await serve(peer, 'ws', async connect => {
+    // Keep the benchmark upgrade grammar identical across providers.
+    const valid = 'dGhlIHNhbXBsZSBub25jZQ=='
+    for (const key of [valid, '!'+valid.slice(1), valid.slice(0,21)+'R==', valid.slice(0,22)+'A=']) {
+      await connect(async (write, expect, eof) => {
+        write('GET /state HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'+
+          'Sec-WebSocket-Key: '+key+'\r\nSec-WebSocket-Version: 13\r\n\r\n')
+        if (key === valid) {
+          await expect('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'+
+            'Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n')
+          write(Buffer.concat([Buffer.from([0x88,0x80]),randomBytes(4)]))
+          await expect([0x88,0])
+        }
+        await eof()
+      })
+    }
     await connect(async (write, expect, eof) => {
       await upgrade(write, expect)
       const first = frame(1n, -11n)

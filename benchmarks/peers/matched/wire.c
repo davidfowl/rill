@@ -2,12 +2,29 @@
 // The benchmark only accepts the exact requests sent by its clients.
 #include "wire.h"
 #include <endian.h>
+#ifdef WIRE_NETTLE
+#include <nettle/base64.h>
+#include <nettle/sha1.h>
+#else
 #include <openssl/evp.h>
 #include <openssl/sha.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 
 _Static_assert(sizeof(wire_state) == 32, "incompatible state layout");
+
+// The same restricted RFC 6455 request grammar for either provider. A
+// 16-byte nonce has 22 alphabet characters followed by two padding bytes.
+static int valid_key(const unsigned char *key) {
+    for (int i = 0; i < 21; ++i) {
+        unsigned char c = key[i];
+        if ((c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') &&
+            c != '+' && c != '/') return 0;
+    }
+    return (key[21] == 'A' || key[21] == 'Q' || key[21] == 'g' || key[21] == 'w') &&
+           key[22] == '=' && key[23] == '=';
+}
 
 static void upgrade(wire_state *s, const unsigned char *in, uint32_t len, unsigned char *out) {
     static const char prefix[] = "GET /state HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n"
@@ -15,18 +32,27 @@ static void upgrade(wire_state *s, const unsigned char *in, uint32_t len, unsign
     static const char suffix[] = "\r\nSec-WebSocket-Version: 13\r\n\r\n";
     enum { start = sizeof(prefix)-1, end = start + 24, size = end + sizeof(suffix)-1 };
     if (len < size) return;
-    unsigned char material[60], hash[20], b64[29], decoded[18];
+    unsigned char material[60], hash[20], b64[29];
     if (memcmp(in, prefix, start) || memcmp(in + end, suffix, sizeof(suffix)-1) ||
-        in[end-2] != '=' || in[end-1] != '=' || EVP_DecodeBlock(decoded, in+start, 24) != 18) {
+        !valid_key(in + start)) {
         s->flags = WIRE_INVALID;
         return;
     }
     memcpy(material, in+start, 24);
     memcpy(material+24, "258EAFA5-E914-47DA-95CA-C5AB0DC85B11", 36);
+#ifdef WIRE_NETTLE
+    struct sha1_ctx ctx;
+    sha1_init(&ctx);
+    sha1_update(&ctx, sizeof(material), material);
+    sha1_digest(&ctx, sizeof(hash), hash);
+    base64_encode_raw((char *)b64, sizeof(hash), hash);
+    b64[28] = 0;
+#else
     if (!SHA1(material, sizeof(material), hash) || EVP_EncodeBlock(b64, hash, 20) != 28) {
         s->flags = WIRE_INVALID;
         return;
     }
+#endif
     s->bytes = snprintf((char *)out, 160, "HTTP/1.1 101 Switching Protocols\r\n"
         "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", b64);
     s->consumed = size;

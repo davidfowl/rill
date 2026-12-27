@@ -11,7 +11,7 @@ fi
 includes=()
 if [[ -n ${NATIVE_INCLUDE:-} ]]; then includes+=("-isystem" "$NATIVE_INCLUDE"); fi
 mkdir -p "$out"
-gcc -O3 -std=gnu11 -Wall -Wextra -Werror -fPIC -shared benchmarks/peers/matched/wire.c -lcrypto -o "$out/librill_wire.so"
+bash scripts/build-wire.sh "$out"
 g++ -O3 -std=c++20 -DMATCHED -DSEASTAR_SCHEDULING_GROUPS_COUNT=16 -Wall -Wextra -pthread \
   -isystem "$src/include" "${includes[@]}" benchmarks/peers/cpp/peer.cc -L"$out" -lrill_wire -o "$out/cpp-matched"
 cargo rustc --locked --release --manifest-path benchmarks/peers/tokio/Cargo.toml --target-dir "$out/rust" \
