@@ -6,5 +6,6 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Rill/Rill.csproj" />
     <InternalsVisibleTo Include="Rill.Tests" />
+    <InternalsVisibleTo Include="Rill.KestrelPeer" />
   </ItemGroup>
 </Project>

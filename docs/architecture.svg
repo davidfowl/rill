@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 731" width="1200" height="731" role="img" aria-labelledby="title desc">
+  <title id="title">Rill TCP architecture</title>
+  <desc id="desc">One acceptor assigns native TCP connections to home workers. Each worker combines admissions, readiness and timer expirations into one queue. It services a connection by reference, then waits for I/O, requeues unfinished work or closes. A stolen turn returns to the home worker.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 8 4 0 8Z" fill="#46607a"/></marker>
+    <marker id="teal" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 8 4 0 8Z" fill="#007568"/></marker>
+    <style>
+      text {font-family:"DejaVu Sans",sans-serif;fill:#152f48;font-size:18px}
+      .title {font-size:32px;font-weight:bold;letter-spacing:-1px}
+      .label {font-size:15px;font-weight:bold;letter-spacing:1.6px;fill:#007568}
+      .name {font-size:20px;font-weight:bold}
+      .note {font-size:16px;fill:#435e72}
+      .white {fill:#fff}
+      .line {stroke:#46607a;stroke-width:2.2;fill:none;marker-end:url(#arrow);stroke-linejoin:round}
+      .return {stroke:#007568;stroke-width:2.2;fill:none;marker-end:url(#teal);stroke-linejoin:round}
+      .box {fill:#fff;stroke:#b9cdd5;stroke-width:1.5}
+    </style>
+  </defs>
+  <rect width="1200" height="731" rx="16" fill="#f8fafb"/>
+  <text x="38" y="51" class="title">Rill  /  TCP connection lifecycle</text>
+  <text x="1158" y="48" class="label" text-anchor="end">PROTOCOL PATH</text>
+  <rect x="40" y="79" width="225" height="75" rx="10" class="box"/>
+  <text x="152" y="109" class="name" text-anchor="middle">TCP clients</text>
+  <text x="152" y="135" class="note" text-anchor="middle">IPv4 streams</text>
+  <path class="line" d="M265 116H322"/>
+  <rect x="325" y="79" width="302" height="75" rx="10" class="box"/>
+  <text x="476" y="109" class="name" text-anchor="middle">Acceptor thread</text>
+  <text x="476" y="135" class="note" text-anchor="middle">Native accept · admission limit</text>
+  <path class="line" d="M627 116H684"/>
+  <rect x="687" y="79" width="473" height="75" rx="10" class="box"/>
+  <text x="923" y="109" class="name" text-anchor="middle">Assign a home worker</text>
+  <text x="923" y="135" class="note" text-anchor="middle">Round robin · allocate a slot · wake the loop</text>
+  <rect x="40" y="202" width="1120" height="375" rx="15" fill="#eaf1f5" stroke="#c3d5dd"/>
+  <path class="line" d="M923 154V177H209V250"/>
+  <text x="1140" y="232" class="label" text-anchor="end">ONE EVENT LOOP PER WORKER</text>
+  <g text-anchor="middle">
+    <rect x="65" y="253" width="288" height="74" rx="9" class="box"/>
+    <text x="209" y="283" class="name">Admissions</text>
+    <text x="209" y="308" class="note">Open before the first read</text>
+    <rect x="65" y="352" width="288" height="74" rx="9" class="box"/>
+    <text x="209" y="382" class="name">Socket readiness</text>
+    <text x="209" y="407" class="note">epoll · kqueue · WSAPoll</text>
+    <rect x="65" y="451" width="288" height="74" rx="9" class="box"/>
+    <text x="209" y="481" class="name">Timer heap</text>
+    <text x="209" y="506" class="note">Due connection deadlines</text>
+    <path class="line" d="M353 290H392V365H437"/>
+    <path class="line" d="M353 389H437"/>
+    <path class="line" d="M353 488H392V413H437"/>
+    <rect x="440" y="333" width="211" height="112" rx="10" fill="#153a56"/>
+    <text x="546" y="367" class="name white">Ready FIFO</text>
+    <text x="546" y="395" class="note white">One queue entry</text>
+    <text x="546" y="418" class="note white">per connection</text>
+    <path class="line" d="M651 389H704"/>
+    <rect x="707" y="288" width="426" height="202" rx="11" fill="#fff" stroke="#007568" stroke-width="2"/>
+    <text x="920" y="324" class="name">One owner for this turn</text>
+    <text x="920" y="354" class="note">Nonblocking recv / send · byte budget</text>
+    <path d="M735 374H1105" stroke="#c7dbdc"/>
+    <text x="920" y="406" class="label">SERIAL PROTOCOL CALLBACKS</text>
+    <text x="920" y="436">OnOpen · OnRead · OnWritable</text>
+    <text x="920" y="463">OnTimer · OnClose</text>
+    <path class="return" d="M780 288V263H546V330"/>
+    <text x="662" y="251" class="note">Yield or budget used</text>
+    <path class="return" d="M920 490V552H53V389H63"/>
+    <text x="642" y="539" class="note">Wait for input or a blocked write</text>
+  </g>
+  <rect x="40" y="598" width="1120" height="109" rx="11" fill="#dff2ed"/>
+  <text x="67" y="630" class="label">SHARED SLOT PAGES  /  64 SLOTS PER PAGE</text>
+  <text x="67" y="661">Native handle · generation · queue link · input · pending write · timer list · protocol state</text>
+  <text x="67" y="688" class="note">A stolen turn returns to the home worker. Close cancels timers, releases buffers and frees the slot for reuse.</text>
+</svg>

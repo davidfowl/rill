@@ -2,25 +2,26 @@ using System.Diagnostics;
 
 namespace Rill;
 
-/// <summary>Callbacks are serialized per connection, including during work stealing.</summary>
-public interface IProtocol
+/// <summary>Callbacks operate on the state stored in the live connection slot.
+/// State starts zeroed unless supplied at admission. One worker owns a turn.</summary>
+public interface IProtocol<TState> where TState : struct
 {
-    void OnOpen(ref ConnectionContext connection) { }
-    void OnRead(ref ConnectionContext connection, ReadOnlySpan<byte> input);
-    void OnWritable(ref ConnectionContext connection) { }
-    void OnTimer(ref ConnectionContext connection, int timerId) { }
-    void OnClose(ref ConnectionContext connection) { }
+    static virtual void OnOpen(ref ConnectionContext connection, ref TState state) { }
+    static abstract void OnRead(ref ConnectionContext connection, ref TState state, ReadOnlySpan<byte> input);
+    static virtual void OnWritable(ref ConnectionContext connection, ref TState state) { }
+    static virtual void OnTimer(ref ConnectionContext connection, ref TState state, int timerId) { }
+    static virtual void OnClose(ref ConnectionContext connection, ref TState state) { }
 }
 
 /// <summary>Borrowed for the duration of a protocol callback. Copies refer to the same slot.</summary>
 public readonly ref struct ConnectionContext
 {
-    readonly ref Server.Connection slot;
+    readonly ref Connection slot;
     readonly Timers timers;
     readonly int maxResponse;
     readonly bool reading;
 
-    internal ConnectionContext(ref Server.Connection slot, int id, Timers timers, int maxResponse, bool reading = false)
+    internal ConnectionContext(ref Connection slot, int id, Timers timers, int maxResponse, bool reading = false)
     {
         this.slot = ref slot;
         this.timers = timers;
@@ -34,6 +35,11 @@ public readonly ref struct ConnectionContext
     public bool CanWrite => !slot.Closing && slot.Pending.IsEmpty;
     public int PendingBytes => slot.Pending.Length;
     public bool ReadsPaused => slot.Paused;
+
+    /// <summary>Borrow the native fd (Unix) or SOCKET (Windows) only for this callback.
+    /// Never close it, change blocking mode, transfer ownership, or register another poller.
+    /// Direct reads and writes bypass Rill's buffers, byte budgets and accounting.</summary>
+    public nint DangerousGetSocketHandle() => slot.Fd;
 
     /// <summary>Advance through the current OnRead input. Unconsumed bytes stay buffered.</summary>
     public void Consume(int count)

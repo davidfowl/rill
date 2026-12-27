@@ -8,11 +8,11 @@ using Rill;
 namespace Lab;
 
 // Narrow protocol examples. All request parsing is incremental.
-// The two front ends use exactly the same parsers and response storage.
+// All front ends use exactly the same parsers and response storage.
 // Timed runs maintain an idle deadline even on connections with no traffic.
 internal static class ProtocolDriver
 {
-    internal static readonly bool Timed = Environment.GetEnvironmentVariable("RILL_API") == "timed";
+    internal static readonly bool Timed = Environment.GetEnvironmentVariable("RILL_API") is "timed" or "inline-timed";
     internal static void Reset(ref ConnectionContext c) => c.ScheduleAfter(TimeSpan.FromMinutes(5), 1);
 
     internal static void Apply(ref ConnectionContext c, Reply frame)
@@ -49,7 +49,7 @@ internal sealed class Objects : ISession, IProtocol
     public void OnRead(ref ConnectionContext c, ReadOnlySpan<byte> input) => ProtocolDriver.Apply(ref c, Parse(input));
     public Reply Receive(ReadOnlySpan<byte> input) => Parse(input);
 
-    Reply Parse(ReadOnlySpan<byte> input)
+    internal static Reply Parse(ReadOnlySpan<byte> input)
     {
         int end = input.IndexOf("\r\n\r\n"u8);
         if (end < 0) return Reply.More;
@@ -65,6 +65,7 @@ internal sealed class Cache : ISession, IProtocol
     // Cache the encoded records contiguously. One copy per GET; only the
     // pipeline assembly buffer is session-owned.
     static readonly byte[] Store = MakeStore();
+    internal static ReadOnlySpan<byte> Records => Store;
     static byte[] MakeStore()
     {
         var store = new byte[1000 * ResponseSize];
@@ -83,25 +84,32 @@ internal sealed class Cache : ISession, IProtocol
         if (ProtocolDriver.Timed) ProtocolDriver.Reset(ref c);
     }
     public void OnTimer(ref ConnectionContext c, int timerId) => c.Abort();
-    public void OnRead(ref ConnectionContext c, ReadOnlySpan<byte> input) => ProtocolDriver.Apply(ref c, Parse(input));
-    public Reply Receive(ReadOnlySpan<byte> input) => Parse(input);
+    public void OnRead(ref ConnectionContext c, ReadOnlySpan<byte> input) => ProtocolDriver.Apply(ref c, Parse(input, reply));
+    public Reply Receive(ReadOnlySpan<byte> input) => Parse(input, reply);
 
-    Reply Parse(ReadOnlySpan<byte> input)
+    internal static Reply Parse(ReadOnlySpan<byte> input, byte[] reply)
+    {
+        int used = Fill(input, reply, out int written);
+        return used < 0 ? Reply.Abort : used == 0 ? Reply.More : new(used, reply.AsMemory(0, written));
+    }
+
+    internal static int Fill(ReadOnlySpan<byte> input, byte[] reply, out int written)
     {
         ReadOnlySpan<byte> prefix = "*2\r\n$3\r\nGET\r\n$3\r\n"u8;
-        int frame = prefix.Length + 5, used = 0, written = 0;
+        int frame = prefix.Length + 5, used = 0;
+        written = 0;
         while (input.Length >= frame && written < reply.Length)
         {
             var key = input.Slice(prefix.Length, 3);
             if (!input.StartsWith(prefix) || !input[(frame - 2)..].StartsWith("\r\n"u8) ||
-                key.IndexOfAnyExceptInRange((byte)'0', (byte)'9') >= 0) return Reply.Abort;
+                key.IndexOfAnyExceptInRange((byte)'0', (byte)'9') >= 0) return -1;
             int index = (key[0] - 48) * 100 + (key[1] - 48) * 10 + key[2] - 48;
             Store.AsSpan(index * ResponseSize, ResponseSize).CopyTo(reply.AsSpan(written));
             written += ResponseSize;
             used += frame;
             input = input[frame..];
         }
-        return used == 0 ? Reply.More : new(used, reply.AsMemory(0, written));
+        return used;
     }
 }
 
@@ -109,12 +117,26 @@ internal sealed class Cache : ISession, IProtocol
 // sequence and signed delta. Responses carry sequence and accumulated state.
 internal sealed class Realtime : ISession, IProtocol
 {
-    byte[] reply = new byte[18];
-    bool upgraded;
-    long sequence, total;
+    RealtimeState state = new();
     public static string Accept(string nonce) => Convert.ToBase64String(SHA1.HashData(
         Encoding.ASCII.GetBytes(nonce + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
 
+    public void OnOpen(ref ConnectionContext c)
+    {
+        if (ProtocolDriver.Timed) ProtocolDriver.Reset(ref c);
+    }
+    public void OnTimer(ref ConnectionContext c, int timerId) => c.Abort();
+    public void OnRead(ref ConnectionContext c, ReadOnlySpan<byte> input) => ProtocolDriver.Apply(ref c, state.Parse(input));
+    public Reply Receive(ReadOnlySpan<byte> input) => state.Parse(input);
+
+}
+
+internal struct RealtimeState
+{
+    public RealtimeState() { }
+    byte[] reply = new byte[18];
+    bool upgraded;
+    long sequence, total;
     // Parse the upgrade in-place. The one output array survives a partial send.
     static ReadOnlySpan<byte> Header(ReadOnlySpan<byte> lines, ReadOnlySpan<byte> name)
     {
@@ -171,15 +193,7 @@ internal sealed class Realtime : ISession, IProtocol
         return new(end + 4, bytes);
     }
 
-    public void OnOpen(ref ConnectionContext c)
-    {
-        if (ProtocolDriver.Timed) ProtocolDriver.Reset(ref c);
-    }
-    public void OnTimer(ref ConnectionContext c, int timerId) => c.Abort();
-    public void OnRead(ref ConnectionContext c, ReadOnlySpan<byte> input) => ProtocolDriver.Apply(ref c, Parse(input));
-    public Reply Receive(ReadOnlySpan<byte> input) => Parse(input);
-
-    Reply Parse(ReadOnlySpan<byte> input)
+    internal Reply Parse(ReadOnlySpan<byte> input)
     {
         if (!upgraded) return Upgrade(input);
         if (input.Length < 2) return Reply.More;

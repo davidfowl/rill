@@ -7,8 +7,15 @@ using Rill;
 using Lab;
 
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
-if (args is ["serve", var work, var policy, var num, var port])
+if (args is ["fixtures", var output]) { RuntimePeer.Fixtures(output); return; }
+if (args is ["runtime", var engine, var workload, var count, var durationText, var warmup, var run])
 {
+    RuntimePeer.Measure(engine, workload, int.Parse(count), int.Parse(durationText), int.Parse(warmup), int.Parse(run));
+    return;
+}
+if (args is ["serve", var work, var policy, var num, var port, ..] && args.Length <= 6)
+{
+    ServerRuntime.Verify("rill");
     Func<ISession> make = work switch
     {
         "http" => () => new Objects(),
@@ -26,11 +33,20 @@ if (args is ["serve", var work, var policy, var num, var port])
         UseIoUring = Environment.GetEnvironmentVariable("RILL_RING") == "1",
         MaxConnections = 4096
     };
-    using var server = Environment.GetEnvironmentVariable("RILL_API") switch
+    if (args.Length == 6) options = options with { Quantum = int.Parse(args[5]) };
+    using IServerControl server = Environment.GetEnvironmentVariable("RILL_API") switch
     {
         null or "session" => new Server(make, options),
         "protocol" or "timed" => Server.StartProtocol(() => (IProtocol)make(), options),
-        _ => throw new ArgumentException("RILL_API must be session, protocol or timed.")
+        "inline" or "inline-timed" => work switch
+        {
+            "http" => new Server<HttpProtocol, HttpState>(options),
+            "redis" => new Server<CacheProtocol, CacheState>(options),
+            "ws" => new Server<WebSocketProtocol, RealtimeState>(options),
+            _ => throw new ArgumentException("Unknown protocol")
+        },
+        "direct" when work == "redis" => new Server<DirectCacheProtocol, CacheState>(options),
+        _ => throw new ArgumentException("Unknown RILL_API mode")
     };
     Console.WriteLine(server.Port);
     while (Console.ReadLine() is string command && command is "sample" or "collect")
@@ -45,6 +61,29 @@ if (args is ["serve", var work, var policy, var num, var port])
     return;
 }
 if (args is ["timers"]) { TimersLab.Bench(); return; }
+if (args is ["dispatch"]) { DispatchLab.Run(); return; }
+if (args is ["quantum"])
+{
+    Console.WriteLine("run,quantum_bytes,operations,body_gbps,cpu_us_op,p99_us,turns_op,blocked,slowest_client_ops,fastest_client_ops");
+    for (int round = 1; round <= 4; round++)
+    {
+        foreach (int quantum in round % 2 == 1 ? new[] { 65536, 524288 } : new[] { 524288, 65536 })
+        {
+            using var remote = new Remote("http", "Balanced", "2", quantum);
+            var trial = Load.Saturated(remote, "http", 3, 3);
+            var before = trial.Before.Stats;
+            var after = trial.After.Stats;
+            var n = trial.Latency.Count;
+            if (trial.Least <= 0 || after.Faults != 0 || after.Active != 8 || after.Rejected != 0 ||
+                after.WrittenBytes - before.WrittenBytes != n * Objects.Response.Length ||
+                after.ReadBytes - before.ReadBytes != n * 41) throw new IOException("Incorrect quantum run");
+            Console.WriteLine(string.Join(",", round, quantum, n, n * Objects.Size * 8e-9 / trial.Seconds,
+                (trial.After.Cpu - trial.Before.Cpu) / (10d * n), trial.Latency.P(990),
+                (after.Turns - before.Turns) / (double)n, after.WouldBlock - before.WouldBlock, trial.Least, trial.Most));
+        }
+    }
+    return;
+}
 if (args is ["heartbeats"]) { BoundTimersLab.Run(); return; }
 if (args is ["memory"]) { IdleMemory.Run(); return; }
 if (args is ["cycles"]) { IdleMemory.Run(true); return; }
@@ -66,16 +105,22 @@ if (args is ["bench", var repeats, var seconds, var wsSeconds, var workers, var 
             }
     return;
 }
-Console.Error.WriteLine("timers | heartbeats | memory | cycles | serve <redis|http|ws> <policy> <workers> <port> | bench <repeats> <seconds> <wsSeconds> <workers> <all|redis|http|ws> <all|comma-separated policies>");
+Console.Error.WriteLine("dispatch | quantum | timers | heartbeats | memory | cycles | serve <redis|http|ws> <policy> <workers> <port> [quantum] | bench <repeats> <seconds> <wsSeconds> <workers> <all|redis|http|ws> <all|comma-separated policies> | fixtures <path> | runtime <name> <work> <workers> <seconds> <warmup> <run>");
 Environment.ExitCode = 2;
 
 record Snapshot(Statistics Stats, long Cpu, long Rss, long High, long Alloc, long Heap, int Gen0);
 
-sealed class Remote : IDisposable
+interface IEndpoint
+{
+    int Port { get; }
+    Snapshot Sample(bool collect = false);
+}
+
+sealed class Remote : IDisposable, IEndpoint
 {
     readonly Process child;
-    public readonly int Port;
-    public Remote(string name, string mode, string workers)
+    public int Port { get; }
+    public Remote(string name, string mode, string workers, int? quantum = null)
     {
         var info = new ProcessStartInfo(Environment.ProcessPath!)
         {
@@ -86,6 +131,14 @@ sealed class Remote : IDisposable
         if (Path.GetFileNameWithoutExtension(info.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
             info.ArgumentList.Add(typeof(Remote).Assembly.Location);
         foreach (var word in new[] { "serve", name, mode, workers, "0" }) info.ArgumentList.Add(word);
+        if (quantum.HasValue)
+        {
+            info.ArgumentList.Add(quantum.Value.ToString());
+            info.Environment["RILL_API"] = "inline";
+            info.Environment.Remove("RILL_RING");
+            info.Environment.Remove("RILL_EPOLL");
+        }
+        ServerRuntime.Configure(info);
         child = Process.Start(info)!;
         Port = int.Parse(child.StandardOutput.ReadLine() ?? throw new IOException("Server startup failed"));
     }
@@ -175,7 +228,7 @@ static class Load
         }
         return (Encoding.ASCII.GetBytes(req.ToString()), result.ToArray());
     }
-    public static Result Saturated(Remote remote, string work, int seconds)
+    public static Result Saturated(IEndpoint remote, string work, int seconds, int warmup = 1)
     {
         bool bulk = work == "http";
         int clients = bulk ? 8 : 24;
@@ -186,7 +239,7 @@ static class Load
         using var done = new CountdownEvent(clients);
         Exception? failure = null;
         long start = 0, end = 0;
-        long warm = GetTimestamp() + Frequency;
+        long warm = GetTimestamp() + warmup * Frequency;
         var threads = new List<Thread>();
         try
         {
@@ -248,7 +301,7 @@ static class Load
         }
     }
 
-    public static Result State(Remote remote, int seconds)
+    public static Result State(IEndpoint remote, int seconds, int warmup = 0)
     {
         const int count = 1024, active = 128, hz = 20;
         var peers = new List<Peer>();
@@ -262,13 +315,20 @@ static class Load
                 peer.Update(i + 10);
                 peer.Verify();
             }
+            long warmStart = GetTimestamp();
+            for (int tick = 0; tick < warmup * hz; tick++)
+            {
+                while (GetTimestamp() < warmStart + Frequency * tick / hz) Thread.Sleep(1);
+                for (int j = 0; j < active; j++) peers[j].Update(tick - j);
+                for (int j = 0; j < active; j++) peers[j].Verify();
+            }
             var hist = new Histogram();
             remote.Sample();
             var before = remote.Sample();
             long start = GetTimestamp();
             for (int tick = 0; tick < seconds * hz; tick++)
             {
-                if (seconds >= 60 && tick > 0 && tick % (hz * 10) == 0)
+                if (remote is Remote && seconds >= 60 && tick > 0 && tick % (hz * 10) == 0)
                 {
                     var checkpoint = remote.Sample();
                     Console.Error.WriteLine($"{tick / hz},{checkpoint.Stats.Active},{checkpoint.Rss},{checkpoint.Heap},{checkpoint.Cpu - before.Cpu},{hist.Count},{hist.Missed}");

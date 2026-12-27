@@ -4,15 +4,25 @@ using System.Runtime.CompilerServices;
 
 namespace Rill;
 
-public sealed partial class Server
+public sealed partial class Server<TProtocol, TState>
+    where TProtocol : struct, IProtocol<TState>
+    where TState : struct
 {
+    // The state is part of the array element. No boxing, separate handler
+    // allocation or lookup table is needed to dispatch a protocol callback.
+    internal struct Slot
+    {
+        internal Connection Transport;
+        internal TState ProtocolState;
+    }
+
     // Slot 0 is the empty queue sentinel. Pages never move, and a page cannot be
     // released while any worker owns a slot in it. Only admission and close lock.
     internal sealed class Slots
     {
         struct Page
         {
-            public Connection[]? Data;
+            public Slot[]? Data;
             public ulong Free;
             public int Next;
         }
@@ -22,7 +32,9 @@ public sealed partial class Server
         internal int Count => Volatile.Read(ref count);
         internal Slots(int capacity) => pages = new Page[1 + (capacity - 1) / 64];
 
-        internal ref Connection At(int key)
+        internal ref Connection At(int key) => ref Entry(key).Transport;
+
+        internal ref Slot Entry(int key)
         {
             int index = key - 1;
             return ref pages[index >> 6].Data![index & 63];
@@ -30,16 +42,28 @@ public sealed partial class Server
 
         // The high 32 bits distinguish a delayed notification from a new connection
         // that occupies the same slot. Zero is never a published generation.
-        internal bool IsCurrent(long tag)
+        internal bool IsCurrent(long tag) => !Unsafe.IsNullRef(ref Resolve(tag));
+
+        // Keep the validated byref through enqueue. Repeating the page lookup
+        // for verification, interest changes and queue insertion costs dependent loads.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal ref Connection Resolve(long tag)
         {
             uint i = (uint)tag - 1;
             uint gen = (uint)((ulong)tag >> 32);
-            if (gen == 0 || (i >> 6) >= pages.Length) return false;
-            var data = Volatile.Read(ref pages[i >> 6].Data);
-            return data != null && Volatile.Read(ref data[i & 63].Generation) == gen;
+            if (gen != 0 && (i >> 6) < pages.Length)
+            {
+                var data = Volatile.Read(ref pages[i >> 6].Data);
+                if (data != null)
+                {
+                    ref var c = ref data[i & 63].Transport;
+                    if (Volatile.Read(ref c.Generation) == gen) return ref c;
+                }
+            }
+            return ref Unsafe.NullRef<Connection>();
         }
 
-        internal int Add(in Connection value)
+        internal int Add(in Connection value, in TState state)
         {
             lock (pages)
             {
@@ -50,13 +74,15 @@ public sealed partial class Server
                 }
                 int group = head;
                 ref var page = ref pages[group];
-                page.Data ??= new Connection[64];
+                page.Data ??= new Slot[64];
                 int slot = BitOperations.TrailingZeroCount(page.Free);
                 page.Free &= page.Free - 1;
                 if (page.Free == 0) head = page.Next;
-                page.Data[slot] = value;
+                ref Slot entry = ref page.Data[slot];
+                entry.Transport = value;
+                entry.ProtocolState = state;
                 if (++generation == 0) generation++;
-                Volatile.Write(ref page.Data[slot].Generation, generation);
+                Volatile.Write(ref entry.Transport.Generation, generation);
                 Volatile.Write(ref count, count + 1);
                 return 1 + (group << 6) + slot;
             }
@@ -76,7 +102,7 @@ public sealed partial class Server
             }
         }
 
-        internal void CloseAll(Server owner)
+        internal void CloseAll(Server<TProtocol, TState> owner)
         {
             for (int i = 0; i < allocated; ++i)
             {
@@ -91,69 +117,68 @@ public sealed partial class Server
         }
     }
 
-    internal static int SlotBytes => Unsafe.SizeOf<Connection>();
+    internal static int SlotBytes => Unsafe.SizeOf<Slot>();
+}
 
-    internal enum Dispatch : byte { Idle, Queued, Owned, Repeat }
+internal enum Dispatch : byte { Idle, Queued, Owned, Repeat }
 
-    [Flags]
-    enum State : byte
+[Flags]
+internal enum State : byte
+{
+    Opened = 1, Paused = 2, Yielding = 4, Registered = 8, Armed = 16, WatchingWrite = 32, TimerReady = 64
+}
+
+internal struct Connection(nint fd, int home)
+{
+    internal readonly nint Fd = fd;
+    internal readonly byte Home = checked((byte)home);
+    public uint Generation;
+    public readonly long Tag(int id) => ((long)Generation << 32) | (uint)id;
+    public byte[]? Input;
+    public int Start, End, Next;
+    public int TimerHead;
+    public bool Closing;
+    public Dispatch Dispatch;
+    State state;
+    void Set(State flag, bool value) => state = value ? state | flag : state & ~flag;
+    public bool TimerReady { readonly get => (state & State.TimerReady) != 0; set => Set(State.TimerReady, value); }
+    public bool Opened { readonly get => (state & State.Opened) != 0; set => Set(State.Opened, value); }
+    public bool Paused { readonly get => (state & State.Paused) != 0; set => Set(State.Paused, value); }
+    public bool Yielding { readonly get => (state & State.Yielding) != 0; set => Set(State.Yielding, value); }
+    public bool Registered { readonly get => (state & State.Registered) != 0; set => Set(State.Registered, value); }
+    public bool Armed { readonly get => (state & State.Armed) != 0; set => Set(State.Armed, value); }
+    public bool WatchingWrite { readonly get => (state & State.WatchingWrite) != 0; set => Set(State.WatchingWrite, value); }
+
+    public ReadOnlyMemory<byte> Pending;
+
+    public void Release()
     {
-        Opened = 1, Paused = 2, Yielding = 4, Registered = 8, Armed = 16, WatchingWrite = 32, TimerReady = 64
+        if (Input != null) ArrayPool<byte>.Shared.Return(Input);
+        Input = null;
+        Start = End = 0;
     }
-
-    internal struct Connection(nint fd, int home, object session)
+    public Span<byte> Tail(int max, ref byte[]? spare)
     {
-        internal readonly nint Fd = fd;
-        internal readonly byte Home = checked((byte)home);
-        public uint Generation;
-        public readonly long Tag(int id) => ((long)Generation << 32) | (uint)id;
-        internal readonly object Handler = session;
-        public byte[]? Input;
-        public int Start, End, Next;
-        public int TimerHead;
-        public bool Closing;
-        public Dispatch Dispatch;
-        State state;
-        void Set(State flag, bool value) => state = value ? state | flag : state & ~flag;
-        public bool TimerReady { readonly get => (state & State.TimerReady) != 0; set => Set(State.TimerReady, value); }
-        public bool Opened { readonly get => (state & State.Opened) != 0; set => Set(State.Opened, value); }
-        public bool Paused { readonly get => (state & State.Paused) != 0; set => Set(State.Paused, value); }
-        public bool Yielding { readonly get => (state & State.Yielding) != 0; set => Set(State.Yielding, value); }
-        public bool Registered { readonly get => (state & State.Registered) != 0; set => Set(State.Registered, value); }
-        public bool Armed { readonly get => (state & State.Armed) != 0; set => Set(State.Armed, value); }
-        public bool WatchingWrite { readonly get => (state & State.WatchingWrite) != 0; set => Set(State.WatchingWrite, value); }
-
-        public ReadOnlyMemory<byte> Pending;
-
-        public void Release()
+        if (Input == null)
         {
-            if (Input != null) ArrayPool<byte>.Shared.Return(Input);
-            Input = null;
-            Start = End = 0;
+            Input = spare ?? ArrayPool<byte>.Shared.Rent(Math.Min(4096, max));
+            spare = null;
         }
-        public Span<byte> Tail(int max, ref byte[]? spare)
+        int size = Math.Min(Input.Length, max);
+        if (End == size && Start != 0)
         {
-            if (Input == null)
-            {
-                Input = spare ?? ArrayPool<byte>.Shared.Rent(Math.Min(4096, max));
-                spare = null;
-            }
-            int size = Math.Min(Input.Length, max);
-            if (End == size && Start != 0)
-            {
-                Input.AsSpan(Start, End - Start).CopyTo(Input);
-                End -= Start;
-                Start = 0;
-            }
-            if (End == size && size < max)
-            {
-                var bigger = ArrayPool<byte>.Shared.Rent(Math.Min(max, 2 * size));
-                Input.AsSpan(0, End).CopyTo(bigger);
-                ArrayPool<byte>.Shared.Return(Input);
-                Input = bigger;
-                size = Math.Min(max, bigger.Length);
-            }
-            return Input.AsSpan(End, size - End);
+            Input.AsSpan(Start, End - Start).CopyTo(Input);
+            End -= Start;
+            Start = 0;
         }
+        if (End == size && size < max)
+        {
+            var bigger = ArrayPool<byte>.Shared.Rent(Math.Min(max, 2 * size));
+            Input.AsSpan(0, End).CopyTo(bigger);
+            ArrayPool<byte>.Shared.Return(Input);
+            Input = bigger;
+            size = Math.Min(max, bigger.Length);
+        }
+        return Input.AsSpan(End, size - End);
     }
 }

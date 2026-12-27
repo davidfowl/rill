@@ -1,19 +1,5 @@
 namespace Rill;
 
-/// <summary>Called serially per connection. The input span is valid only during this call.
-/// The returned memory must remain stable until the next call or session disposal.</summary>
-public interface ISession
-{
-    Reply Receive(ReadOnlySpan<byte> input);
-}
-
-/// <summary>Return default to request more input. Positive consumption can include several frames.</summary>
-public readonly record struct Reply(int Consumed, ReadOnlyMemory<byte> Output, bool Close = false)
-{
-    public static Reply More => default;
-    public static Reply Abort => new(0, default, true);
-}
-
 public enum Scheduling { Rearm, Drain, Fixed, Adaptive, Steal, Balanced }
 
 public sealed record Options
@@ -35,11 +21,14 @@ public readonly record struct Statistics(long Accepted, long Rejected, int Activ
     long Turns, long Polls, long Arms, long Steals, long WouldBlock, long ReadBytes, long WrittenBytes);
 
 /// <summary>IPv4 TCP server. Dispose from a control thread to stop and close all sessions.</summary>
-public sealed partial class Server : IDisposable
+public sealed partial class Server<TProtocol, TState> : IDisposable, IServerControl
+    where TProtocol : struct, IProtocol<TState>
+    where TState : struct
 {
     readonly Options config;
-    readonly Func<object> factory;
-    readonly bool protocols;
+    readonly Func<TState>? factory;
+    // The JIT folds this for each specialization, including the session control.
+    static bool Protocols => typeof(TProtocol) != typeof(SessionAdapter);
     readonly Slots live;
     readonly List<Shard> shards = [];
     readonly Thread listenerThread;
@@ -56,23 +45,17 @@ public sealed partial class Server : IDisposable
         shards.Sum(s => s.Arms), shards.Sum(s => s.Steals), shards.Sum(s => s.Blocks),
         shards.Sum(s => s.ReadBytes), shards.Sum(s => s.WrittenBytes));
 
-    public Server(Func<ISession> createSession, Options? options = null)
-        : this(createSession ?? throw new ArgumentNullException(nameof(createSession)), options, false) { }
-
-    /// <summary>Start an event-driven listener with one protocol instance per connection.</summary>
-    public static Server StartProtocol(Func<IProtocol> createProtocol, Options? options = null) =>
-        new(createProtocol ?? throw new ArgumentNullException(nameof(createProtocol)), options, true);
-
-    Server(Func<object> factory, Options? options, bool protocols)
+    /// <summary>Start the listener. Optional state creation runs on the acceptor
+    /// once per admission. The worker passes that state by reference to callbacks.</summary>
+    public Server(Options? options = null, Func<TState>? createState = null)
     {
-        this.factory = factory;
-        this.protocols = protocols;
+        factory = createState;
         config = options ?? new();
         if (config.Workers is < 1 or > 128 || config.MaxConnections < 1 || config.MaxInputBytes is < 1 or > 67108864 ||
             config.MaxResponseBytes < 1 || config.Port is < 0 or > 65535 ||
             config.Quantum is < 1024 or > 16777216 || !Enum.IsDefined(config.Policy))
             throw new ArgumentOutOfRangeException(nameof(options));
-        if (protocols && config.UseIoUring)
+        if (Protocols && config.UseIoUring)
             throw new NotSupportedException("Connection protocols require a poller with synchronous disarm.");
         live = new Slots(config.MaxConnections);
         listener = Native.Listen(config.Port, config.ListenOnAllInterfaces, out int port);
@@ -121,10 +104,10 @@ public sealed partial class Server : IDisposable
                         Native.Close(fd);
                         continue;
                     }
-                    Connection c;
+                    TState state;
                     try
                     {
-                        c = new Connection(fd, index, factory() ?? throw new InvalidOperationException());
+                        state = factory == null ? default : factory();
                     }
                     catch
                     {
@@ -132,11 +115,12 @@ public sealed partial class Server : IDisposable
                         Interlocked.Increment(ref faults);
                         continue;
                     }
+                    var c = new Connection(fd, index);
                     index = (index + 1) % shards.Count;
-                    int key = live.Add(in c);
+                    int key = live.Add(in c, in state);
                     Interlocked.Increment(ref accepted);
                     var home = shards[c.Home];
-                    if (protocols) home.Admit(key);
+                    if (Protocols) home.Admit(key);
                     else home.Poll.Arm(fd, false, true, live.At(key).Tag(key));
                 }
                 listenerPoll.Arm(listener, false, false);
@@ -156,24 +140,22 @@ public sealed partial class Server : IDisposable
 
     void Drop(int key)
     {
-        ref var c = ref live.At(key);
-        var session = c.Handler;
-        if (protocols)
+        ref var entry = ref live.Entry(key);
+        ref var c = ref entry.Transport;
+        if (Protocols)
         {
             var home = shards[c.Home];
             c.Closing = true;
             if (c.TimerHead != 0) home.Timers.CancelAll(ref c.TimerHead);
             if (c.Armed && !home.Poll.Persistent) home.Poll.Disarm(c.Fd, c.WatchingWrite);
-            var context = new ConnectionContext(ref c, key, home.Timers, config.MaxResponseBytes);
-            try { ((IProtocol)session).OnClose(ref context); }
-            catch { Interlocked.Increment(ref faults); }
         }
+        var context = new ConnectionContext(ref c, key, shards[c.Home].Timers, config.MaxResponseBytes);
+        try { TProtocol.OnClose(ref context, ref entry.ProtocolState); }
+        catch { Interlocked.Increment(ref faults); }
         Native.Close(c.Fd);
         c.Release();
-        if (protocols && config.Policy == Scheduling.Steal) shards[c.Home].RemoveOwned(key);
+        if (Protocols && config.Policy == Scheduling.Steal) shards[c.Home].RemoveOwned(key);
         else live.Remove(key);
-        if (session is IDisposable d)
-            try { d.Dispose(); } catch { Interlocked.Increment(ref faults); }
     }
 
     public void Dispose()

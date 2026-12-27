@@ -1,0 +1,10 @@
+[package]
+name = "rill-tokio-peer"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tokio = { version = "=1.48.0", features = ["rt-multi-thread", "net", "io-util"] }
+base64 = "0.22"
+sha1 = "0.10"

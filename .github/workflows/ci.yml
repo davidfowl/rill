@@ -30,4 +30,7 @@ jobs:
       - run: node tests/interop.mjs
         env:
           RILL_API: timed
+      - run: node tests/interop.mjs
+        env:
+          RILL_API: inline-timed
       - run: dotnet pack src/Rill -c Release --no-build -o artifacts/packages

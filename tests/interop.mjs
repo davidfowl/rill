@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline'
 import { createHash } from 'node:crypto'
 async function server(work, test) {
   const child = spawn('dotnet', ['benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll','serve',work,'Balanced','2','0'],
-                      {stdio:['pipe','pipe','inherit']})
+                      {stdio:['pipe','pipe','inherit'],env:{...process.env,DOTNET_gcServer:'1'}})
   const timeout=setTimeout(()=>child.kill(),15000)
   const exited=once(child,'exit')
   try {

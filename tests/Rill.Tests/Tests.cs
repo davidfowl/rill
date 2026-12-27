@@ -42,11 +42,25 @@ static class Tests
 
     public static void Run()
     {
+        // Check the built library and native load generator. The optional
+        // Kestrel reference server is a separate assembly with its own stack.
+        foreach (var assembly in new[] { typeof(Server).Assembly, typeof(Peer).Assembly })
+        {
+            foreach (var reference in assembly.GetReferencedAssemblies())
+            {
+                string name = reference.Name!;
+                Require(!name.StartsWith("System.Net.", StringComparison.Ordinal) &&
+                    !name.StartsWith("Microsoft.AspNetCore.", StringComparison.Ordinal) &&
+                    name != "System.IO.Pipelines", $"Unexpected network dependency in {assembly.GetName().Name}: {name}");
+            }
+        }
+        Console.WriteLine("Library and load generator have no managed networking assembly references");
         PollRing.LayoutTest();
         TestSlots();
         TestReadiness();
         TimerTests.Test();
         ProtocolTests.Run();
+        InlineTests.Run();
         Require(Realtime.Accept("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", "WebSocket handshake");
         foreach (var mode in Enum.GetValues<Scheduling>())
             foreach (var poll in mode == Scheduling.Balanced && OperatingSystem.IsLinux()
@@ -146,16 +160,16 @@ static class Tests
     }
     static void TestSlots()
     {
-        var slots = new Server.Slots(128);
-        var entry = new Server.Connection(42, 0, new Echo());
-        for (int i = 1; i <= 65; i++) Require(slots.Add(entry) == i, "slot index");
+        var slots = new Server<SessionAdapter, SessionAdapter>.Slots(128);
+        var entry = new Connection(42, 0);
+        for (int i = 1; i <= 65; i++) Require(slots.Add(entry, default) == i, "slot index");
         foreach (int id in new[] { 1, 65 }) // Both a retained and a reclaimed page
         {
             long stale = slots.At(id).Tag(id);
             Require(slots.IsCurrent(stale), "current cookie");
             slots.Remove(id);
             Require(!slots.IsCurrent(stale), "released cookie");
-            Require(slots.Add(entry) == id, "slot reuse");
+            Require(slots.Add(entry, default) == id, "slot reuse");
             Require(!slots.IsCurrent(stale) && slots.IsCurrent(slots.At(id).Tag(id)), "stale cookie accepted");
         }
         Require(!slots.IsCurrent(0) && !slots.IsCurrent(-1), "reserved cookie");

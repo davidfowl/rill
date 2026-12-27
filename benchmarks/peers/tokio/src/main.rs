@@ -1,0 +1,150 @@
+// Only implements the benchmark wire formats on a loopback listener.
+use base64::{engine::general_purpose::STANDARD, Engine};
+use sha1::{Digest, Sha1};
+use std::{env, fs, io, sync::Arc};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    runtime::Builder,
+};
+
+async fn requests(mut stream: TcpStream, data: Arc<[u8]>, http: bool) -> io::Result<()> {
+    let mut buf = [0; 2048];
+    let mut used = 0;
+    let mut output = [0; 16 * 71];
+    loop {
+        let n = stream.read(&mut buf[used..]).await?;
+        if n == 0 {
+            return Ok(());
+        }
+        used += n;
+        let mut pos = 0;
+        if http {
+            while let Some(end) = buf[pos..used].windows(4).position(|s| s == b"\r\n\r\n") {
+                if !buf[pos..used].starts_with(b"GET /object HTTP/1.1\r\n") {
+                    return Ok(());
+                }
+                stream.write_all(&data).await?;
+                pos += end + 4;
+            }
+        } else {
+            while used - pos >= 22 {
+                let mut written = 0;
+                while used - pos >= 22 && written < output.len() {
+                    let line = &buf[pos..pos + 22];
+                    if !line.starts_with(b"*2\r\n$3\r\nGET\r\n$3\r\n") || &line[20..] != b"\r\n" {
+                        return Ok(());
+                    }
+                    let mut index = 0;
+                    for &v in &line[17..20] {
+                        if !v.is_ascii_digit() {
+                            return Ok(());
+                        }
+                        index = index * 10 + (v - b'0') as usize;
+                    }
+                    let offset = index * 71;
+                    output[written..written + 71].copy_from_slice(&data[offset..offset + 71]);
+                    pos += 22;
+                    written += 71;
+                }
+                stream.write_all(&output[..written]).await?;
+            }
+        }
+        if pos != 0 {
+            buf.copy_within(pos..used, 0);
+            used -= pos;
+        }
+    }
+}
+
+async fn upgrade(stream: &mut TcpStream) -> io::Result<()> {
+    let mut buf = [0; 512];
+    let mut used = 0;
+    while !buf[..used].ends_with(b"\r\n\r\n") {
+        let n = stream.read(&mut buf[used..]).await?;
+        if n == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        used += n;
+    }
+    let key = std::str::from_utf8(&buf[..used])
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("Sec-WebSocket-Key: "))
+        })
+        .filter(|s| s.len() == 24)
+        .ok_or(io::ErrorKind::InvalidData)?;
+    let accept = STANDARD.encode(
+        Sha1::new()
+            .chain_update(key)
+            .chain_update("258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+            .finalize(),
+    );
+    let response = format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n");
+    stream.write_all(response.as_bytes()).await
+}
+
+async fn state(mut stream: TcpStream) -> io::Result<()> {
+    upgrade(&mut stream).await?;
+    let (mut seq, mut total) = (0i64, 0i64);
+    let mut frame = [0u8; 22];
+    loop {
+        let n = stream.read(&mut frame).await?;
+        if n == 0 {
+            return Ok(());
+        }
+        if n < 6 {
+            stream.read_exact(&mut frame[n..6]).await?;
+        }
+        if frame[..2] == [0x88, 0x80] {
+            return stream.write_all(&[0x88, 0]).await;
+        }
+        if frame[..2] != [0x82, 0x90] {
+            return Ok(());
+        }
+        if n < 22 {
+            stream.read_exact(&mut frame[n.max(6)..]).await?;
+        }
+        for i in 0..16 {
+            frame[6 + i] ^= frame[2 + (i & 3)];
+        }
+        seq += 1;
+        if frame[6..14] != seq.to_be_bytes() {
+            return Ok(());
+        }
+        total += i64::from_be_bytes(frame[14..22].try_into().unwrap());
+        frame[4..6].copy_from_slice(&[0x82, 16]);
+        frame[14..].copy_from_slice(&total.to_be_bytes());
+        stream.write_all(&frame[4..]).await?;
+    }
+}
+
+fn main() -> io::Result<()> {
+    let args: Vec<_> = env::args().collect();
+    let work = &args[1];
+    let runtime = Builder::new_multi_thread()
+        .worker_threads(args[2].parse().unwrap())
+        .enable_io()
+        .build()?;
+    let (http, ws) = (work == "http", work == "ws");
+    let data: Arc<[u8]> = if ws {
+        Arc::from([])
+    } else {
+        fs::read(format!("{}/{}.bin", args[3], work))?.into()
+    };
+    let listener = runtime.block_on(TcpListener::bind("127.0.0.1:0"))?;
+    println!("{}", listener.local_addr()?.port());
+    runtime.spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            stream.set_nodelay(true).unwrap();
+            if ws {
+                tokio::spawn(state(stream));
+            } else {
+                tokio::spawn(requests(stream, data.clone(), http));
+            }
+        }
+    });
+    io::stdin().read_line(&mut String::new())?;
+    Ok(())
+}

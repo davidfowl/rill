@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rill • Runtime comparison</title>
+<style>
+:root{--ink:#172f41;--muted:#516573;--accent:#00695d;--edge:#d4dedb}
+*{box-sizing:border-box}
+body{margin:0;background:#f6f8f6;color:var(--ink);font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1180px;margin:auto;padding:38px clamp(15px,4vw,50px)}
+header{border-top:4px solid var(--accent);padding-top:21px}
+small{text-transform:uppercase;color:var(--accent);letter-spacing:.14em;font-weight:bold}
+h1,h2,h3,p{margin:0 0 10px}
+h1{font-size:clamp(30px,5vw,48px);letter-spacing:-.046em;line-height:1.2}
+h2{font-size:24px;letter-spacing:-.025em;margin-top:32px}
+h3{font-size:17px}
+p{color:var(--muted);max-width:920px}
+nav{display:flex;flex-wrap:wrap;gap:7px;margin:26px 0 16px}
+button,select{border:1px solid #b6c6c4;background:white;color:inherit;cursor:pointer;border-radius:6px;padding:10px 14px;font:inherit;max-width:100%}
+button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}
+.box{background:white;border:1px solid var(--edge);border-radius:10px;padding:clamp(14px,3vw,24px);margin:16px 0}
+.row,.controls{display:flex;align-items:center;gap:12px}
+.controls{justify-content:space-between;flex-wrap:wrap}
+.row{margin-top:16px}
+.row>span{width:68px;font-weight:600}
+.row b{width:82px;text-align:right}
+.track{flex:1;position:relative;background:#edf2f2;height:15px;border-radius:3px}
+.bar{height:100%;background:#b6c7d4;border-radius:3px}
+.rill .bar{background:#48b4a1}
+.rill{color:var(--accent);font-weight:650}
+.dot{position:absolute;border-radius:100%;width:7px;height:7px;top:4px;margin-left:-3px;background:#20465c;border:1px solid white}
+.note{font-size:13px;margin:12px 0}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;white-space:nowrap;text-align:right;width:100%;font-size:14px}
+td,th{padding:10px;border-bottom:1px solid var(--edge)}
+th{background:#ebf1ef;font-size:13px;color:#3d5660}
+td:first-child,th:first-child{text-align:left}
+summary{cursor:pointer;font-weight:650;margin:12px 0}
+</style>
+</head>
+<body>
+<main>
+<header>
+<small>Rill &nbsp; / &nbsp; TCP loopback &nbsp; / &nbsp; Linux x64</small>
+<h1>Five networking runtimes</h1>
+<p id="setup"></p>
+<p id="settings"></p>
+</header>
+<nav id="tabs" aria-label="Workload"></nav>
+<p id="work"></p>
+<div class="box">
+<div class="controls"><label for="metric"><strong>Compare</strong></label><select id="metric"></select></div>
+<div id="bars"></div>
+<p id="note" class="note"></p>
+</div>
+<div class="scroll"><table id="summary"></table></div>
+<p class="note">Medians across trials. The last column totals the responses at or above 50 ms. CPU time and resident memory cover the entire server process. Peak RSS is the largest of the OS high-water mark and the two endpoint readings. The load generator runs in a separate process on the same host.</p>
+<details><summary>Show every trial</summary><div class="scroll"><table id="raw"></table></div></details>
+<section id="budget" hidden>
+<h2>Rill’s HTTP turn budget</h2>
+<p>Separate experiment with two Balanced workers. Four pairs of trials alternate which quantum runs first. The low-depth byte budget is four times the quantum. The last column compares completed downloads per client.</p>
+<div class="scroll"><table id="quantum"></table></div>
+</section>
+<section id="long" hidden>
+<h2>Longer WebSocket trial</h2>
+<p id="duration"></p>
+<div class="scroll"><table id="soak"></table></div>
+</section>
+<h2>Memory with idle WebSockets</h2>
+<p>Total resident memory after upgrade and a verified exchange on each connection. No forced collections. Growth is the median of each run’s change from one session to 4,096. This includes runtime initialization, JIT compilation and caches. It excludes kernel socket buffers.</p>
+<div class="scroll"><table id="memory"></table></div>
+<section id="compare" hidden>
+<h2>Workstation and Server GC</h2>
+<p>Separate groups of .NET trials with the same load generator. Results include normal variation between runs. Throughput for WebSockets is paced.</p>
+<div class="scroll"><table id="comparison"></table></div>
+</section>
+<h2>What the numbers include</h2>
+<p>The clients send identical bytes and check every response. Each server implements the limited protocol subset used in the test. Buffering, thread management, language runtimes and JIT behavior differ. These results describe complete implementations on this host.</p>
+<div class="scroll"><table id="design"></table></div>
+<p class="note">The Kestrel test uses its TCP transport with a custom ConnectionHandler. It shares Rill’s application parsers. This benchmark does not exercise the ASP.NET Core HTTP pipeline, TLS or an external Redis server.</p>
+</main>
+<script>
+const {names,specs,rounds,warm_s,workers,results,trials,memory,soak,settings,comparison,quantum}=@@DATA@@
+const el=id=>document.getElementById(id)
+const f=(v,d=2)=>v.toFixed(d)
+const descriptions={
+  http:'Eight clients continuously fetch and verify a shared 1 MiB response. Goodput counts body bytes. Latency and CPU are per download.',
+  redis:'24 clients request 16 cached 64-byte values in each RESP2 pipeline. Latency covers the entire pipeline. CPU is per GET.',
+  ws:'128 of 1,024 connections update every 50 ms. All clients verify state after the timed run. Latency includes client wake-up and ordered reads. The offered rate is fixed at 2,560 updates/s.'
+}
+const metrics={
+  rate:['Throughput',1,2],cpu_us_op:['CPU µs per operation',1,3],per_core:['Throughput per CPU core',1,2],
+  p99_us:['p99 latency in ms',.001,3],p999_us:['p99.9 latency in ms',.001,3],p50_us:['Median latency in ms',.001,3],
+  cpu_cores:['Server CPU cores',1,3],rss_end_MiB:['End RSS in MiB',1,2],rss_high_MiB:['Peak RSS in MiB',1,2],
+  client_ratio:['Slowest / fastest client in %',1,1]
+}
+function table(id,head,rows) {
+  el(id).innerHTML='<thead><tr>'+head.map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+
+    rows.map(r=>'<tr class="'+(r[0]==='Rill'?'rill':'')+'">'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody>'
+}
+let work='http'
+function draw(){
+  const k=el('metric').value
+  const [,scale,digits]=metrics[k]
+  const rows=results.filter(r=>r.work===work)
+  const raw=trials.filter(r=>r.work===work)
+  const width=Math.max(...raw.map(r=>r[k]))*1.015 || 1
+  const pct=x=>100*x/width+'%'
+  const val=x=>f(x*scale,digits)
+  for(const b of el('tabs').children)b.setAttribute('aria-pressed',b.value===work)
+  el('work').textContent=descriptions[work]+' Each trial measures '+rows[0].seconds+' seconds.'
+  el('bars').innerHTML=rows.map(r=>{
+    const dots=raw.filter(t=>t.runtime===r.runtime).map(t=>'<i class="dot" style="left:'+pct(t[k])+'" title="Trial '+t.run+' · '+val(t[k])+'"></i>').join('')
+    return '<div class="row '+r.runtime+'"><span>'+names[r.runtime]+'</span><div class="track"><div class="bar" style="width:'+pct(r[k])+'"></div>'+dots+'</div><b>'+val(r[k])+'</b></div>'
+  }).join('')
+  const units=k==='rate'?specs[work].unit:k==='per_core'?specs[work].unit+' per CPU core':metrics[k][0]
+  el('note').textContent=units+'. Bars show medians. Dots show individual trials. '+(work==='ws'&&['rate','client_ratio'].includes(k)?'The fixed send schedule determines this metric. Compare latency and CPU here.':k==='client_ratio'?'This ratio of completed operations is also affected by client scheduling.':'')
+  const header=['Runtime',specs[work].unit,'CPU µs/op','Cores','p50 ms','p99 ms','p99.9 ms','End MiB','Peak MiB','≥50 ms']
+  const cells=r=>[names[r.runtime],f(r.rate),f(r.cpu_us_op,3),f(r.cpu_cores,3),f(r.p50_us/1000,3),f(r.p99_us/1000,3),f(r.p999_us/1000,3),f(r.rss_end_MiB),f(r.rss_high_MiB),r.misses??r.miss_50ms]
+  table('summary',header,rows.map(cells))
+  table('raw',[...header,'Run','Ops','Max ms'],raw.map(r=>[...cells(r),r.run,r.operations,f(r.max_us/1000,3)]))
+}
+el('setup').textContent=rounds+' trials per case · '+warm_s+' seconds of warm-up · '+workers+' workers or I/O queues per server · fresh processes for each trial'
+for(const [key,spec] of Object.entries(specs)){
+  const b=document.createElement('button')
+  b.textContent=spec.title
+  b.value=key
+  b.onclick=()=>{work=key;draw()}
+  el('tabs').append(b)
+}
+for(const [key,[label]] of Object.entries(metrics))el('metric').add(new Option(label,key))
+el('metric').onchange=draw
+draw()
+el('settings').textContent=settings
+if(comparison.length){
+  el('compare').hidden=false
+  table('comparison',['Runtime','Workload','GC','Throughput','CPU µs/op','p99 ms','End MiB'],comparison)
+}
+if(quantum.length){
+  el('budget').hidden=false
+  table('quantum',['Quantum KiB','Gbit/s','CPU µs/download','p99 ms','Turns/download','Slowest / fastest %'],quantum)
+}
+if(soak.length){
+  el('long').hidden=false
+  el('duration').textContent='One '+soak[0][1]/2560+' s trial per runtime. Latencies start at the scheduled tick. One delayed batch can affect 128 updates. Start and end values measure process RSS.'
+  table('soak',['Runtime','Updates','CPU s','CPU µs/update','p99 ms','p99.9 ms','Max ms','≥50 ms','Start MiB','End MiB'],soak)
+}
+table('memory',['Runtime','1 client MiB','1,024 clients MiB','4,096 clients MiB','Growth MiB'],memory.map(r=>[names[r.runtime],...r.vals.map(v=>f(v))]))
+table('design',['Runtime','Scheduling','I/O path'],[
+  ['Rill','Balanced, round robin','epoll, inline state, one pending write'],
+  ['Tokio','Multithreaded runtime','One asynchronous task per stream'],
+  ['Netty','Native epoll event loops','ByteToMessageDecoder and direct buffers'],
+  ['libuv','Round-robin admission','uv_try_write with queued partial sends'],
+  ['Kestrel','Socket I/O queues and .NET thread pool','ConnectionHandler and System.IO.Pipelines']
+])
+</script>
+</body>
+</html>

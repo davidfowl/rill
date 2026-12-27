@@ -1,22 +1,24 @@
 # Writing a protocol
 
-Start a server with `Server.StartProtocol(factory, options)`. The factory runs on the acceptor and must return a fresh object. Keep construction short. The worker receives an admission notification even if the client has sent nothing. That makes server greetings and timeouts on completely silent peers possible.
+Start a server with `new Server<TProtocol, TState>(options)`. The protocol is a struct implementing `IProtocol<TState>` with static callbacks. Each connection gets a separate `default(TState)` stored in its slot. Struct constructors and field initializers do not run. Initialize resources in `OnOpen` and release them in `OnClose`. A worker receives the admission notification even if the peer has sent nothing. See the [line echo server](../samples/Rill.Echo/Program.cs).
+
+To supply server-specific data, pass `createState: () => new MyState(sharedData)` to the constructor. The optional factory runs once per admission on the acceptor. Keep it short. A factory exception closes that socket, increments `Stats.Faults` and skips callbacks. The [heartbeat benchmark](../benchmarks/Rill.Benchmarks/BoundTimersLab.cs) uses it to share a measurement array across connections for one server. Only the slot itself has exclusive ownership. Synchronize concurrent mutations of shared data separately.
 
 ## Callback order
 
 | Callback | When it runs | Useful actions |
 |---|---|---|
-| `OnOpen(ref ConnectionContext c)` | First worker turn, before any input | Send a greeting or arm an idle deadline |
-| `OnRead(ref ConnectionContext c, ReadOnlySpan<byte> input)` | Unconsumed input is available and previous output is complete | Parse one or more frames, consume bytes, write or pause |
-| `OnWritable(ref ConnectionContext c)` | A complete application write drained into the kernel and the connection is still open | Reuse the previous buffer or submit the next chunk |
-| `OnTimer(ref ConnectionContext c, int timerId)` | The deadline is due and the connection has a turn | Expire a session, resume reads, or send when writable |
-| `OnClose(ref ConnectionContext c)` | Terminal cleanup, before optional `IDisposable.Dispose` | Release application-owned state |
+| `OnOpen(ref ConnectionContext c, ref TState state)` | First worker turn, before any input | Send a greeting or arm an idle deadline |
+| `OnRead(ref ConnectionContext c, ref TState state, ReadOnlySpan<byte> input)` | Unconsumed input is available and previous output is complete | Parse one or more frames, consume bytes, write or pause |
+| `OnWritable(ref ConnectionContext c, ref TState state)` | A complete application write drained into the kernel and the connection is still open | Reuse the previous buffer or submit the next chunk |
+| `OnTimer(ref ConnectionContext c, ref TState state, int timerId)` | The deadline is due and the connection has a turn | Expire a session, resume reads, or send when writable |
+| `OnClose(ref ConnectionContext c, ref TState state)` | Terminal cleanup, after timer cancellation | Release application-owned state |
 
 Only `OnRead` is required. The other callbacks have empty default implementations. Calls on one connection are serialized. Calls on different connections can run in parallel. Stealing permits the executing thread to change between turns. Application code must never block waiting for another callback on the same connection. A thrown callback increments `Stats.Faults` and closes just that connection. Check `Server.Failure` for fatal errors affecting a worker or listener.
 
 ## Buffers and backpressure
 
-The context is a borrowed `readonly ref struct`. Keep connection state in the protocol instance. The lifetime ID combines a generation and slot index. It is useful for logging. It is scoped to the server and can eventually wrap.
+The context is a borrowed `readonly ref struct`. Both references are valid only during the callback. Keep mutable state in `TState`. The lifetime ID combines a generation and slot index. It is useful for logging. It is scoped to the server and can eventually wrap.
 
 - `Consume(n)` advances through the current input. Several calls accumulate. An invalid count is a handler error. Returning without progress asks for more input. A full incomplete frame at `MaxInputBytes` closes the session. Retained input can be presented again.
 - `Write(ReadOnlyMemory<byte>)` submits one nonempty buffer up to `MaxResponseBytes`. Keep that memory unchanged until the next `OnWritable` or `OnClose`. The application can submit a slice of a precomputed response. Rill retains the unwritten suffix across partial sends. A completed send only means the kernel accepted the bytes.
@@ -24,6 +26,12 @@ The context is a borrowed `readonly ref struct`. Keep connection state in the pr
 - `PauseReads()` stops input processing and can leave bytes buffered. Arrange a timer or a write completion that calls `ResumeReads()`. With no pending output or timers a paused connection can remain idle until shutdown, even if the peer has disconnected. `ReadsPaused` reports the explicit pause flag.
 - `Yield()` ends this turn and requeues the connection. A callback that repeatedly yields without progress can keep a worker busy.
 - `Close()` flushes pending output and closes without another write callback. `Abort()` drops unsent application output. Neither can retract bytes already accepted by the OS.
+
+## Native socket access
+
+`c.DangerousGetSocketHandle()` borrows the Unix file descriptor or Windows `SOCKET` as a native-sized integer. A protocol can pass it to a platform-specific function such as `getsockopt` for the duration of the callback. See the [live TCP_NODELAY probe](../tests/Rill.Tests/InlineTests.cs).
+
+Rill owns the descriptor, blocking mode and poll registration. Never retain, close, transfer or re-register the handle. Avoid direct reads and writes. They bypass buffered input, pending output, I/O budgets and statistics, and can reorder bytes. The OS may reuse the same number immediately after close.
 
 ## Connection deadlines
 
@@ -45,8 +53,10 @@ Expiry marks an entry ready and queues its connection. A worker claims it immedi
 
 Dispose the server from a control thread. Shutdown stops admission, joins the workers, discards pending output and timers and closes all remaining sessions. Cleanup may run on the disposing thread after workers stop. A connection admitted just before shutdown can receive cleanup before its first worker turn. Do not assume an established protocol state in cleanup.
 
-The public scheduling options work with both APIs on the normal platform pollers. The experimental io_uring poller currently lacks synchronous revocation of a pending poll. `StartProtocol` rejects `UseIoUring` to avoid double dispatch when a timer needs to take control of an armed connection.
+The public scheduling options work with all protocols on the normal platform pollers. The experimental io_uring poller currently lacks synchronous revocation of a pending poll. Both the generic server and `StartProtocol` reject `UseIoUring` to avoid double dispatch when a timer needs to take control of an armed connection.
 
-## Existing request/response API
+## Compatibility
+
+`Server.StartProtocol(factory, options)` adapts the original object-based `IProtocol`. Its factory runs on the acceptor and must return a fresh object per connection. The adapter calls `IDisposable.Dispose` after `OnClose` if implemented. Inline state has no implicit disposal.
 
 `ISession.Receive(ReadOnlySpan<byte> input)` returns a `Reply` value. Return `Reply.More` for incomplete input, `Reply.Abort` to disconnect, or `new Reply(consumed, output, close)`. Keep the reply stable until the next call or disposal. This path uses the same bounded I/O and scheduler. It does not offer connection-bound callbacks.

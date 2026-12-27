@@ -1,15 +1,18 @@
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 
 namespace Rill;
 
-public sealed partial class Server
+public sealed partial class Server<TProtocol, TState>
+    where TProtocol : struct, IProtocol<TState>
+    where TState : struct
 {
     enum Outcome { Read, Write, Runnable, Paused, Closed }
     sealed partial class Shard
     {
-        readonly Server server;
+        readonly Server<TProtocol, TState> server;
         readonly Options config;
         readonly int index;
         internal readonly Poller Poll;
@@ -21,18 +24,16 @@ public sealed partial class Server
         byte[]? spare;
         internal readonly Timers Timers;
         readonly ConcurrentQueue<int>? admissions;
-        readonly bool protocols;
         int count;
 
-        internal Shard(Server server, int index)
+        internal Shard(Server<TProtocol, TState> server, int index)
         {
             this.server = server;
             config = server.config;
             Poll = config.UseIoUring ? new PollRing(config.MaxConnections) : Poller.Create(
                 config.Policy == Scheduling.Balanced ? config.BalancedPoll : EpollMode.OneShot, config.PreciseTimers);
             this.index = index;
-            protocols = server.protocols;
-            if (protocols) admissions = new();
+            if (Protocols) admissions = new();
             canSteal = config.Policy == Scheduling.Steal;
             adaptive = canSteal || config.Policy == Scheduling.Adaptive;
             Thread = new Thread(Loop) { IsBackground = true, Name = $"Rill {index}" };
@@ -59,9 +60,9 @@ public sealed partial class Server
 
         void NotifyOwned(long tag, bool timer)
         {
-            if (!server.live.IsCurrent(tag)) return;
+            ref var c = ref server.live.Resolve(tag);
+            if (Unsafe.IsNullRef(ref c)) return;
             int id = (int)tag;
-            ref var c = ref server.live.At(id);
             // A stolen turn may still be executing. Only the dispatch byte is
             // shared with that owner, and both sides update it under the home gate.
             if (c.Dispatch is Dispatch.Owned or Dispatch.Repeat)
@@ -77,7 +78,7 @@ public sealed partial class Server
                 if (timer) Disarm(ref c);
                 else c.Armed = false;
             }
-            Append(id);
+            Append(id, ref c);
         }
 
         void Disarm(ref Connection c)
@@ -97,7 +98,7 @@ public sealed partial class Server
             if (c.Dispatch == Dispatch.Repeat) c.TimerReady = true;
             if (c.TimerReady && !c.Closing) result = Outcome.Runnable;
             c.Dispatch = Dispatch.Idle;
-            if (result == Outcome.Runnable) { Append(id); return; }
+            if (result == Outcome.Runnable) { Append(id, ref c); return; }
             if (result == Outcome.Paused)
             {
                 if (c.Armed) Disarm(ref c);
@@ -117,9 +118,10 @@ public sealed partial class Server
             if (canSteal) { lock (gate) Append(id); }
             else Append(id);
         }
-        void Append(int id)
+        void Append(int id) => Append(id, ref server.live.At(id));
+
+        void Append(int id, ref Connection c)
         {
-            ref var c = ref server.live.At(id);
             if (c.Dispatch == Dispatch.Queued) return; // Level-triggered events can repeat before the next turn.
             c.Dispatch = Dispatch.Queued;
             if (last == 0) first = id;
@@ -140,7 +142,7 @@ public sealed partial class Server
             first = c.Next;
             if (first == 0) last = 0;
             c.Next = 0;
-            c.Dispatch = protocols && canSteal ? Dispatch.Owned : Dispatch.Idle;
+            c.Dispatch = Protocols && canSteal ? Dispatch.Owned : Dispatch.Idle;
             count--;
             return id;
         }
@@ -166,7 +168,7 @@ public sealed partial class Server
             {
                 while (!server.stopping)
                 {
-                    if (protocols && !admissions!.IsEmpty)
+                    if (Protocols && !admissions!.IsEmpty)
                     {
                         for (int i = 0; i < 64 && admissions.TryDequeue(out int opened); i++) Push(opened);
                     }
@@ -181,7 +183,7 @@ public sealed partial class Server
                         if (adaptive) interval = n == 0 ? Math.Min(interval * 2, 32) : Math.Max(2, interval / 2);
                         for (int i = 0; i < n; i++)
                         {
-                            if (protocols) Notify(events[i], false);
+                            if (Protocols) Notify(events[i], false);
                             else if (server.live.IsCurrent(events[i])) Push((int)events[i]);
                         }
                     }
@@ -195,12 +197,13 @@ public sealed partial class Server
                         }
                     }
                     if (id == 0) continue;
-                    ref var c = ref server.live.At(id);
+                    ref var entry = ref server.live.Entry(id);
+                    ref var c = ref entry.Transport;
                     Turns++;
                     turns++;
                     Outcome status;
                     var home = canSteal ? server.shards[c.Home] : this;
-                    try { status = Service(ref c, id, home); }
+                    try { status = Service(ref c, ref entry.ProtocolState, id, home); }
                     catch { Interlocked.Increment(ref server.faults); status = Outcome.Closed; }
                     if (status == Outcome.Closed) { server.Drop(id); continue; }
                     if (c.Start == c.End)
@@ -209,7 +212,7 @@ public sealed partial class Server
                         c.Release();
                     }
                     // Publication must be last: the slot may be serviced and reused immediately.
-                    if (protocols) { home.Publish(id, ref c, status); continue; }
+                    if (Protocols) { home.Publish(id, ref c, status); continue; }
                     if (status == Outcome.Runnable) home.Push(id);
                     else
                     {

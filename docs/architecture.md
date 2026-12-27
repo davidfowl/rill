@@ -1,0 +1,73 @@
+# How Rill runs a connection
+
+![Acceptor, worker event loop and connection slots](architecture.svg)
+
+A TCP stream has one home worker for its lifetime. Native readiness, new admissions and connection timers meet in the worker's ready queue. Only the current owner can run a protocol callback. A worker can process many connections without keeping a thread or a task suspended for each one.
+
+## Follow one turn
+
+```mermaid
+stateDiagram-v2
+    [*] --> Queued: accept and assign home
+    Queued --> Owned: pop locally or steal
+    Owned --> Owned: receive, parse or flush within budget
+    Owned --> Queued: budget spent or Yield
+    Owned --> Reading: waiting for input
+    Owned --> Writing: send would block
+    Owned --> Paused: PauseReads with no pending output
+    Reading --> Queued: readable or timer
+    Writing --> Queued: writable or timer
+    Paused --> Queued: timer
+    Owned --> Closed: EOF, error, abort or final flush
+    Closed --> [*]: cancel timers and release slot
+```
+
+1. The [acceptor](../src/Rill/Server.cs) accepts a native nonblocking socket, checks admission limits, assigns a home worker round robin and reserves a [slot](../src/Rill/Connections.cs). The worker can call `OnOpen` before the client transmits anything.
+2. A [poller](../src/Rill/Poller.cs) delivers a slot index and generation. The [scheduler](../src/Rill/Scheduler.cs) validates both before using the slot by reference. A queued flag prevents duplicate insertion. A ready connection has one intrusive link in its home FIFO.
+3. At the start of a [turn](../src/Rill/Transport.cs), the worker handles an initial open or claims expired timers. A pending output buffer takes priority over another read. Actual send and receive results determine progress.
+4. `TProtocol.OnRead` receives the connection context, a reference to the slot's state and the unconsumed input span. Protocol code decides what to consume and whether to write or yield. The transport retains partial frames and unwritten output.
+5. The worker publishes the next interest or requeues the connection when it reaches a budget. Only one owner is allowed to publish. After publication that worker must stop touching the slot.
+
+An explicit pause with no timer or pending write leaves the connection parked until server shutdown. Shutdown can reclaim slots from any state after all workers stop. It may call `OnClose` for an admitted connection that never got its first turn.
+
+## What is in a slot?
+
+```text
+Page (64 entries allocated together)
+  Slot
+    Transport       handle, generation, ownership flags, home worker,
+                    input buffer and cursors, one pending output slice,
+                    FIFO link and head of the connection timer list
+    ProtocolState   TState stored in the same array element
+```
+
+A slot is stable while its connection lives. Its two fields are passed by reference. The runtime clears the entire entry on release, including managed references inside `TState`. An unused page can be released. An empty struct and alignment can still consume space. Arrays referenced by a struct are separate objects. Keep frequently accessed fields small and allocate large buffers only when needed.
+
+The [generic protocol](../src/Rill/IProtocol.cs) has static callbacks and no per-connection protocol object. The JIT can specialize the service method for a pair of value types. The [compatibility adapters](../src/Rill/Compatibility.cs) store a reference to an object in the state field for applications written against earlier releases. Statistics and lifetime management are outside the per-frame callback path.
+
+## A timer fires during a stolen turn
+
+```mermaid
+sequenceDiagram
+    participant H as Home worker
+    participant Q as Home FIFO
+    participant W as Stealing worker
+    W->>Q: Take a disarmed slot under the home lock
+    W->>W: Run protocol with ref state
+    H->>H: Expire deadline and mark timer ready
+    H->>Q: Mark the owned slot for another turn
+    W->>Q: Publish the finished turn under the same lock
+    Q->>H: A worker acquires the next turn
+    H->>H: Claim the timer if still current
+    H->>H: Run OnTimer
+```
+
+The diagram shows one legal outcome. Either worker can claim the next turn. The heap lock protects deadline updates. The home queue lock protects ownership under Steal. Neither lock is held while application callbacks execute. If a timer expires while the socket is armed for one-shot I/O, the home worker first revokes that interest before allowing a steal. Linux Balanced uses persistent level-triggered interest and one owner. See [polling details](polling.md).
+
+## Native boundary
+
+The transport uses [P/Invoke](../src/Rill/Native.cs) for socket creation, configuration, I/O and close. The protocol can borrow a native handle to access OS features without adding a wrapper to every socket operation. The [inline tests](../tests/Rill.Tests/InlineTests.cs) read TCP_NODELAY through the OS while the protocol owns the connection. See the [handle lifetime and buffer rules](protocol.md).
+
+The [client load generator](../benchmarks/Rill.Benchmarks/Peer.cs) uses the same native primitives for blocking client connections. A [test of assembly references](../tests/Rill.Tests/Tests.cs) checks that neither the runtime nor the native load generator links to managed networking assemblies. The [Kestrel comparison](../benchmarks/peers/Kestrel/Program.cs) runs as a separate executable. Only that project references ASP.NET Core and its socket transport.
+
+The host process selects its GC mode before managed code starts. The example application opts into Server GC. The benchmark parent sets the mode only on .NET server children and [checks the actual mode](../benchmarks/Rill.Benchmarks/ServerRuntime.cs) before reporting a listening port.

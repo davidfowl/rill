@@ -12,6 +12,8 @@ const median = values => {
   return (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2
 }
 const fixed = (n, digits = 2) => n.toFixed(digits)
+const gc = existsSync(path('gc.txt')) ? read('gc.txt')[0] : ''
+assert(['','server','workstation'].includes(gc))
 
 function csv(file) {
   const [header, ...rows] = read(file)
@@ -36,8 +38,9 @@ const workloads = {
 }
 function verify(r) {
   const {clients, rx, tx} = workloads[r.work]
-  assert.equal(r.policy, 'Balanced')
-  assert.equal(r.workers, 2)
+  const policy = {steal: 'Steal', rearm: 'Rearm'}[r.variant] ?? 'Balanced'
+  assert.equal(r.policy, policy)
+  assert.equal(r.workers, {single: 1, four: 4}[r.variant] ?? 2)
   assert.equal(r.clients, clients)
   assert.equal(r.rx_bytes, r.operations * rx)
   assert.equal(r.tx_bytes, r.operations * tx)
@@ -45,30 +48,40 @@ function verify(r) {
   assert(r.p50_us <= r.p99_us && r.p99_us <= r.p999_us && r.p999_us <= r.max_us)
   if (r.work === 'redis') assert.equal(r.operations % 16, 0)
   if (r.work === 'ws') assert.equal(r.operations, r.slowest_client_ops * 128)
+  assert(r.fastest_client_ops >= r.slowest_client_ops)
+  r.client_ratio = 100 * r.slowest_client_ops / r.fastest_client_ops
+  r.late_pct = 100 * r.miss_50ms / (r.operations / (r.work === 'redis' ? 16 : 1))
   r.rate = r.work === 'http' ? r.body_gbps : r.ops_s / (r.work === 'redis' ? 1e6 : 1)
 }
 
-const trials = csv('trials.csv')
+const inline = existsSync(path('network.csv'))
+const trials = csv(inline ? 'network.csv' : 'trials.csv')
 assert(trials.length > 0)
-const variants = ['session','protocol','timed']
+const variants = inline ? ['session','protocol','inline','timed','inline-timed'] : ['session','protocol','timed']
+if (trials.some(r => r.variant === 'original')) variants.unshift('original')
+const scheduling = inline ? ['single','four','rearm','steal'] : []
+const cases = work => [...variants, ...scheduling, ...(inline && work === 'redis' ? ['direct'] : [])]
 if (trials.some(r => r.variant === 'baseline')) variants.unshift('baseline')
 const rounds = Math.max(...trials.map(r => r.run))
 const runs = Array.from({length: rounds}, (_, i) => i + 1)
-assert.equal(trials.length, rounds * variants.length * 3)
-const metrics = ['rate','p50_us','p99_us','p999_us','cpu_us_op','cpu_cores','alloc_B_op','rss_high_MiB','turns','polls','blocked','rearms']
+assert.equal(trials.length, rounds * Object.keys(workloads).reduce((total, w) => total + cases(w).length, 0))
+const metrics = ['rate','p50_us','p99_us','p999_us','cpu_us_op','cpu_cores','alloc_B_op','rss_high_MiB','turns','polls','blocked','rearms','steals','client_ratio','late_pct']
 const results = []
 const md = ['# Rill TCP comparison', '',
-  'Medians across ' + rounds + ' trials per variant with two Balanced workers. Ranges are observed minima and maxima. The ≥50 ms column adds all slow responses across the trials.', '',
-  'Baseline is 0.2 when supplied. Session and Protocol use the same build and parsers. Timed adds one rolling idle deadline per connection.', '']
+  'Medians across ' + rounds + ' trials per variant. Ranges are observed minima and maxima. The ≥50 ms column adds all slow responses across the trials.', '',
+  inline ? 'Original uses the 0.3 object protocol when supplied. Session, protocol and inline use the current build. Timed variants refresh a five-minute idle deadline. Direct bypasses the Reply adapter in the inline Redis handler.' :
+    'Baseline is 0.2 when supplied. Session and protocol use the same build and parsers. Timed adds one rolling idle deadline per connection.', '']
+if (gc) md.push('The current server processes use '+gc+' GC. The client retains its own runtime settings.', '')
+if (inline) md.push('All use two Balanced workers except single and four (one and four workers) and rearm and steal (two workers with a different scheduling policy). The scheduling variants all use inline state.', '')
 for (const [work, spec] of Object.entries(workloads)) {
   md.push('## ' + spec.name, '',
     '| Variant | ' + spec.unit + ' | Range | CPU µs/op | p99 ms | Alloc B/op | Peak MiB | ≥50 ms |',
     '|---|---:|---:|---:|---:|---:|---:|---:|')
-  for (const variant of variants) {
+  for (const variant of cases(work)) {
     const rows = trials.filter(r => r.work === work && r.variant === variant)
     assert.deepEqual(rows.map(r => r.run), runs)
     rows.forEach(verify)
-    const summary = {work, variant}
+    const summary = {work, variant, workers: rows[0].workers, policy: rows[0].policy}
     for (const key of metrics) {
       const values = rows.map(r => r[key])
       summary[key] = median(values)
@@ -139,9 +152,49 @@ if (heartbeats.length) {
     md.push('| ' + [r.run, r.callbacks, r.p50_us, r.p99_us, r.max_us, r.late_periods].join(' | ') + ' |')
   }
 }
+const callbacks = []
+if (existsSync(path('dispatch.csv'))) {
+  md.push('', '## In-process callback cost', '',
+    'No network I/O. Each cache exchange parses and encodes a pipeline of 16 GETs. Times include the harness loop, context and buffer bookkeeping. Allocation is measured on the calling thread after warm-up.', '',
+    '| Work | Path | ns/exchange | Range | Slot B | Total measured B allocated |',
+    '|---|---|---:|---:|---:|---:|')
+  const raw = csv('dispatch.csv')
+  assert.equal(raw.length, 72)
+  for (const work of ['echo', 'redis']) {
+    for (const variant of work === 'echo' ? ['protocol','inline'] : ['session','protocol','inline','direct']) {
+      const rows = raw.filter(row => row.variant === variant && row.work === work)
+      assert.deepEqual(rows.map(row => row.round), Array.from({length:12}, (_,i) => i+1))
+      const values = rows.map(row => row.ns_exchange)
+      const range = fixed(Math.min(...values)) + '–' + fixed(Math.max(...values))
+      const allocated = rows.reduce((total, row) => total + row.alloc_bytes, 0)
+      const fields = [work,variant,fixed(median(values)),range,rows[0].slot_bytes,allocated]
+      callbacks.push(fields)
+      md.push('| ' + fields.join(' | ') + ' |')
+    }
+  }
+}
+const budgets = []
+if (existsSync(path('quantum.csv'))) {
+  const raw = csv('quantum.csv')
+  assert.equal(raw.length,8)
+  md.push('', '## HTTP turn budget', '',
+    'Four paired trials with the same two Balanced workers. Three seconds each of warm-up and measurement. The low-depth byte budget is four times the quantum.', '',
+    '| Quantum KiB | Gbit/s | Range | CPU µs/download | p99 ms | Turns/download | Slowest / fastest client % |',
+    '|---|---:|---:|---:|---:|---:|---:|')
+  for (const size of [65536,524288]) {
+    const group = raw.filter(row=>row.quantum_bytes===size)
+    assert.deepEqual(group.map(row=>row.run),[1,2,3,4])
+    const rates = group.map(r=>r.body_gbps)
+    const fields = [size/1024, fixed(median(rates)), fixed(Math.min(...rates))+'–'+fixed(Math.max(...rates)),
+      fixed(median(group.map(r=>r.cpu_us_op))),fixed(median(group.map(r=>r.p99_us))/1000,3),
+      fixed(median(group.map(r=>r.turns_op)),3),fixed(median(group.map(r=>100*r.slowest_client_ops/r.fastest_client_ops)),1)]
+    budgets.push(fields)
+    md.push('| '+fields.join(' | ')+' |')
+  }
+}
 const template = readFileSync(new URL('./report.html', import.meta.url), 'utf8')
-const data = {variants, rounds, trials, results, memory, longRuns, heartbeats}
-writeFileSync(path('report.html'), template.replace('@@DATA@@', JSON.stringify(data)))
+const data = {variants, rounds, trials, results, memory, longRuns, heartbeats, inline, scheduling, callbacks, budgets,gc}
+writeFileSync(path('report.html'), template.replace('@@DATA@@', () => JSON.stringify(data).replaceAll('<', '\\u003c')))
 const keys = Object.keys(results[0])
 write('summary.csv', [keys.join(','), ...results.map(row => keys.map(k => row[k]).join(','))])
 write('summary.md', md)

@@ -3,11 +3,12 @@
     <Description>Lightweight .NET TCP runtime with native I/O, explicit scheduling and connection-bound timers.</Description>
     <RepositoryUrl>https://github.com/davidfowl/rill</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>
     <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <None Include="../../docs/architecture.svg" Pack="true" PackagePath="docs/" />
     <InternalsVisibleTo Include="Rill.Benchmarks" />
     <InternalsVisibleTo Include="Rill.Tests" />
   </ItemGroup>

@@ -10,34 +10,38 @@ static class BoundTimersLab
     const int Clients = 128, Ticks = 100;
     static readonly long Period = Frequency / 50;
 
-    sealed class Heartbeat(long[] lateness) : IProtocol
+    struct Pulse(long[] lateness)
     {
-        readonly byte[] frame = new byte[8];
-        int id = -1, tick;
-        long due;
+        public readonly long[] Lateness = lateness;
+        public readonly byte[] Frame = new byte[8];
+        public int Id, Tick;
+        public long Due;
+    }
 
-        public void OnRead(ref ConnectionContext c, ReadOnlySpan<byte> input)
+    readonly struct Heartbeat : IProtocol<Pulse>
+    {
+        public static void OnRead(ref ConnectionContext c, ref Pulse state, ReadOnlySpan<byte> input)
         {
             if (input.Length < 12) return;
-            id = BinaryPrimitives.ReadInt32BigEndian(input);
-            due = BinaryPrimitives.ReadInt64BigEndian(input[4..]);
+            state.Id = BinaryPrimitives.ReadInt32BigEndian(input);
+            state.Due = BinaryPrimitives.ReadInt64BigEndian(input[4..]);
             c.Consume(12);
             c.PauseReads();
-            c.ScheduleAt(due, 1);
+            c.ScheduleAt(state.Due, 1);
         }
 
-        public void OnTimer(ref ConnectionContext c, int timerId)
+        public static void OnTimer(ref ConnectionContext c, ref Pulse state, int timerId)
         {
-            lateness[id * Ticks + tick] = GetTimestamp() - due;
-            BinaryPrimitives.WriteInt32BigEndian(frame, id);
-            BinaryPrimitives.WriteInt32BigEndian(frame.AsSpan(4), tick++);
-            c.Write(frame);
+            state.Lateness[state.Id * Ticks + state.Tick] = GetTimestamp() - state.Due;
+            BinaryPrimitives.WriteInt32BigEndian(state.Frame, state.Id);
+            BinaryPrimitives.WriteInt32BigEndian(state.Frame.AsSpan(4), state.Tick++);
+            c.Write(state.Frame);
         }
 
-        public void OnWritable(ref ConnectionContext c)
+        public static void OnWritable(ref ConnectionContext c, ref Pulse state)
         {
-            if (tick == Ticks) c.Close();
-            else c.ScheduleAt(due += Period, 1);
+            if (state.Tick == Ticks) c.Close();
+            else c.ScheduleAt(state.Due += Period, 1);
         }
     }
 
@@ -51,7 +55,8 @@ static class BoundTimersLab
     {
         long[] late = new long[Clients * Ticks];
         Array.Fill(late, -1);
-        using var server = Server.StartProtocol(() => new Heartbeat(late), new Options { Workers = 1 });
+        using var server = new Server<Heartbeat, Pulse>(new Options { Workers = 1 },
+            createState: () => new Pulse(late));
         var peers = new List<Peer>();
         try
         {

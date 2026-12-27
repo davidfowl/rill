@@ -86,7 +86,7 @@ static class TimerTests
         Require(!pending.Cancel(), "pending timer survived shutdown");
         try { server.ScheduleAt(0, static () => { }); throw new Exception("accepted after shutdown"); }
         catch (ObjectDisposedException) { }
-        Console.WriteLine($"Timer order, cancellation, reuse, wakeup, fairness, shutdown passed. Connection slot {Server.SlotBytes} B, token {Unsafe.SizeOf<TimerToken>()} B.");
+        Console.WriteLine($"Timer order, cancellation, reuse, wakeup, fairness, shutdown passed. Connection slot {Server<SessionAdapter, SessionAdapter>.SlotBytes} B, token {Unsafe.SizeOf<TimerToken>()} B.");
     }
 
     static void RaceCancellation(Server server)

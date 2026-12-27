@@ -14,10 +14,10 @@ h2{margin-top:30px;font-size:23px;letter-spacing:-.025em}
 p{color:#4f606b;max-width:880px}
 small{display:block;color:#106c61;letter-spacing:.14em;text-transform:uppercase;font-weight:750;margin-bottom:12px}
 nav{display:flex;gap:7px;margin:25px 0 12px;flex-wrap:wrap}
-button,select{border:1px solid #bccbc8;border-radius:5px;color:inherit;background:white;padding:9px 14px;cursor:pointer;font:inherit}
+button,select{border:1px solid #bccbc8;border-radius:5px;color:inherit;background:white;padding:9px 14px;cursor:pointer;font:inherit;max-width:100%}
 button[aria-pressed=true]{background:#183649;border-color:#183649;color:white}
 section{background:white;border:1px solid #dde5e1;border-radius:9px;padding:20px;margin:16px 0}
-.row{display:grid;grid-template-columns:115px minmax(40px,1fr) 80px;gap:10px;align-items:center;margin:16px 0;font-variant-numeric:tabular-nums}
+.row{display:grid;grid-template-columns:140px minmax(40px,1fr) 80px;gap:10px;align-items:center;margin:16px 0;font-variant-numeric:tabular-nums}
 .row b{text-align:right}
 .track{background:#ecf1f1;height:6px;position:relative}
 .line,.point,.median{position:absolute;background:#9aafb7}
@@ -35,10 +35,14 @@ summary{cursor:pointer;font-weight:650;margin:14px 0}
 </head>
 <body>
 <main>
-<small>Rill &nbsp; / &nbsp; Native TCP &nbsp; / &nbsp; Balanced</small>
-<h1>What does a connection callback cost?</h1>
+<small>Rill &nbsp; / &nbsp; Native TCP &nbsp; / &nbsp; Loopback</small>
+<h1>TCP scheduling and protocol costs</h1>
 <p id="intro"></p>
 <nav id="work"></nav>
+<div id="comparison" hidden><label for="group">View &nbsp;</label><select id="group">
+<option value="callbacks">Protocol dispatch · two workers</option>
+<option value="schedulers">Worker count and scheduling · inline state</option>
+</select></div>
 <p id="description"></p>
 <section>
 <label for="metric">Compare &nbsp;</label><select id="metric"></select>
@@ -48,6 +52,16 @@ summary{cursor:pointer;font-weight:650;margin:14px 0}
 <div class="scroll"><table id="medians"></table></div>
 <p class="note">CPU and allocations are per server operation. The last column totals all observations at or above 50 ms. Peak RSS includes startup. Rates include the cost of client validation.</p>
 <details><summary>Individual trials</summary><div class="scroll"><table id="trials"></table></div></details>
+<div id="budgetPanel" hidden>
+<h2>HTTP turn budget</h2>
+<p>Four paired trials with two Balanced workers. Each uses 3 s of warm-up and 3 s of measurement. The budget at low queue depth is four times the quantum. The last column compares the number of completed operations across clients.</p>
+<div class="scroll"><table id="budgetTable"></table></div>
+</div>
+<div id="callbackPanel" hidden>
+<h2>How much does dispatch cost without sockets?</h2>
+<p>12 measured passes with 64 warmed slots. Echo measures a minimal handler with identical slot sizes. Redis includes parsing and encoding 16 GETs. Nanoseconds include harness and buffer bookkeeping.</p>
+<div class="scroll"><table id="callbackTable"></table></div>
+</div>
 <h2>Memory with 4,096 idle WebSockets</h2>
 <p>Median growth over a warmed server in three processes after forced collections. The heap is included in RSS. Kernel socket memory is excluded.</p>
 <div class="scroll"><table id="memory"></table></div>
@@ -64,10 +78,11 @@ summary{cursor:pointer;font-weight:650;margin:14px 0}
 <p class="note">These are loopback measurements. Repeated local tests cannot establish capacity on a production network.</p>
 </main>
 <script>
-const {variants,rounds,trials,results,memory,longRuns,heartbeats}=@@DATA@@
+const {variants,rounds,trials,results,memory,longRuns,heartbeats,inline,scheduling,callbacks,budgets,gc}=@@DATA@@
 const el=id=>document.getElementById(id)
 const f=(n,d=2)=>n.toFixed(d)
-const label={baseline:'0.2 session',session:'0.3 session',protocol:'Protocol',timed:'With timer'}
+const label={baseline:'0.2 session',original:'0.3 object',session:'Session',protocol:'Object',timed:'Object + timer',
+  inline:'Inline', 'inline-timed':'Inline + timer', single:'Balanced ×1', four:'Balanced ×4', rearm:'Rearm ×2', steal:'Steal ×2', direct:'Direct cache'}
 const works={http:'HTTP downloads', redis:'Redis GETs',ws:'WebSocket state'}
 const descriptions={
   http:'Eight persistent clients each download and verify a 1 MiB object. Goodput counts response bodies.',
@@ -76,7 +91,9 @@ const descriptions={
 }
 const rates={http:'Gbit/s',redis:'M GET/s',ws:'updates/s'}
 const metrics={rate:['Throughput',1,2],cpu_us_op:['CPU µs/op',1,3],p99_us:['p99 ms',0.001,3],
-  p999_us:['p99.9 ms',0.001,3],rss_high_MiB:['Peak RSS MiB',1,2],alloc_B_op:['Allocated B/op',1,4]}
+  p999_us:['p99.9 ms',0.001,3],rss_high_MiB:['Peak RSS MiB',1,2],alloc_B_op:['Allocated B/op',1,4],
+  cpu_cores:['Server CPU cores',1,3],late_pct:['Responses ≥50 ms (%)',1,3],client_ratio:['Slowest / fastest client (%)',1,1],
+  steals:['Steals per trial',1,0],rearms:['Rearms per trial',1,0],polls:['Polls per trial',1,0]}
 let work='http'
 function table(id,headers,rows){
   el(id).innerHTML='<thead><tr>'+headers.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+
@@ -86,9 +103,15 @@ function render(){
   for(const button of el('work').children)button.setAttribute('aria-pressed',button.value===work)
   el('description').textContent=descriptions[work]
   const key=el('metric').value
+  if(key==='client_ratio')el('description').textContent+=work==='ws'?' The client drives all active sessions at the same rate by design. Use lateness to compare schedulers.':' The ratio compares completed operations at the slowest and fastest clients. Client scheduling also affects this measure.'
   const [,scale,digits]=metrics[key]
-  const rows=results.filter(r=>r.work===work)
-  const raw=trials.filter(r=>r.work===work)
+  const scheduler=inline&&el('group').value==='schedulers'
+  const show=r=>r.work===work&&(scheduler ? scheduling.includes(r.variant)||r.variant==='inline' : !scheduling.includes(r.variant))
+  const rows=results.filter(show)
+  const raw=trials.filter(show)
+  label.inline=scheduler?'Balanced ×2':'Inline'
+  if(scheduler)el('description').textContent+=' All rows use the inline handler. The number after × is the worker count.'
+  else if(inline&&work==='redis')el('description').textContent+=' Direct cache skips the Reply value and writes the parser output directly.'
   const width=Math.max(...raw.map(r=>r[key]))*1.02||1
   const pct=v=>100*v/width+'%'
   el('chart').innerHTML=rows.map(r=>{
@@ -105,7 +128,18 @@ function render(){
   table('medians',headers,rows.map(cells))
   table('trials',['Run',...headers],raw.map(r=>[r.run,...cells(r)]))
 }
-el('intro').textContent=rounds+' trials per variant on two workers. Compare the session API with the new protocol callbacks. The timed variant refreshes a five-minute idle deadline on every exchange.'
+el('comparison').hidden=!inline
+if(budgets.length){
+  el('budgetPanel').hidden=false
+  table('budgetTable',['Quantum KiB','Gbit/s','Range','CPU µs/download','p99 ms','Turns/download','Slowest / fastest %'],budgets)
+}
+el('group').onchange=render
+el('intro').textContent=rounds+' trials per case. '+(inline?'Compare protocol dispatch or change the worker count and scheduling policy. ':'')+'Timed runs refresh a five-minute idle deadline on every exchange.'
+if(gc)el('intro').textContent+=' Current server processes use '+gc+' GC.'
+if(callbacks.length){
+  el('callbackPanel').hidden=false
+  table('callbackTable',['Work','Path','ns/exchange','Range','Slot B','Total measured B allocated'],callbacks.map(([w,v,...row])=>[w,label[v],...row]))
+}
 for(const [id,name] of Object.entries(works)){
   const button=document.createElement('button')
   button.value=id

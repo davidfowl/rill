@@ -1,36 +1,51 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 
 namespace Rill;
 
-public sealed partial class Server
+public sealed partial class Server<TProtocol, TState>
+    where TProtocol : struct, IProtocol<TState>
+    where TState : struct
 {
     sealed partial class Shard
     {
-        Outcome Service(ref Connection c, int id, Shard home)
+        // Opening a socket and expiring a deadline are cold relative to
+        // request processing. Keep their code out of the I/O loop.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        Outcome StartTurn(ref Connection c, ref TState state, int id, Shard home)
         {
-            IProtocol? protocol = protocols ? (IProtocol)c.Handler : null;
-            if (protocol != null)
+            if (!c.Opened)
+            {
+                c.Opened = true;
+                var context = new ConnectionContext(ref c, id, home.Timers, config.MaxResponseBytes);
+                TProtocol.OnOpen(ref context, ref state);
+                if (c.Pending.IsEmpty && !c.Closing && !c.Yielding)
+                    return c.Paused ? Outcome.Paused : Outcome.Read;
+            }
+            // The ready bit keeps a timer refresh on the normal read path from
+            // needing a second heap lock. Limit callbacks before trying I/O.
+            for (int i = 0; i < 8 && c.TimerReady && !c.Closing && !c.Yielding; i++)
+            {
+                if (c.TimerHead == 0 || !home.Timers.TryClaim(ref c.TimerHead, out int timerId))
+                {
+                    c.TimerReady = false;
+                    break;
+                }
+                var context = new ConnectionContext(ref c, id, home.Timers, config.MaxResponseBytes);
+                TProtocol.OnTimer(ref context, ref state, timerId);
+            }
+            return Outcome.Runnable;
+        }
+
+        Outcome Service(ref Connection c, ref TState state, int id, Shard home)
+        {
+            if (Protocols)
             {
                 c.Yielding = false;
-                if (!c.Opened)
+                if (!c.Opened || c.TimerReady)
                 {
-                    c.Opened = true;
-                    var context = new ConnectionContext(ref c, id, home.Timers, config.MaxResponseBytes);
-                    protocol.OnOpen(ref context);
-                    if (c.Pending.IsEmpty && !c.Closing && !c.Yielding)
-                        return c.Paused ? Outcome.Paused : Outcome.Read;
-                }
-                // The ready bit keeps a timer refresh on the normal read path from
-                // needing a second heap lock. Limit callbacks before trying I/O.
-                for (int i = 0; i < 8 && c.TimerReady && !c.Closing && !c.Yielding; i++)
-                {
-                    if (c.TimerHead == 0 || !home.Timers.TryClaim(ref c.TimerHead, out int timerId))
-                    {
-                        c.TimerReady = false;
-                        break;
-                    }
-                    var context = new ConnectionContext(ref c, id, home.Timers, config.MaxResponseBytes);
-                    protocol.OnTimer(ref context, timerId);
+                    var startResult = StartTurn(ref c, ref state, id, home);
+                    if (startResult != Outcome.Runnable) return startResult;
                 }
             }
             bool drain = config.Policy == Scheduling.Drain;
@@ -65,10 +80,10 @@ public sealed partial class Server
                     c.Pending = n == c.Pending.Length ? default : c.Pending[n..];
                     if (!drain) budget -= n;
                     if (rearm && !c.Pending.IsEmpty) return Outcome.Write;
-                    if (protocol != null && c.Pending.IsEmpty && !c.Closing)
+                    if (Protocols && c.Pending.IsEmpty && !c.Closing)
                     {
                         var context = new ConnectionContext(ref c, id, home.Timers, config.MaxResponseBytes);
-                        protocol.OnWritable(ref context);
+                        TProtocol.OnWritable(ref context, ref state);
                         if (!c.Pending.IsEmpty && --frames <= 0) return Outcome.Runnable;
                         if (c.Yielding) return Outcome.Runnable;
                     }
@@ -82,33 +97,15 @@ public sealed partial class Server
                 {
                     int available = c.End - c.Start;
                     var input = c.Input.AsSpan(c.Start, available);
-                    if (protocol != null)
+                    int start = c.Start;
+                    var readContext = new ConnectionContext(ref c, id, home.Timers, config.MaxResponseBytes, true);
+                    TProtocol.OnRead(ref readContext, ref state, input);
+                    if (c.Start != start || c.Closing || c.Paused || c.Yielding)
                     {
-                        int start = c.Start;
-                        var readContext = new ConnectionContext(ref c, id, home.Timers, config.MaxResponseBytes, true);
-                        protocol.OnRead(ref readContext, input);
-                        if (c.Start != start || c.Closing || c.Paused || c.Yielding)
-                        {
-                            frames--;
-                            continue;
-                        }
-                        if (!c.Pending.IsEmpty) throw new InvalidOperationException("OnRead must consume input before replying.");
+                        frames--;
+                        continue;
                     }
-                    else
-                    {
-                        var reply = ((ISession)c.Handler).Receive(input);
-                        if ((uint)reply.Consumed > (uint)available || reply.Output.Length > config.MaxResponseBytes ||
-                            (reply.Consumed == 0 && !reply.Output.IsEmpty))
-                            throw new InvalidOperationException("Invalid handler output");
-                        if (reply.Consumed > 0 || reply.Close)
-                        {
-                            c.Start += reply.Consumed;
-                            c.Pending = reply.Output;
-                            c.Closing = reply.Close;
-                            frames--;
-                            continue;
-                        }
-                    }
+                    if (!c.Pending.IsEmpty) throw new InvalidOperationException("OnRead must consume input before replying.");
                 }
                 Span<byte> tail = c.Tail(config.MaxInputBytes, ref spare);
                 if (tail.IsEmpty) return Outcome.Closed;
