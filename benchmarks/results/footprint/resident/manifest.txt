@@ -1,0 +1,9 @@
+rounds=3 peers=aot-reference aot aot-small match-aot match-aot-small match-tokio match-cpp
+Linux 6.18.64 x86_64 GNU/Linux
+10.0.405
+artifacts/peers/aot/RillAot 1931176
+artifacts/peers/aot-small/RillAot 1734408
+6e3e2a1fd569e995819c0ff91f4f2677110ff58bf962c685f194fc5b502b3c40  artifacts/peers/aot/RillAot
+b138b34a0a1977cb315edfa04dcd76f308f98c63baad883d13f8f48e7a8de227  artifacts/peers/aot-small/RillAot
+6c1dcd68d8f18f083123d61a6c14efe1a061b18517d6fb80cca242e223e04054  artifacts/peers/librill_wire.so
+5eabe7af004fdd7845ed50856d7765af9de6a8744508b40e12ae12599b2fddbb  artifacts/peers/aot-reference/RillAot

@@ -13,6 +13,7 @@ const assets = resolve('artifacts/peers')
 const timeout = 1000
 const peers = ['rill', 'tokio', 'cpp']
 if (process.argv.includes('--aot')) peers.push('aot')
+if (process.argv.includes('--aot-small')) peers.push('aot-small')
 
 async function serve(peer, work, test) {
   const idle = work === 'ws' ? String(timeout) : '0'
@@ -20,6 +21,7 @@ async function serve(peer, work, test) {
     rill: ['dotnet', 'benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll',
       'serve', work, 'Balanced', '2', '0'],
     aot: [assets+'/aot/RillAot', work, '2'],
+    'aot-small': [assets+'/aot-small/RillAot', work, '2'],
     tokio: [assets+'/rust/release/tokio-matched', work, '2', assets, idle],
     cpp: [assets+'/cpp-matched', work, '2', assets, idle]
   }

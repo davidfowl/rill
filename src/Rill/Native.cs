@@ -143,7 +143,7 @@ internal static unsafe class Native
         }
         catch { Close(fd); throw; }
     }
-    internal static int Read(nint fd, Span<byte> bytes)
+    internal static int Read(nint fd, Span<byte> bytes, int flags = 0)
     {
         fixed (byte* p = bytes)
         {
@@ -151,7 +151,7 @@ internal static unsafe class Native
             var stamp = CallTiming.Begin();
 #endif
             int n;
-            do { n = recv(fd, p, (nuint)bytes.Length, 0); } while (n < 0 && Error == 4);
+            do { n = recv(fd, p, (nuint)bytes.Length, flags); } while (n < 0 && Error == 4);
 #if RILL_TIMING
             CallTiming.End(stamp, CallTiming.Kind.Receive);
 #endif

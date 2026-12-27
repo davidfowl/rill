@@ -64,6 +64,7 @@ static class Tests
         InlineTests.Run();
         SharedPayloadTests.Run();
         HttpTests.Run();
+        UpgradeTests.Run();
         Require(Realtime.Accept("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", "WebSocket handshake");
         foreach (var mode in Enum.GetValues<Scheduling>())
             foreach (var poll in mode == Scheduling.Balanced && OperatingSystem.IsLinux()

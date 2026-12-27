@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Trace only processes we start here. Each attachment gets a separate trial.
 set -euo pipefail
+unset RILL_WS_READ_PROBES
 cd "$(dirname "$0")/.."
 app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
 out=${RESULTS:-artifacts/kernel}

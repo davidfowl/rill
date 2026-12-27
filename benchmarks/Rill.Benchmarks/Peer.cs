@@ -66,6 +66,31 @@ internal sealed class Peer(int port) : IDisposable
     {
         Span<byte> response = stackalloc byte[18];
         Read(response);
+        CheckState(response);
+    }
+
+    // Linux diagnostic. Probe for the next FIFO reply without registering
+    // a sleeping reader. Partial reads still finish on the normal path.
+    internal int ProbeAndVerify(int limit)
+    {
+        const int DontWait = 0x40; // Linux MSG_DONTWAIT
+        Span<byte> response = stackalloc byte[18];
+        for (int i = 0; i < limit; i++)
+        {
+            int n = Native.Read(Fd, response, DontWait);
+            if (n < 0 && Native.Again(Native.Error)) continue;
+            if (Native.Check(n) == 0) throw new EndOfStreamException();
+            if (n < response.Length) Read(response[n..]);
+            CheckState(response);
+            return i;
+        }
+        Read(response);
+        CheckState(response);
+        return limit;
+    }
+
+    void CheckState(ReadOnlySpan<byte> response)
+    {
         if (response[0] != 0x82 || response[1] != 16 || ReadInt64BigEndian(response[2..]) != sequence ||
            ReadInt64BigEndian(response[10..]) != total) throw new IOException("State divergence");
     }

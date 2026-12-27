@@ -10,7 +10,7 @@ using static System.Diagnostics.Stopwatch;
 static class RefreshLab
 {
     const string Header = "engine,run,clients,seconds,updates,expired,updates_s,cpu_s,cpu_us_update,p50_us,p99_us,p999_us,max_us,miss_50ms,least,most,rss_before_MiB,rss_after_MiB,allocated_B,gen0";
-    const string Extra = ",workers,senders,window,refill,masks,client_cores,server_cores,client_us_update,turns,polls,blocked,throttled_ms,rate,scheduled_p99_us,dispatch_p99_us,idle_ms,ordering,server_voluntary,server_involuntary,client_voluntary,client_involuntary,client_user_s,server_user_s,arms,steals,completions,client_polls,events,repeat_events";
+    const string Extra = ",workers,senders,window,refill,masks,client_cores,server_cores,client_us_update,turns,polls,blocked,throttled_ms,rate,scheduled_p99_us,dispatch_p99_us,idle_ms,ordering,server_voluntary,server_involuntary,client_voluntary,client_involuntary,client_user_s,server_user_s,arms,steals,completions,client_polls,events,repeat_events,read_probes,empty_reads,fallbacks";
     internal static void Pressure(string[] args)
     {
         if (args is [_, "header"]) { Console.WriteLine(Header + Extra); return; }
@@ -81,6 +81,10 @@ static class RefreshLab
         if (completions is not ("fifo" or "ready")) throw new ArgumentException(nameof(completions));
         bool readyFirst = completions == "ready";
         if (readyFirst && !OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+        int probes = details ? int.Parse(Environment.GetEnvironmentVariable("RILL_WS_READ_PROBES") ?? "0") : 0;
+        if (probes is < 0 or > 256 || (probes > 0 && (readyFirst || !OperatingSystem.IsLinux())))
+            throw new ArgumentException("Read probes require Linux FIFO mode and a limit from 0 through 256");
+        long emptyReads = 0, fallbacks = 0;
         bool timedIdle = idleMs != 0;
         if (clients is < 1024 or > 1048576 || clients % 1024 != 0 || seconds < 4 || warm < 1 ||
             senders is < 1 or > 128 || workers is < 1 or > 128 ||
@@ -88,7 +92,7 @@ static class RefreshLab
             masks is not ("single" or "buffer") || rate < 0 || (rate != 0 && rate < clients))
             throw new ArgumentOutOfRangeException();
         bool managed = RuntimePeer.Controlled(engine);
-        if (!managed && engine is not ("cpp" or "tokio" or "aot" or "match-tokio" or "match-cpp" or "match-aot") &&
+        if (!managed && engine is not ("cpp" or "tokio" or "aot" or "match-tokio" or "match-cpp" or "match-aot" or "match-aot-small" or "aot-small") &&
             (timedIdle || engine is not ("libuv" or "kestrel" or "netty")))
             throw new ArgumentException(nameof(engine));
         using var client = Process.GetCurrentProcess();
@@ -144,7 +148,7 @@ static class RefreshLab
                         if (poller != null)
                             for (int id = start; id < end; id++) poller.Arm(peers[id].Fd, false, true, id);
                         var events = readyFirst ? new long[Math.Min(window, 64)] : null;
-                        long polls = 0;
+                        long polls = 0, misses = 0, waits = 0;
                         var timestamps = new long[readyFirst ? end - start : window];
                         var targets = new long[timestamps.Length];
                         var buffer = masks == "buffer" ? new byte[8192] : null;
@@ -234,7 +238,13 @@ static class RefreshLab
                                     }
                                     if (!timed || !timedIdle || id % 1024 != 0)
                                     {
-                                        peers[id].Verify();
+                                        if (probes == 0) peers[id].Verify();
+                                        else
+                                        {
+                                            int failed = peers[id].ProbeAndVerify(probes);
+                                            misses += failed;
+                                            if (failed == probes) waits++;
+                                        }
                                         if (timed)
                                         {
                                             long now = GetTimestamp();
@@ -251,7 +261,7 @@ static class RefreshLab
                         }
 
                         Drive(false);
-                        polls = 0;
+                        polls = misses = waits = 0;
                         if (poller != null && timedIdle)
                             for (int id = start; id < end; id++)
                                 if (id % 1024 == 0) poller.Disarm(peers[id].Fd, false);
@@ -268,6 +278,8 @@ static class RefreshLab
                         lock (histogram)
                         {
                             clientPolls += polls;
+                            emptyReads += misses;
+                            fallbacks += waits;
                             histogram.Merge(h);
                             if (rate > 0) { scheduled.Merge(due!); dispatch.Merge(lag!); }
                         }
@@ -366,7 +378,8 @@ static class RefreshLab
                 rate > 0 ? scheduled.P(990) : null, rate > 0 ? dispatch.P(990) : null,
                 idleMs, ordering, serverDelta?.Voluntary, serverDelta?.Involuntary, clientDelta?.Voluntary, clientDelta?.Involuntary,
                 clientUserSeconds, serverUserSeconds, last?.Stats.Arms - first?.Stats.Arms, last?.Stats.Steals - first?.Stats.Steals,
-                completions, readyFirst ? clientPolls : null, last?.Events - first?.Events, last?.Repeats - first?.Repeats);
+                completions, readyFirst ? clientPolls : null, last?.Events - first?.Events, last?.Repeats - first?.Repeats,
+                probes, emptyReads, fallbacks);
             Console.WriteLine(row);
         }
         finally

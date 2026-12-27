@@ -84,3 +84,4 @@ jobs:
           RILL_WS_COMPLETIONS=ready RILL_WS_ORDER=shuffle dotnet "$app" pressure match-limit 1024 4 1 1 1 3 16 4 buffer 20000 2>artifacts/clock.log
           grep '^CLOCK,server,Rill 0,Send,' artifacts/clock.log
           grep '^CLOCK,client,Generator 0,Receive,' artifacts/clock.log
+          RILL_WS_READ_PROBES=8 RILL_WS_ORDER=shuffle dotnet "$app" pressure match-rill 1024 4 1 1 1 2 16 1 buffer 20000

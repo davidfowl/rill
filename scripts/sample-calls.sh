@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build separately so regular benchmarks have no probes or timing branches.
 set -euo pipefail
+unset RILL_WS_READ_PROBES
 cd "$(dirname "$0")/.."
 out=${RESULTS:-artifacts/calls}
 mkdir -p "$out"

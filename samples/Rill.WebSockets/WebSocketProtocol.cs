@@ -10,12 +10,14 @@ internal readonly struct WebSocketProtocol : IProtocol<RealtimeState>
 {
     public static void OnOpen(ref ConnectionContext c, ref RealtimeState state)
     {
-        state = new RealtimeState();
+        state = default;
         if (ProtocolDriver.Timed) ProtocolDriver.Reset(ref c);
     }
 
     public static void OnRead(ref ConnectionContext c, ref RealtimeState state, ReadOnlySpan<byte> input) =>
-        ProtocolDriver.Apply(ref c, state.Parse(input));
+        ProtocolDriver.Apply(ref c, state.Parse(input, borrowUpgrade: true));
+
+    public static void OnWritable(ref ConnectionContext c, ref RealtimeState state) => state.Written();
 
     public static void OnTimer(ref ConnectionContext c, ref RealtimeState state, int id) => c.Abort();
 }
@@ -24,11 +26,21 @@ internal readonly struct WebSocketProtocol : IProtocol<RealtimeState>
 // sequence and signed delta. Responses carry sequence and accumulated state.
 internal struct RealtimeState
 {
-    public RealtimeState() { }
-    byte[] reply = new byte[18];
-    bool upgraded;
+    // One spare per worker. A short write keeps the array in the connection
+    // until the full response drains. Closing early drops the outstanding array.
+    [ThreadStatic] static byte[]? spare;
+    byte[]? reply;
+    bool sendingUpgrade;
     long sequence, total;
-    // Parse the upgrade in-place. The one output array survives a partial send.
+
+    internal void Written()
+    {
+        if (!sendingUpgrade) return;
+        spare ??= reply;
+        reply = new byte[18];
+        sendingUpgrade = false;
+    }
+
     static ReadOnlySpan<byte> Header(ReadOnlySpan<byte> lines, ReadOnlySpan<byte> name)
     {
         while (!lines.IsEmpty)
@@ -56,7 +68,7 @@ internal struct RealtimeState
         return false;
     }
 
-    Reply Upgrade(ReadOnlySpan<byte> input)
+    Reply Upgrade(ReadOnlySpan<byte> input, bool borrowUpgrade)
     {
         int end = input.IndexOf("\r\n\r\n"u8);
         if (end < 0) return Reply.More;
@@ -64,11 +76,12 @@ internal struct RealtimeState
         if (!input[..end].StartsWith(request)) return Reply.Abort;
         var lines = input[request.Length..end];
         var key = Header(lines, "Sec-WebSocket-Key"u8);
+        Span<byte> decoded = stackalloc byte[18];
         if (key.Length != 24 ||
             !Header(lines, "Sec-WebSocket-Version"u8).SequenceEqual("13"u8) ||
             !Ascii.EqualsIgnoreCase(Header(lines, "Upgrade"u8), "websocket"u8) ||
             !WantsUpgrade(Header(lines, "Connection"u8)) ||
-            Base64.DecodeFromUtf8(key, reply, out _, out int written) != OperationStatus.Done || written != 16)
+            Base64.DecodeFromUtf8(key, decoded, out _, out int written) != OperationStatus.Done || written != 16)
             return Reply.Abort;
         Span<byte> material = stackalloc byte[60];
         key.CopyTo(material);
@@ -76,17 +89,23 @@ internal struct RealtimeState
         Span<byte> hash = stackalloc byte[20];
         SHA1.HashData(material, hash);
         ReadOnlySpan<byte> prefix = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "u8;
-        var bytes = new byte[prefix.Length + 28 + 4];
+        var bytes = (borrowUpgrade ? spare : null) ?? new byte[prefix.Length + 28 + 4];
+        if (borrowUpgrade)
+        {
+            spare = null;
+            reply = bytes;
+            sendingUpgrade = true;
+        }
+        else reply = new byte[18]; // The session facade has no write completion callback.
         prefix.CopyTo(bytes);
         Base64.EncodeToUtf8(hash, bytes.AsSpan(prefix.Length), out _, out _);
         "\r\n\r\n"u8.CopyTo(bytes.AsSpan(bytes.Length - 4));
-        upgraded = true;
         return new(end + 4, bytes);
     }
 
-    internal Reply Parse(ReadOnlySpan<byte> input)
+    internal Reply Parse(ReadOnlySpan<byte> input, bool borrowUpgrade = false)
     {
-        if (!upgraded) return Upgrade(input);
+        if (reply == null) return Upgrade(input, borrowUpgrade);
         if (input.Length < 2) return Reply.More;
         int length = input[1] & 127;
         if ((input[1] & 128) == 0 || length > 125) return Reply.Abort;

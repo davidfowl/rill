@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Pin server and generator separately. Choose lists for the host's topology.
 set -euo pipefail
+unset RILL_WS_READ_PROBES
 cd "$(dirname "$0")/.."
 app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
 out=${RESULTS:-artifacts/readiness}

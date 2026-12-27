@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build with scripts/build-matched.sh first. Run one server at a time.
 set -euo pipefail
+unset RILL_WS_READ_PROBES
 cd "$(dirname "$0")/.."
 app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
 out=${RESULTS:-artifacts/matched}
@@ -12,7 +13,7 @@ unset RILL_SERVER_CPUS RILL_WS_COMPLETIONS
 read -ra peers <<< "${PEERS:-match-rill match-tokio match-cpp}"
 for name in "${peers[@]}"; do
   case "$name" in
-    match-rill|match-aot|match-tokio|match-cpp|match-wheel|match-edge|match-oneshot|match-steal|match-adaptive) ;;
+    match-rill|match-aot|match-aot-small|match-tokio|match-cpp|match-wheel|match-edge|match-oneshot|match-steal|match-adaptive) ;;
     *) echo "Expected a matched server, got $name" >&2; exit 2 ;;
   esac
 done

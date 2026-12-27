@@ -40,7 +40,7 @@ sealed class RuntimePeer : IEndpoint, IDisposable
             if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
             name = name switch
             {
-                "match-wheel" or "match-tokio" or "match-cpp" or "match-aot" => name[6..],
+                "match-wheel" or "match-tokio" or "match-cpp" or "match-aot" or "match-aot-small" => name[6..],
                 _ when Controlled(name) => "rill",
                 _ => throw new ArgumentException("Unknown matched peer")
             };
@@ -53,7 +53,7 @@ sealed class RuntimePeer : IEndpoint, IDisposable
                     "0", name == "shared" ? "65536" : "524288"],
             "kestrel" => ["dotnet", "benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll", work, workers.ToString()],
             "tokio" => [Assets + "/rust/release/" + (matched ? "tokio-matched" : "rill-tokio-peer"), work, workers.ToString(), Assets, idleMs.ToString()],
-            "aot" => [Assets + "/aot/RillAot", work, workers.ToString()],
+            "aot" or "aot-small" or "aot-reference" => [Assets + "/" + name + "/RillAot", work, workers.ToString()],
             "cpp" => [Assets + (matched ? "/cpp-matched" : "/cpp-peer"), work, workers.ToString(), Assets, idleMs.ToString()],
             "tokio-shared" when work == "http" =>
                 [Assets + "/rust/release/rill-tokio-peer", work, workers.ToString(), Assets, "shared"],
@@ -79,7 +79,7 @@ sealed class RuntimePeer : IEndpoint, IDisposable
             RedirectStandardOutput = true
         };
         foreach (var arg in command.AsSpan(1)) start.ArgumentList.Add(arg);
-        if (binary == "dotnet" || name == "aot") ServerRuntime.Configure(start);
+        if (binary == "dotnet" || name is "aot" or "aot-small" or "aot-reference") ServerRuntime.Configure(start);
         start.Environment["RILL_TIMERS"] = name == "wheel" ? "HierarchicalWheel" : "Heap";
         start.Environment["RILL_LIMIT"] = limit.ToString();
         start.Environment["RILL_IDLE_MS"] = idleMs.ToString();
@@ -138,7 +138,13 @@ sealed class RuntimePeer : IEndpoint, IDisposable
     public static void Measure(string name, string work, int workers, int seconds, int warm, int run)
     {
         if (seconds < 1 || warm < 1 || workers < 1 || run < 1) throw new ArgumentOutOfRangeException();
-        using var peer = new RuntimePeer(name, work switch { "idle" => "ws", "mixed" => "http", _ => work }, workers);
+        bool resident = work is "resident" or "resident-timed";
+        int idleMs = work == "resident-timed" ? 300000 : 0;
+        if (resident && name is not ("aot" or "aot-small" or "aot-reference" or "match-aot" or "match-aot-small"
+            or "match-rill" or "match-tokio" or "match-cpp" or "heap" or "wheel"))
+            throw new ArgumentException("This memory control requires a peer with idle deadline support");
+        using var peer = new RuntimePeer(name, resident || work == "idle" ? "ws" : work == "mixed" ? "http" : work,
+            workers, idleMs);
         if (work == "mixed")
         {
             var due = new Histogram();
@@ -154,9 +160,9 @@ sealed class RuntimePeer : IEndpoint, IDisposable
                 bulk.Least, bulk.Most, bulk.After.Rss / MiB));
             return;
         }
-        if (work == "idle")
+        if (work == "idle" || resident)
         {
-            Idle(peer, name, workers, run);
+            Idle(peer, name, workers, run, resident, idleMs);
             return;
         }
         var r = work == "ws" ? Load.State(peer, seconds, warm) : Load.Saturated(peer, work, seconds, warm);
@@ -169,7 +175,7 @@ sealed class RuntimePeer : IEndpoint, IDisposable
             h.P(999), h.Max, h.Missed, r.Before.Rss / MiB, r.After.Rss / MiB, r.After.High / MiB, r.Least, r.Most));
     }
 
-    static void Idle(RuntimePeer peer, string name, int workers, int run)
+    static void Idle(RuntimePeer peer, string name, int workers, int run, bool resident, int idleMs)
     {
         var clients = new List<Peer>();
         try
@@ -188,7 +194,9 @@ sealed class RuntimePeer : IEndpoint, IDisposable
                 Thread.Sleep(500);
                 var point = peer.Sample();
                 if (target == 1) baseline = point.Rss;
-                Console.WriteLine(string.Join(",", name, run, workers, target, point.Rss / MiB, (point.Rss - baseline) / MiB));
+                if (resident)
+                    ResidentMemory.Print(name, run, workers, target, idleMs, peer.Pid, point.Rss);
+                else Console.WriteLine(string.Join(",", name, run, workers, target, point.Rss / MiB, (point.Rss - baseline) / MiB));
             }
             foreach (var client in clients) { client.Update(-1); client.Verify(); client.Goodbye(); }
         }
