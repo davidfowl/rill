@@ -4,7 +4,7 @@
 
 [Linux](#linux) · [macOS](#macos) · [Windows](#windows) · [Method and raw samples](#method-and-raw-samples) · [Scheduler invariants](polling.md)
 
-| Experiment | Current path | Control | What the numbers cover |
+| Experiment | Original path | Control | What the numbers cover |
 |---|---:|---:|---|
 | Windows, scheduler wake with 512 sockets | 15,292 µs | 15.2 µs | Return from WSAPoll versus a posted IOCP packet |
 | macOS, empty queue | 25.21 µs | 0.33 µs | Zero timespec on kevent versus explicit immediate kevent64 |
@@ -17,13 +17,22 @@ These are medians from the [repeat run](https://github.com/davidfowl/rill/action
 
 ### Separate admission from steady-state work
 
-[Native.Accept](../src/Rill/Native.cs#L107-L118) accepts, sets close-on-exec with fcntl, enables nonblocking I/O with ioctl and disables Nagle. [Go](https://github.com/golang/go/blob/go1.25.0/src/internal/poll/sock_cloexec.go#L14-L22) and [libuv](https://github.com/libuv/libuv/blob/v1.51.0/src/unix/core.c#L559-L584) pass both descriptor flags to accept4. [.NET](https://github.com/dotnet/runtime/blob/v10.0.0/src/native/libs/System.Native/pal_networking.c#L1716-L1733) uses the atomic close-on-exec flag where available. Setting that flag after accept leaves an interval in which a concurrent fork and exec can inherit the file descriptor.
+[Rill on Linux](../src/Rill/Native.cs) now creates the listener with `SOCK_NONBLOCK | SOCK_CLOEXEC` and passes those flags to `accept4` for every accepted stream. Linux does not inherit the listener's nonblocking mode on accept. Atomic setup avoids two system calls per stream and closes the interval in which a concurrent exec could inherit the descriptor. Rill still sets `TCP_NODELAY` separately. [Go](https://github.com/golang/go/blob/go1.25.0/src/internal/poll/sock_cloexec.go#L14-L22) and [libuv](https://github.com/libuv/libuv/blob/v1.51.0/src/unix/core.c#L559-L584) pass both descriptor flags to accept4. [.NET](https://github.com/dotnet/runtime/blob/v10.0.0/src/native/libs/System.Native/pal_networking.c#L1716-L1733) uses the atomic close-on-exec flag where available.
 
 The [control](../benchmarks/Rill.Benchmarks/PollerStudy.Unix.cs) kept TCP_NODELAY in both paths and checked all three properties after every batch. The median in the initial run fell from 1.675 to 1.304 µs per socket. The repeat fell from 3.966 to 2.914 µs. This matters for short-lived connections. On the [stateful workload](arm64.md), admission happens before the throughput clock starts.
 
-**A reliability issue is worth fixing alongside admission.** Linux can surface pending network errors from a new connection at accept time. The [Linux manual](https://github.com/mkerrisk/man-pages/blob/man-pages-5.13/man2/accept.2#L183-L205) lists errors to retry. Rill handles would-block, interruption and a few abort cases. Other errors such as EPROTO can escape to [AcceptLoop](../src/Rill/Server.cs#L109-L152), which records a fatal error and stops the server. Descriptor exhaustion can take the same path. These error paths were identified in source and were not injected in the measurement.
+After moving the new path into the library, the [admission run](https://github.com/davidfowl/rill/actions/runs/52187264146) compared it with a benchmark-only copy of the separate setup. Each sample averages 16 queued accepts. Each row gives the median of three run medians, with 128 measured samples per run. The two methods alternate within each run. All three rounds favored atomic setup on both machines.
 
-- Handle failures of the pending connection separately from failure of the listener. Bound retries so persistent faults cannot spin. Report counts by reason.
+| Linux host | Separate setup µs | Library µs | Reduction |
+|---|---:|---:|---:|
+| [x64](../benchmarks/results/pollers/admission/x64/summary.md) | 3.774 | 3.011 | 20.2% |
+| [Arm64](../benchmarks/results/pollers/admission/arm64/summary.md) | 2.217 | 1.635 | 26.3% |
+
+Linux can surface pending network errors from a new connection at accept time. [AcceptLoop](../src/Rill/Server.cs) rearms the listener on would-block, interruption, aborted or reset connections and the pending network errors in the [Linux manual](https://github.com/mkerrisk/man-pages/blob/man-pages-5.13/man2/accept.2#L183-L205). The [tests](../tests/Rill.Tests/InlineTests.cs) check the flags, exercise an empty listener and test the error classification directly. They do not inject every kernel fault. Descriptor exhaustion still stops the server.
+
+Further work on overload handling remains.
+
+- Count failed admissions by reason and bound the rate of repeated retries.
 - For EMFILE or ENFILE, keep current sessions alive and back off acceptance. [nginx](https://github.com/nginx/nginx/blob/release-1.28.0/src/event/ngx_event_accept.c#L112-L130) disables admission and can schedule a retry. [libuv](https://github.com/libuv/libuv/blob/v1.51.0/src/unix/stream.c#L473-L497) documents why a spare descriptor alone is unreliable in a multithreaded process.
 - Test with a low descriptor limit in a child process. Verify that established sessions and timers keep progressing, the accept thread stays bounded and new connections succeed after descriptors return.
 
