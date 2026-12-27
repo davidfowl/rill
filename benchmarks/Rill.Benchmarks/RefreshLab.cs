@@ -15,8 +15,8 @@ static class RefreshLab
     internal static void Pressure(string[] args)
     {
         if (args is [_, "header"]) { Console.WriteLine(Header + Extra); return; }
-        if (args.Length is not (11 or 12) && !(args.Length == 13 && args[12] is "eager" or "pooled" or "batch" or "sleep"))
-            throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s [eager|pooled|batch|sleep]]");
+        if (args.Length is not (11 or 12) && !(args.Length == 13 && args[12] is "eager" or "pooled" or "batch" or "sleep" or "pooled-batch"))
+            throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s [eager|pooled|batch|sleep|pooled-batch]]");
         int N(int i) => int.Parse(args[i]);
         Run(args[1], N(2), N(3), N(4), N(5), N(6), N(7), N(8), N(9), args[10], args.Length >= 12 ? N(11) : 0, true,
             args[0] == "pressure-shards", args.Length == 13 ? args[12] : "fixed");
@@ -123,8 +123,8 @@ static class RefreshLab
         int workers = 2, int senders = 2, int window = 64, int refill = 64, string masks = "single",
         int rate = 0, bool details = false, bool shards = false, string pacing = "fixed")
     {
-        bool eager = pacing == "eager", pooled = pacing == "pooled";
-        bool batch = pacing is "batch" or "sleep", sleep = pacing == "sleep";
+        bool eager = pacing == "eager", pooled = pacing is "pooled" or "pooled-batch";
+        bool batch = pacing is "batch" or "sleep" or "pooled-batch", sleep = pacing == "sleep";
         int idleMs = details && Environment.GetEnvironmentVariable("RILL_WS_IDLE_MS") is { } idle ? int.Parse(idle) : 3000;
         string ordering = details ? Environment.GetEnvironmentVariable("RILL_WS_ORDER") ?? "linear" : "linear";
         if (idleMs is not (0 or 3000) || ordering is not ("linear" or "shuffle" or "paired")) throw new ArgumentException();
@@ -137,8 +137,8 @@ static class RefreshLab
             throw new ArgumentException("Read probes require Linux FIFO mode and a limit from 0 through 256");
         if (eager && (!OperatingSystem.IsLinux() || readyFirst || rate <= 0 || probes != 0))
             throw new ArgumentException("Eager pacing requires a positive rate, Linux FIFO mode and no read retries");
-        if (batch && (readyFirst || rate <= 0 || probes != 0 || window != refill))
-            throw new ArgumentException("Batched pacing requires a positive rate, FIFO, full refills and no read retries");
+        if (batch && (readyFirst || rate <= 0 || probes != 0))
+            throw new ArgumentException("Batched pacing requires a positive rate, FIFO and no read retries");
         if (sleep && (!OperatingSystem.IsLinux() || !Environment.Is64BitProcess || Frequency != 1_000_000_000))
             throw new PlatformNotSupportedException("Sleep pacing requires 64-bit Linux with a nanosecond clock");
         if (pooled && (readyFirst || rate <= 0 || probes != 0))
@@ -247,11 +247,18 @@ static class RefreshLab
                                 if (paced ? ordinal >= limit : GetTimestamp() >= stop) break;
                                 if (paced && batch)
                                 {
-                                    // Silent slots take up space, never arrival ordinals.
-                                    int size = timedIdle ? ArrivalBatch.ActiveSlots(start, end, offset, window) : window;
+                                    // Refill only the free tail of the window. Older replies
+                                    // stay in flight. Silent slots take space but no ordinal.
+                                    int free = window - pending;
+                                    int size = timedIdle ? ArrivalBatch.ActiveSlots(start, end, offset, free) : free;
                                     if (size > 0)
                                     {
-                                        long last = ArrivalBatch.Last(ordinal, limit, senders, size);
+                                        if (pooled)
+                                        {
+                                            ordinal = ArrivalBatch.Claim(ref nextArrival, size);
+                                            if (ordinal >= limit) break;
+                                        }
+                                        long last = ArrivalBatch.Last(ordinal, limit, pooled ? 1 : senders, size);
                                         trace.Enter(Phase.Pace, GetTimestamp());
                                         ArrivalBatch.Wait(startTime + (long)(((Int128)last * Frequency) / rate), sleep);
                                         trace.Enter(Phase.Other, GetTimestamp());
@@ -263,7 +270,7 @@ static class RefreshLab
                                     // global arrival before encoding. Keep its own socket order.
                                     // Skip silent sockets without claiming an arrival or moving
                                     // the FIFO cursor beyond the last outstanding request.
-                                    if (paced && pooled && (!timedIdle || offset % 1024 != 0))
+                                    if (paced && pooled && !batch && (!timedIdle || offset % 1024 != 0))
                                     {
                                         ordinal = Interlocked.Increment(ref nextArrival);
                                         if (ordinal >= limit) break;
@@ -294,6 +301,7 @@ static class RefreshLab
                                                 while (GetTimestamp() < target) Thread.SpinWait(1);
                                             }
                                             if (!pooled) ordinal += senders;
+                                            else if (batch) ordinal++;
                                         }
                                         timestamps[slot] = GetTimestamp();
                                         trace.Dispatch(timestamps[slot], targets[slot]);

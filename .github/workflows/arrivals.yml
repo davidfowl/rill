@@ -1,0 +1,56 @@
+name: WebSocket arrival schedules
+
+on:
+  push:
+    branches: [perf/ws-client-capacity]
+    paths: ['scripts/compare-arrivals.sh']
+  workflow_dispatch:
+    inputs:
+      runner:
+        type: choice
+        options: [ubuntu-24.04-arm, ubuntu-latest]
+        default: ubuntu-24.04-arm
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ${{ inputs.runner || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build and verify six matched transports
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-dev libfmt-dev libssl-dev libuv1-dev nettle-dev
+          MATCH_HANDSHAKE=nettle MATCH_SHARED=1 bash scripts/build-matched.sh
+          rid=linux-x64
+          if [[ $(uname -m) == aarch64 ]]; then rid=linux-arm64; fi
+          dotnet publish benchmarks/peers/RillAot -c Release -r "$rid" -m:1 \
+            -p:CppCompilerAndLinker=gcc -p:UseSharedCompilation=false -p:OptimizationPreference=Speed \
+            -p:DefineConstants=RILL_REUSE_OUTPUT --artifacts-path "$PWD/artifacts/aot-build" -o artifacts/peers/aot-speed
+          RILL_AOT_FINISH_BATCH=1 RILL_TIMERS=HierarchicalWheel node tests/matched.mjs --shared --aot-speed
+      - name: Measure fixed and pooled arrivals on disjoint CPUs
+        run: bash scripts/compare-arrivals.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arrivals
+          path: |
+            artifacts/arrivals/manifest.txt
+            artifacts/arrivals/pressure.csv
+            artifacts/arrivals/summary.md
+          if-no-files-found: warn

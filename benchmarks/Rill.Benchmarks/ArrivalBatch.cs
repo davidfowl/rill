@@ -1,8 +1,8 @@
 using System.Runtime.InteropServices;
 using static System.Diagnostics.Stopwatch;
 
-// Client-only pacing control. With full FIFO refills, release the group when
-// its LAST arrival is due. Every update keeps its individual target and cost.
+// Client-only pacing control. Release each FIFO refill when its last arrival
+// is due. Every update keeps its individual target and cost.
 internal static class ArrivalBatch
 {
     internal static int ActiveSlots(int start, int end, int offset, int window)
@@ -17,6 +17,11 @@ internal static class ArrivalBatch
 
     internal static long Last(long ordinal, long limit, int stride, int capacity) =>
         ordinal + Math.Min((limit - ordinal - 1) / stride, capacity - 1) * stride;
+
+    // lastClaimed starts at -1. Claim actual sends only. The caller stops
+    // at limit even when the final reservation extends beyond it.
+    internal static long Claim(ref long lastClaimed, int size) =>
+        Interlocked.Add(ref lastClaimed, size) - size + 1;
 
     [StructLayout(LayoutKind.Sequential)]
     readonly struct Timespec(long seconds, long nanoseconds)

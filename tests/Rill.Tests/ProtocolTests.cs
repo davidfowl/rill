@@ -128,7 +128,7 @@ static class ProtocolTests
         }
     }
 
-    sealed class Fault(int mode) : IProtocol
+    sealed class Fault(int mode, ManualResetEventSlim armed) : IProtocol
     {
         public int Closed;
         public void OnOpen(ref ConnectionContext c)
@@ -138,7 +138,11 @@ static class ProtocolTests
             if (mode == 2) c.Write(new byte[9]);
             if (mode == 3) c.Write(new byte[1]);
             if (mode == 5) c.Close();
-            if (mode == 6) c.ScheduleAfter(TimeSpan.FromMinutes(1), 0);
+            if (mode == 6)
+            {
+                c.ScheduleAfter(TimeSpan.FromMinutes(1), 0);
+                armed.Set();
+            }
         }
         public void OnRead(ref ConnectionContext c, ReadOnlySpan<byte> input) => c.Consume(input.Length + 1);
         public void OnWritable(ref ConnectionContext c) => throw new Exception("Writable");
@@ -270,9 +274,10 @@ static class ProtocolTests
 
         int next = 0;
         var faults = new List<Fault>();
+        using var armed = new ManualResetEventSlim();
         using var isolated = Server.StartProtocol(() =>
         {
-            var f = new Fault(next++);
+            var f = new Fault(next++, armed);
             faults.Add(f);
             return f;
         }, new() { ConnectionTimers = index, MaxResponseBytes = 8, Workers = 1 });
@@ -282,10 +287,12 @@ static class ProtocolTests
             if (i == 3) p.Expect([0]);
             if (i == 4) p.Send([0]);
             ExpectEof(p);
-            Wait(() => isolated.Stats.Faults == i + 1);
+            Wait(() => isolated.Stats.Faults == i + 1 && isolated.Stats.Active == 0);
         }
         using var last = new Peer(isolated.Port);
-        Wait(() => isolated.Stats.Active == 1);
+        // EOF can reach the previous client before its slot is retired.
+        // Wait for this connection's OnOpen to install its shutdown timer.
+        Check(armed.Wait(5000) && isolated.Stats.Active == 1, "Shutdown timer was not installed");
         isolated.Dispose();
         ExpectEof(last);
         Check(isolated.Failure == null && faults.Count == 7 && faults.All(f => f.Closed == 1), "Shutdown");

@@ -257,6 +257,23 @@ static class Tests
 
     static void TestArrivalBatch()
     {
+        const int limit = 80012;
+        var sent = new int[limit];
+        long lastClaimed = -1;
+        Parallel.For(0, 3, lane =>
+        {
+            int size = 17;
+            while (true)
+            {
+                long start = ArrivalBatch.Claim(ref lastClaimed, size);
+                if (start >= limit) break;
+                long last = ArrivalBatch.Last(start, limit, 1, size);
+                for (long i = start; i <= last; i++) Interlocked.Increment(ref sent[i]);
+                size = 7 - lane;
+            }
+        });
+        Require(sent.All(n => n == 1), "Pooled batch skipped or repeated an arrival");
+
         foreach (var (start, end) in new[] { (0, 1024), (1011, 1035), (1024, 4096), (4090, 8199) })
         foreach (int width in new[] { 1, 12, end - start })
         {
