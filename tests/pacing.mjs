@@ -60,3 +60,20 @@ for (const pacing of ['batch','sleep','pooled-batch']) for (const refill of ['17
   assert.ok(+b.scheduled_p99_us>=Math.max(+b.dispatch_p99_us,+b.p99_us))
   console.log('Verified '+b.updates+' '+pacing+' arrivals with refill '+refill+' through silent slots and partial final groups')
 }
+
+// Exercise both the smallest legal FIFO and a non-integral number of
+// refills. The final partial group can wrap past a silent position.
+for (const window of [14,31]) {
+  const row = pressure('match-rill','1024','4','1','4','2','3',String(window),'7','buffer','20003','pooled-elastic')
+  assert.equal(row.length,keys.length)
+  const b = Object.fromEntries(keys.map((k,i)=>[k,row[i]]))
+  assert.equal(b.pacing,'pooled-elastic')
+  assert.equal(+b.updates,80012)
+  assert.ok(+b.expired===1 && +b.least>0)
+  assert.ok(+b.early_reads>0 && +b.early_reads<=+b.updates)
+  assert.ok(+b.fallbacks>=0 && +b.fallbacks<=+b.early_empty)
+  assert.ok(+b.dispatch_by_end>=+b.verified_by_end && +b.dispatch_by_end- +b.verified_by_end<=3*window)
+  assert.ok(+b.dispatch_miss_500us<=+b.scheduled_miss_500us)
+  assert.ok(+b.scheduled_p99_us>=Math.max(+b.dispatch_p99_us,+b.p99_us))
+  console.log('Verified '+b.updates+' elastic arrivals with a hard cap of '+window)
+}

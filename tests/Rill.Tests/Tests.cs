@@ -60,6 +60,7 @@ static class Tests
         TestReadiness();
         TestSenderOrder();
         TestArrivalBatch();
+        if (OperatingSystem.IsLinux()) TestShortReply();
         if (OperatingSystem.IsLinux()) TestPlacementList();
         if (OperatingSystem.IsLinux()) TestReadyBurst();
         TimerTests.Test();
@@ -253,6 +254,33 @@ static class Tests
             }
         }
         finally { Environment.SetEnvironmentVariable(variable, prior); }
+    }
+
+    sealed class Fragment : ISession
+    {
+        int step;
+        public Reply Receive(ReadOnlySpan<byte> input)
+        {
+            if (input.IsEmpty) return Reply.More;
+            return new(1, ++step % 2 == 1 ? new byte[] { 0x82, 16, 0 } : new byte[15]);
+        }
+    }
+
+    static void TestShortReply()
+    {
+        using var server = new Server(() => new Fragment(), new() { Workers = 1 });
+        using var p = new Peer(server.Port);
+        var data = new byte[18];
+        int n = 0;
+        foreach (bool probe in new[] { true, false })
+        {
+            p.Send([1]);
+            Wait(() => !p.VerifyHead(data, ref n, true) && n == 3);
+            Require(!p.VerifyHead(data, ref n, true) && n == 3, "Partial head lost on EAGAIN");
+            p.Send([2]);
+            Wait(() => p.VerifyHead(data, ref n, probe));
+            Require(n == 0, "Partial head was not cleared");
+        }
     }
 
     static void TestArrivalBatch()

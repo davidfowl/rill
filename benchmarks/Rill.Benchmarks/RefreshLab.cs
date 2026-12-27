@@ -15,8 +15,8 @@ static class RefreshLab
     internal static void Pressure(string[] args)
     {
         if (args is [_, "header"]) { Console.WriteLine(Header + Extra); return; }
-        if (args.Length is not (11 or 12) && !(args.Length == 13 && args[12] is "eager" or "pooled" or "batch" or "sleep" or "pooled-batch"))
-            throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s [eager|pooled|batch|sleep|pooled-batch]]");
+        if (args.Length is not (11 or 12) && !(args.Length == 13 && args[12] is "eager" or "pooled" or "batch" or "sleep" or "pooled-batch" or "pooled-elastic"))
+            throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s [eager|pooled|batch|sleep|pooled-batch|pooled-elastic]]");
         int N(int i) => int.Parse(args[i]);
         Run(args[1], N(2), N(3), N(4), N(5), N(6), N(7), N(8), N(9), args[10], args.Length >= 12 ? N(11) : 0, true,
             args[0] == "pressure-shards", args.Length == 13 ? args[12] : "fixed");
@@ -123,8 +123,9 @@ static class RefreshLab
         int workers = 2, int senders = 2, int window = 64, int refill = 64, string masks = "single",
         int rate = 0, bool details = false, bool shards = false, string pacing = "fixed")
     {
-        bool eager = pacing == "eager", pooled = pacing is "pooled" or "pooled-batch";
-        bool batch = pacing is "batch" or "sleep" or "pooled-batch", sleep = pacing == "sleep";
+        bool elastic = pacing == "pooled-elastic";
+        bool eager = pacing == "eager", pooled = elastic || pacing is "pooled" or "pooled-batch";
+        bool batch = elastic || pacing is "batch" or "sleep" or "pooled-batch", sleep = pacing == "sleep";
         int idleMs = details && Environment.GetEnvironmentVariable("RILL_WS_IDLE_MS") is { } idle ? int.Parse(idle) : 3000;
         string ordering = details ? Environment.GetEnvironmentVariable("RILL_WS_ORDER") ?? "linear" : "linear";
         if (idleMs is not (0 or 3000) || ordering is not ("linear" or "shuffle" or "paired")) throw new ArgumentException();
@@ -139,13 +140,15 @@ static class RefreshLab
             throw new ArgumentException("Eager pacing requires a positive rate, Linux FIFO mode and no read retries");
         if (batch && (readyFirst || rate <= 0 || probes != 0))
             throw new ArgumentException("Batched pacing requires a positive rate, FIFO and no read retries");
+        if (elastic && (!OperatingSystem.IsLinux() || refill > window / 2))
+            throw new ArgumentException("Elastic pacing requires Linux and room for at least two refills");
         if (sleep && (!OperatingSystem.IsLinux() || !Environment.Is64BitProcess || Frequency != 1_000_000_000))
             throw new PlatformNotSupportedException("Sleep pacing requires 64-bit Linux with a nanosecond clock");
         if (pooled && (readyFirst || rate <= 0 || probes != 0))
             throw new ArgumentException("Pooled pacing requires a positive rate, FIFO and no read retries");
 #if RILL_SENDER_TRACE
-        if (readyFirst || eager || pooled || probes != 0 || rate <= 0)
-            throw new ArgumentException("Trace a paced, fixed-order FIFO run without read probes");
+        if (readyFirst || eager || probes != 0 || rate <= 0)
+            throw new ArgumentException("Trace a paced FIFO run without read retries");
 #endif
         long emptyReads = 0, fallbacks = 0;
         long nextArrival = -1;
@@ -231,7 +234,13 @@ static class RefreshLab
                         var buffer = masks == "buffer" ? new byte[8192] : null;
                         int maskPosition = 8192;
                         int offset = start;
+                        var reply = elastic ? new byte[18] : null;
+                        int received = 0;
                         SenderTrace trace = default;
+#if RILL_SENDER_WAITS
+                        using var gaps = new SenderGaps();
+                        trace.Gaps = gaps;
+#endif
 
                         void Drive(bool timed)
                         {
@@ -245,11 +254,14 @@ static class RefreshLab
                             while (true)
                             {
                                 if (paced ? ordinal >= limit : GetTimestamp() >= stop) break;
+                                // Elastic FIFO keeps one group pending after verification.
+                                // If its oldest reply is missing, it can borrow extra slots.
+                                int fillTo = elastic ? Math.Max(pending, refill) + refill : window;
                                 if (paced && batch)
                                 {
                                     // Refill only the free tail of the window. Older replies
                                     // stay in flight. Silent slots take space but no ordinal.
-                                    int free = window - pending;
+                                    int free = fillTo - pending;
                                     int size = timedIdle ? ArrivalBatch.ActiveSlots(start, end, offset, free) : free;
                                     if (size > 0)
                                     {
@@ -264,7 +276,7 @@ static class RefreshLab
                                         trace.Enter(Phase.Other, GetTimestamp());
                                     }
                                 }
-                                while (pending < window && (!paced || ordinal < limit))
+                                while (pending < fillTo && (!paced || ordinal < limit))
                                 {
                                     // In pooled mode the next available sender claims the next
                                     // global arrival before encoding. Keep its own socket order.
@@ -327,7 +339,18 @@ static class RefreshLab
                                     if (++write == window) write = 0;
                                     pending++;
                                 }
-                                Drain(Math.Min(refill, pending));
+                                if (elastic)
+                                {
+                                    // Never reissue on a socket before checking its reply.
+                                    // Stop on EAGAIN. At the cap block only for enough room
+                                    // to send one group, even if the FIFO wraps.
+                                    if (pending > refill && !Drain(pending - refill, true) && pending > window - refill)
+                                    {
+                                        if (timed) waits++;
+                                        Drain(pending - (window - refill));
+                                    }
+                                }
+                                else Drain(Math.Min(refill, pending));
                             }
                             Drain(pending);
 
@@ -365,9 +388,15 @@ static class RefreshLab
                                         trace.Enter(Phase.Verify, GetTimestamp());
                                         if (probe)
                                         {
-                                            if (!peers[id].TryVerify()) { empty++; return false; }
-                                            hits++;
+                                            if (!(elastic ? peers[id].VerifyHead(reply, ref received, true) : peers[id].TryVerify()))
+                                            {
+                                                trace.Enter(Phase.Other, GetTimestamp());
+                                                if (timed) empty++;
+                                                return false;
+                                            }
+                                            if (timed) hits++;
                                         }
+                                        else if (received != 0) peers[id].VerifyHead(reply, ref received, false);
                                         else if (probes == 0) peers[id].Verify();
                                         else
                                         {

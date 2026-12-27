@@ -17,6 +17,9 @@ internal struct SenderTrace
     Sample[]? samples;
     long previous, longestGap, streak;
     Phase phase, longestPhase, onset;
+#if RILL_SENDER_WAITS
+    internal SenderGaps Gaps;
+#endif
 
     [Conditional("RILL_SENDER_TRACE")]
     internal void Prepare()
@@ -26,6 +29,9 @@ internal struct SenderTrace
         Array.Clear(samples);
         phase = Phase.Start;
         longestGap = streak = 0;
+#if RILL_SENDER_WAITS
+        Gaps.Reset();
+#endif
     }
 
     [Conditional("RILL_SENDER_TRACE")]
@@ -39,6 +45,9 @@ internal struct SenderTrace
     internal void Enter(Phase next, long now)
     {
         long elapsed = now - previous;
+#if RILL_SENDER_WAITS
+        Gaps.Observe(phase, now, elapsed);
+#endif
         ref var s = ref samples![(int)phase];
         s.Ticks += elapsed;
         s.MaxTicks = Math.Max(s.MaxTicks, elapsed);
@@ -81,6 +90,9 @@ internal struct SenderTrace
     [Conditional("RILL_SENDER_TRACE")]
     internal readonly void Report(int lane)
     {
+#if RILL_SENDER_WAITS
+        Gaps.Report(lane);
+#endif
         for (int i = 0; i < samples!.Length; i++)
         {
             var s = samples[i];

@@ -91,6 +91,25 @@ internal sealed class Peer(int port) : IDisposable
         return limit;
     }
 
+    // The elastic FIFO has exactly one head. Save a short read in the
+    // sender's buffer until a later probe, forced drain or final drain.
+    internal bool VerifyHead(Span<byte> response, ref int received, bool probe)
+    {
+        if (probe)
+        {
+            const int DontWait = 0x40; // Linux MSG_DONTWAIT
+            int n = Native.Read(Fd, response[received..], DontWait);
+            if (n < 0 && Native.Again(Native.Error)) return false;
+            if (Native.Check(n) == 0) throw new EndOfStreamException();
+            received += n;
+            if (received < response.Length) return false;
+        }
+        else Read(response[received..]);
+        CheckState(response);
+        received = 0;
+        return true;
+    }
+
     void CheckState(ReadOnlySpan<byte> response)
     {
         if (response[0] != 0x82 || response[1] != 16 || ReadInt64BigEndian(response[2..]) != sequence ||
