@@ -16,6 +16,10 @@ if [[ ${MATCH_SLOTS:-0} == 1 ]]; then
   dotnet publish "${args[@]}" --artifacts-path "$PWD/artifacts/slot-host" -o artifacts/peers/aot-slots \
     -p:OptimizationPreference=Speed -p:DefineConstants=RILL_SLOT_STUDY
 fi
+if [[ ${MATCH_DISPATCH:-0} == 1 ]]; then
+  dotnet publish "${args[@]}" --artifacts-path "$PWD/artifacts/dispatch-host" -o artifacts/peers/aot-dispatch \
+    -p:OptimizationPreference=Speed -p:DefineConstants=RILL_SLOT_STUDY%3BRILL_REUSE_OUTPUT
+fi
 if [[ ${MATCH_REUSE:-0} == 1 ]]; then
   dotnet publish "${args[@]}" --artifacts-path "$PWD/artifacts/reuse-host" -o artifacts/peers/aot-reuse \
     -p:DefineConstants=RILL_REUSE_OUTPUT

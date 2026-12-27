@@ -70,6 +70,8 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         if (Protocols && config.UseIoUring)
             throw new NotSupportedException("Connection protocols require a poller with synchronous disarm.");
 #if RILL_SLOT_STUDY
+        if (Environment.GetEnvironmentVariable("RILL_AOT_FINISH_BATCH") is { } finish)
+            config = config with { FinishReadyBatch = finish == "1" };
         live = new Slots(config.MaxConnections, Environment.GetEnvironmentVariable("RILL_GROUP_SLOTS") == "1" ? config.Workers : 1);
 #else
         live = new Slots(config.MaxConnections);
@@ -186,5 +188,14 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         Native.Close(listener);
         live.CloseAll(this);
         foreach (var shard in shards) { shard.Timers.Stop(); shard.Poll.Dispose(); }
+#if RILL_SLOT_STUDY
+        // Lifetime counters, outside the timed interval. Workers have joined.
+        if (Environment.GetEnvironmentVariable("RILL_AOT_FINISH_BATCH") != null)
+        {
+            var (events, repeats) = ((IServerControl)this).Readiness;
+            var stats = Stats;
+            Console.Error.WriteLine($"READY,{(config.FinishReadyBatch ? 1 : 0)},{stats.Turns},{stats.Polls},{events},{repeats}");
+        }
+#endif
     }
 }

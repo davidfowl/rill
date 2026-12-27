@@ -8,12 +8,14 @@ const read = file => readFileSync(join(root,file),'utf8').trim().split('\n')
 const manifest = read('manifest.txt')
 const first = manifest[0]
 const policy = manifest.find(line=>line.startsWith('policy='))?.slice(7) ?? 'inherited'
-const study = / (timers|codegen|optimized|single|slots|arrivals|storage|lean)=1 /.exec(first)?.[1]
+const study = / (timers|codegen|optimized|single|slots|arrivals|storage|lean|dispatch)=1 /.exec(first)?.[1]
   ?? (first.includes(' cpus=') ? 'shards' : 'idle')
 const arrivals = study==='arrivals'
 const lean = study==='lean'
 const single = lean || arrivals || study==='single'
 const slots = study==='slots'
+const dispatch = study==='dispatch'
+const configurations=['default','home','finish','both','tokio','cpp']
 const storage = study==='storage'
 const shards = ['shards','timers','codegen','optimized'].includes(study)
 const hosts = ['aot-speed-base','aot-speed','aot-speed-reuse']
@@ -27,6 +29,8 @@ const [title,description,groups,window] = {
     'One listener, four worker and sender pairs, 16 outstanding slots per sender. All builds use speed optimization and wheel timers. The original startup is aot-speed-base. The other two use a lighter startup callback. Only aot-speed-reuse shares drained reply arrays. Launch policy is '+policy+'.',3,16],
   arrivals: ['Fixed and pooled WebSocket arrival schedules',
     'One listener, four worker and sender pairs, 16 outstanding slots per sender, one shared parser. Each sender cycles through its own sockets. Fixed assigns every fourth arrival to the same sender. Pooled assigns each arrival to the next available sender. Launch policy is '+policy+'.',6,16],
+  dispatch: ['WebSocket event loop and connection placement',
+    'Four pinned sender and worker pairs, 16 outstanding slots per sender. All servers use one listener and the same compiled protocol. The four Rill variants share one speed-optimized Native AOT executable with reply reuse and wheel timers. Home groups slots by worker. Finish gives the returned level-triggered batch a turn before polling again. Launch policy is '+policy+'.',6,16],
   slots: ['Connection slot placement',
     'Four worker and sender pairs share CPUs in one server process. Both settings use the same speed-optimized Native AOT binary, wheel timers and 16 outstanding slots per sender. Launch policy is '+policy+'.',2,16],
   lean: ['Optimized WebSocket comparison with reply reuse',
@@ -60,6 +64,10 @@ const rows = lines.map(line=>{
   assert.ok(Number.isSafeInteger(t.server_voluntary) && Number.isSafeInteger(t.client_involuntary))
   if (study==='codegen') assert.equal(t.engine,'match-aot-wheel')
   if (storage) assert.ok(t.engine==='match-aot-speed-wheel' && hosts.includes(t.profile))
+  if (dispatch) {
+    assert.ok(configurations.includes(t.profile) && t.rate===0 && t.window===16)
+    assert.equal(t.engine,['tokio','cpp'].includes(t.profile) ? 'match-'+t.profile : 'match-aot-speed-wheel')
+  }
   if (slots) assert.ok(t.engine==='match-aot-wheel' && [0,1].includes(t.grouped))
   if (single) {
     assert.equal(t.engine,t.profile===(lean ? 'aot-speed-reuse' : 'aot-speed') ? 'match-aot-speed-wheel' : 'match-'+t.profile)
@@ -166,6 +174,38 @@ if (arrivals) {
       last[0].toFixed(2)+'–'+last.at(-1).toFixed(2),last.filter(mb=>mb<7).length+'/'+rounds]))
   }
   out.push('','Each idle sweep uses another fresh server. Linux smaps measures all resident pages after 500 ms at each connection count. Every client verifies an update before measurement and a second one before close.')
+} else if (dispatch) {
+  const [head,...data]=read('lifetime.csv')
+  assert.equal(head,'profile,run,finish,turns,polls,events,repeats')
+  assert.equal(data.length,4*rounds)
+  const counters=new Map()
+  for (const line of data) {
+    const [name,run,finish,turns,polls,events,repeats]=line.split(',')
+    assert.ok(configurations.slice(0,4).includes(name))
+    assert.equal(+finish,Number(['finish','both'].includes(name)))
+    assert.ok([turns,polls,events,repeats].every(n=>Number.isSafeInteger(+n) && +n>=0))
+    assert.ok(+turns>0 && +polls>0 && +events>0 && +events>=+repeats)
+    counters.set(name+'-'+run,{turns:+turns,polls:+polls,events:+events,repeats:+repeats})
+  }
+  assert.equal(counters.size,4*rounds)
+  for (const name of configurations) summarize(name,t=>t.profile===name)
+  out.push('','## Rill readiness counters over the whole process lifetime','',
+    'The counters include admission, warm-up, verification and shutdown. Timed throughput above excludes those phases. Repeats count readiness notifications that found the connection already queued.','',
+    '| Configuration | Turns | Polls per 1,000 turns | Events per poll | Repeats | Repeats / events |',
+    '|---|---:|---:|---:|---:|---:|')
+  for (const name of configurations.slice(0,4)) {
+    const group=rows.filter(t=>t.profile===name).map(t=>{
+      const c=counters.get(name+'-'+t.run)
+      assert.ok(c && c.turns>=t.updates)
+      return c
+    })
+    const median=(get,digits=2)=>{
+      const a=group.map(get).sort((x,y)=>x-y)
+      return ((a[Math.floor((rounds-1)/2)]+a[Math.floor(rounds/2)])/2).toFixed(digits)
+    }
+    out.push(row([name,median(t=>t.turns,0),median(t=>1000*t.polls/t.turns),median(t=>t.events/t.polls),
+      median(t=>t.repeats,0),median(t=>100*t.repeats/t.events,4)+'%']))
+  }
 } else if (slots) {
   summarize('Admission order', t=>t.grouped===0)
   summarize('Grouped by home worker', t=>t.grouped===1)
