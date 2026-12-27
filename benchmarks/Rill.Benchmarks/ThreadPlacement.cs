@@ -23,22 +23,27 @@ internal static unsafe class ThreadPlacement
         return cpus;
     }
 
+    static void Check(int result)
+    {
+        if (result < 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
+    }
+
     internal static void Pin(int cpu)
     {
         if ((uint)cpu >= 64 * Words) throw new ArgumentOutOfRangeException(nameof(cpu));
         ulong* mask = stackalloc ulong[Words];
-        Native.Check(sched_getaffinity(0, Bytes, mask));
+        Check(sched_getaffinity(0, Bytes, mask));
         ulong bit = 1UL << (cpu % 64);
         if ((mask[cpu / 64] & bit) == 0) throw new ArgumentException($"CPU {cpu} outside allowed mask");
         new Span<ulong>(mask, Words).Clear();
         mask[cpu / 64] = bit;
-        Native.Check(sched_setaffinity(0, Bytes, mask));
-        Native.Check(sched_getaffinity(0, Bytes, mask));
+        Check(sched_setaffinity(0, Bytes, mask));
+        Check(sched_getaffinity(0, Bytes, mask));
         for (int i = 0; i < Words; i++)
             if (mask[i] != (i == cpu / 64 ? bit : 0)) throw new IOException("Unexpected CPU assignment");
     }
 
-    internal static void Workers(IServerControl server, int workers)
+    internal static void Workers(Func<long, Action, int, TimerToken> schedule, int workers)
     {
         var cpus = Read("RILL_WS_WORKER_CPUS", workers);
         if (cpus == null) return;
@@ -46,7 +51,7 @@ internal static unsafe class ThreadPlacement
         {
             int cpu = cpus[index];
             var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            server.ScheduleAt(0, () =>
+            schedule(0, () =>
             {
                 try { Pin(cpu); ready.SetResult(); }
                 catch (Exception ex) { ready.SetException(ex); }

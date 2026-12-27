@@ -17,7 +17,9 @@ function csv(dir,file) {
   })
 }
 const samples = process.argv[3] === 'samples'
-const resident = process.argv[3] === 'resident'
+const placed = process.argv[3] === 'placed'
+const resident = placed || process.argv[3] === 'resident'
+const dir = placed ? '.' : 'resident'
 const out = [resident ? '# Resident memory of matched WebSocket hosts' : samples ? '# WebSocket output storage and sample allocations' : '# WebSocket resident memory and client wakeups', '']
 function table(title, columns) {
   out.push('## '+title, '', '| '+columns.join(' | ')+' |', '|---|'+'---:|'.repeat(columns.length-1))
@@ -34,11 +36,17 @@ function group(rows, rounds) {
   }
 }
 
-const [,count,names] = /^rounds=(\d+) peers=(.+)$/.exec(read('resident','manifest.txt')[0])
+const [,count,names] = /^rounds=(\d+) peers=(.+)$/.exec(read(dir,'manifest.txt')[0])
 const peers = names.split(' ')
-const idle = csv('resident','idle')
+const idle = csv(dir,'idle')
 assert.equal(idle.length, 6*peers.length*count)
-assert.ok(idle.every(t=>t.workers===2 && t.rss_KiB > 0 && t.pss_KiB > 0 && t.rss_KiB >= t.private_KiB))
+if (placed) {
+  const cpus = read(dir,'manifest.txt').find(line=>line.startsWith('cpus=')).slice(5).split(',')
+  assert.ok(cpus.length===4 && new Set(cpus).size===4)
+  assert.deepEqual(peers,['match-aot-speed-wheel','match-tokio','match-cpp'])
+  out.push('One listener and four pinned workers per process. Each session completed a handshake and an update before the snapshot, then verified a second update after the last snapshot.','')
+}
+assert.ok(idle.every(t=>t.workers===(placed ? 4 : 2) && t.rss_KiB > 0 && t.pss_KiB > 0 && t.rss_KiB >= t.private_KiB))
 out.push('Linux smaps medians over '+count+' fresh servers per setting. Ranges include all runs. The last column counts runs below 7 MiB at 4,096 sessions. Growth divides each process’s RSS change by 4,095 additional sessions.', '')
 for (const deadline of [0,300000]) {
   table(deadline ? 'Five-minute deadline per connection' : 'No deadline',

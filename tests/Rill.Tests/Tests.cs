@@ -173,6 +173,24 @@ static class Tests
     }
     static void TestSlots()
     {
+#if RILL_SLOT_STUDY
+        foreach (int workers in new[] { 1, 2, 3, 4, 7, 64, 128 })
+        {
+            var pages = new Server<SessionAdapter, SessionAdapter>.Slots(192, workers);
+            var keys = new HashSet<int>();
+            for (int i = 0; i < 192; i++)
+            {
+                int home = i % workers;
+                int key = pages.Add(new Connection(i, home), default);
+                Require(keys.Add(key) && key is >= 1 and <= 192 && pages.At(key).Home == home, "Worker placement");
+                if (workers == 4) Require((key-1)%64/16 == home, "Worker group");
+            }
+            var freed = keys.Where(key => key % 3 == 1).ToArray();
+            foreach (int key in freed) { pages.Remove(key); keys.Remove(key); }
+            foreach (int _ in freed) Require(keys.Add(pages.Add(new Connection(1, 0), default)), "Skewed refill");
+            Require(keys.Count == 192 && pages.Count == 192, "Stranded slot");
+        }
+#endif
         var slots = new Server<SessionAdapter, SessionAdapter>.Slots(128);
         var entry = new Connection(42, 0);
         for (int i = 1; i <= 65; i++) Require(slots.Add(entry, default) == i, "slot index");

@@ -30,7 +30,16 @@ public sealed partial class Server<TProtocol, TState>
         int head = -1, allocated, count;
         uint generation;
         internal int Count => Volatile.Read(ref count);
+#if RILL_SLOT_STUDY
+        readonly int lanes;
+        internal Slots(int capacity, int lanes = 1)
+        {
+            pages = new Page[1 + (capacity - 1) / 64];
+            this.lanes = lanes;
+        }
+#else
         internal Slots(int capacity) => pages = new Page[1 + (capacity - 1) / 64];
+#endif
 
         internal ref Connection At(int key) => ref Entry(key).Transport;
 
@@ -75,8 +84,16 @@ public sealed partial class Server<TProtocol, TState>
                 int group = head;
                 ref var page = ref pages[group];
                 page.Data ??= new Slot[64];
+#if RILL_SLOT_STUDY
+                // Start each home worker at a different offset. Wrap over all
+                // free slots on this page so skew and churn never strand space.
+                int start = lanes > 1 ? value.Home * 64 / lanes : 0;
+                int slot = (start + BitOperations.TrailingZeroCount(BitOperations.RotateRight(page.Free, start))) & 63;
+                page.Free &= ~(1UL << slot);
+#else
                 int slot = BitOperations.TrailingZeroCount(page.Free);
                 page.Free &= page.Free - 1;
+#endif
                 if (page.Free == 0) head = page.Next;
                 ref Slot entry = ref page.Data[slot];
                 entry.Transport = value;

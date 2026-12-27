@@ -4,6 +4,7 @@ All runs used TCP loopback on Linux x64. Compare like trials within a study. The
 
 | Study | Data | How to repeat |
 |---|---|---|
+| One listener and four pinned workers | [Matched peers](locality/single/summary.md) · [Slot layout](locality/slots/summary.md) · [Arrival schedules](locality/arrivals/summary.md) · [Idle memory](locality/resident/summary.md) | [Setup and interpretation](../../docs/single-process.md) |
 | WebSocket Native AOT code generation and optimized comparison | [Generated calls](locality/codegen/calls.csv) · [AOT builds](locality/codegen/summary.md) · [Three runtimes](locality/optimized/summary.md) | [Build profiles and results](../../docs/locality.md#what-changed-in-the-native-aot-code) |
 | WebSocket CPU locality and Linux scheduling | [Worker polls](locality/idle/summary.md) · [Four hosts](locality/shards/summary.md) · [Batch scheduling](locality/batch/summary.md) · [Deadline index](locality/timers/summary.md) | [Placement and policy](../../docs/locality.md) |
 | Rill Native AOT reply buffer ownership | [Resident memory](buffers/summary.md) · [Throughput and CPU](buffers/speed/summary.md) | [Reuse experiment](../../docs/footprint.md#reusing-output-in-the-shared-protocol) |

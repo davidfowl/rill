@@ -2,7 +2,7 @@
 
 **The same server can clear 300K updates/s at saturation and miss a 300K/s arrival schedule.** The client can delay a send before starting its latency clock. In these runs the delay was much larger than the time between sending an update and verifying its reply.
 
-[Optimized comparison](#optimized-comparison-with-sixteen-slots-per-sender) · [Worker and client trials](../benchmarks/results/locality/idle/summary.md) · [Arrival measurement](pacing.md) · [Kernel costs](kernel.md)
+[One listener and four workers](single-process.md) · [Optimized comparison](#optimized-comparison-with-sixteen-slots-per-sender) · [Worker and client trials](../benchmarks/results/locality/idle/summary.md) · [Arrival measurement](pacing.md) · [Kernel costs](kernel.md)
 
 ## Should a worker poll again before sleeping?
 

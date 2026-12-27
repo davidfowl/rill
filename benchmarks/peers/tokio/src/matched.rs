@@ -1,4 +1,7 @@
 // Benchmark adapter. The same shared object parses bytes for all three runtimes.
+#[cfg(target_os = "linux")]
+mod placement;
+
 use std::future::{poll_fn, Future};
 use std::task::Poll;
 use std::{env, fs, io, sync::Arc};
@@ -120,6 +123,12 @@ fn main() -> io::Result<()> {
     };
     assert_eq!(data.len(), size);
     let ms = args[4].parse().unwrap();
+    #[cfg(target_os = "linux")]
+    if work == 2 {
+        if let Ok(cpus) = env::var("RILL_WS_WORKER_CPUS") {
+            return placement::run(&cpus, args[2].parse().unwrap(), work, data, ms);
+        }
+    }
     let rt = Builder::new_multi_thread()
         .worker_threads(args[2].parse().unwrap())
         .enable_io()

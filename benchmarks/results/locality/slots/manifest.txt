@@ -1,0 +1,14 @@
+rounds=4 slots=1 cpus=0,1,2,3
+policy=SCHED_BATCH
+Linux 6.18.64 x86_64 GNU/Linux
+CPU CORE L1d:L1i:L2:L3
+  0    0 0:0:0:0
+  1    1 0:0:0:0
+  2    2 1:1:1:0
+  3    3 1:1:1:0
+  4    4 2:2:2:0
+400000 100000
+10.0.405
+6c1dcd68d8f18f083123d61a6c14efe1a061b18517d6fb80cca242e223e04054  artifacts/peers/librill_wire.so
+370d4cbe4b840d621ba127c90aed2fd386f67328f803a9e37b2a5fad40fa87e5  artifacts/peers/aot-slots/RillAot
+c6a72a64505808823969a8e8016514ab07428d688a8722687cec846e2357ad44  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll

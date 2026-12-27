@@ -78,7 +78,9 @@ jobs:
       - name: Build the Native AOT output reuse control
         run: dotnet publish benchmarks/peers/RillAot -c Release -r linux-x64 --artifacts-path "$PWD/artifacts/reuse-host" -p:DefineConstants=RILL_REUSE_OUTPUT -o artifacts/peers/aot-reuse
       - name: Check fragmentation, pipelining, overlapping replies, state, errors and expiry
-        run: node tests/matched.mjs --aot-reuse
+        run: |
+          node tests/matched.mjs --aot-reuse
+          node tests/matched.mjs --placed --aot-reuse
       - name: Check timed sample worker allocations
         run: |
           app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll

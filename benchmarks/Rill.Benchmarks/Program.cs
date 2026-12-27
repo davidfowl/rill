@@ -78,7 +78,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
             () => new SharedHttpState(shared!)),
         _ => throw new ArgumentException("Unknown RILL_API mode")
     };
-    if (api == "matched" && work == "ws") ThreadPlacement.Workers(server, options.Workers);
+    if (api == "matched" && work == "ws") ThreadPlacement.Workers(server.ScheduleAt, options.Workers);
     Console.WriteLine(server.Port);
     while (Console.ReadLine() is string command)
     {

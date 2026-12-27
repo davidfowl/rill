@@ -8,14 +8,23 @@ const read = file => readFileSync(join(root,file),'utf8').trim().split('\n')
 const manifest = read('manifest.txt')
 const first = manifest[0]
 const policy = manifest.find(line=>line.startsWith('policy='))?.slice(7) ?? 'inherited'
-const shards = first.includes(' cpus=')
-const study = / (timers|codegen|optimized)=1 /.exec(first)?.[1] ?? (shards ? 'shards' : 'idle')
+const arrivals = first.includes(' arrivals=1 ')
+const single = arrivals || first.includes(' single=1 ')
+const slots = first.includes(' slots=1 ')
+const shards = !single && !slots && first.includes(' cpus=')
+const study = / (timers|codegen|optimized|single|slots|arrivals)=1 /.exec(first)?.[1] ?? (shards ? 'shards' : 'idle')
 const [title,description,groups,window] = {
   idle: ['Worker wakeups and CPU placement',
     'The split layout has two senders and two workers on disjoint CPUs, 32 slots per sender. The shared layout pins four workers and four senders to the same four CPUs, eight slots per sender. Probes are extra zero-timeout polls allowed after work.',7,8],
   shards: ['Four independent single-worker WebSocket servers','Each sender has eight outstanding slots.',6,8],
   timers: ['Timer index and sender window','Window sizes are per sender. Both timer indexes use the same Native AOT binary.',4,null],
   codegen: ['Native AOT code generation','Each sender has sixteen slots. Both builds use the hierarchical wheel.',2,16],
+  arrivals: ['Fixed and pooled WebSocket arrival schedules',
+    'One listener, four worker and sender pairs, 16 outstanding slots per sender, one shared parser. Each sender cycles through its own sockets. Fixed assigns every fourth arrival to the same sender. Pooled assigns each arrival to the next available sender. Launch policy is '+policy+'.',6,16],
+  slots: ['Connection slot placement',
+    'Four worker and sender pairs share CPUs in one server process. Both settings use the same speed-optimized Native AOT binary, wheel timers and 16 outstanding slots per sender. Launch policy is '+policy+'.',2,16],
+  single: ['Single-process WebSocket comparison',
+    'Each server uses one listener and four pinned workers. Each worker shares a CPU with one sender. Rill uses speed-optimized Native AOT and the hierarchical wheel. All peers use the same compiled parser. Launch policy is '+policy+'.',6,16],
   optimized: ['WebSocket comparison with sixteen slots per sender',
     'Rill uses the speed-optimized Native AOT host and hierarchical wheel. Each server runs the same compiled wire protocol.',6,16]
 }[study]
@@ -42,12 +51,23 @@ const rows = lines.map(line=>{
   assert.ok(study==='timers' ? [8,16].includes(t.window) : t.window===(split ? 32 : window))
   assert.ok(Number.isSafeInteger(t.server_voluntary) && Number.isSafeInteger(t.client_involuntary))
   if (study==='codegen') assert.equal(t.engine,'match-aot-wheel')
+  if (slots) assert.ok(t.engine==='match-aot-wheel' && [0,1].includes(t.grouped))
+  if (single) {
+    assert.equal(t.engine,t.profile==='aot-speed' ? 'match-aot-speed-wheel' : 'match-'+t.profile)
+    assert.ok(t.window===16 && !t.layout && t.ordering==='paired')
+    if (t.rate) {
+      const a=t.late_dispatch_s, b=t.late_after_dispatch_s
+      assert.ok(Number.isFinite(a) && Number.isFinite(b) && a>=0 && b>=0)
+      assert.ok(a+b+1e-9>=t.scheduled_miss_500us*0.0005 && a+1e-9>=t.dispatch_miss_500us*0.0005)
+      assert.ok(a+b<=t.scheduled_miss_500us*t.seconds)
+    } else assert.ok(t.late_dispatch_s===null && t.late_after_dispatch_s===null)
+  }
   if (study==='optimized') assert.equal(t.engine,t.profile==='aot-speed' ? 'match-aot-wheel' : 'match-'+t.profile)
   assert.ok(Math.abs(1e6*t.cpu_s/t.updates-t.cpu_us_update)<0.001)
-  if (shards) assert.ok(!t.layout && t.ordering==='paired')
+  if (shards || single || slots) assert.ok(!t.layout && t.ordering==='paired')
   else assert.ok(t.engine==='match-rill' && t.polls>0 && t.turns>=t.updates)
   if (t.rate) {
-    assert.ok(t.pacing==='fixed' && t.updates===t.rate*4)
+    assert.ok((t.pacing==='fixed' || (arrivals && t.pacing==='pooled')) && t.updates===t.rate*4)
     for (const key of ['verified_by_end','dispatch_by_end','scheduled_miss_500us','dispatch_miss_500us'])
       assert.ok(Number.isSafeInteger(t[key]) && t[key]>=0, key)
     const outstanding = t.dispatch_by_end - t.verified_by_end
@@ -68,6 +88,12 @@ const out = ['# '+title,'',
 const paced = ['','## Fixed arrival schedule','',
   '| Configuration | Target k/s | Verified in 4 s, k/s | Range | Undispatched at 4 s | Unverified at 4 s | Drain ms | Send p99 µs | Dispatch lag p99 ms | Scheduled p99 ms | Scheduled ≥500 µs | Server µs/update | Client µs/update | Steal % |',
   '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
+const delayed = ['','## Updates at or above 500 µs from scheduled arrival','',
+  '| Configuration | Late updates | Already late at dispatch | Share already late | Mean before dispatch, µs | Mean after dispatch, µs | Share of elapsed time before dispatch |',
+  '|---|---:|---:|---:|---:|---:|---:|']
+const fairness = ['','## Per-session progress and CPU use','',
+  '| Configuration | Fewest updates | Most updates | Fewest / most | Client cores | Server cores | Throttled ms |',
+  '|---|---:|---:|---:|---:|---:|---:|']
 const row = fields=>'| '+fields.join(' | ')+' |'
 function summarize(label,filter,rate=0) {
   const group=rows.filter(t=>t.rate===rate && filter(t))
@@ -82,15 +108,32 @@ function summarize(label,filter,rate=0) {
   const goodput = rate ? t=>t.verified_by_end/4000 : t=>t.updates_s/1000
   const rates=[stat(goodput,1),stat(goodput,1,true)]
   const steal=stat('vm_steal_pct',1)
+  if (single && rate) {
+    fairness.push(row([label,stat('least',0),stat('most',0),stat(t=>100*t.least/t.most)+'%',
+      stat('client_cores'),stat('server_cores'),group.some(t=>t.throttled_ms===null) ? '—' : stat('throttled_ms')]))
+    const ratio = (key,scale)=>stat(t=>t.scheduled_miss_500us ? scale*t[key]/t.scheduled_miss_500us : 0)
+    delayed.push(row([label,stat('scheduled_miss_500us',0),stat('dispatch_miss_500us',0),
+      ratio('dispatch_miss_500us',100)+'%',ratio('late_dispatch_s',1e6),ratio('late_after_dispatch_s',1e6),
+      stat(t=>t.scheduled_miss_500us ? 100*t.late_dispatch_s/(t.late_dispatch_s+t.late_after_dispatch_s) : 0)+'%']))
+  }
   if (rate) paced.push(row([label,rate/1000,...rates,stat(t=>t.updates-t.dispatch_by_end,0),
     stat(t=>t.updates-t.verified_by_end,0),stat(t=>Math.max(0,t.seconds-4)*1000),stat('p99_us',0),
-    stat(t=>t.dispatch_p99_us/1000,3),stat(t=>t.scheduled_p99_us/1000,3),
+    stat(t=>t.dispatch_p99_us/1000,3),stat(t=>t.scheduled_p99_us/1000,3)+
+      (single ? ' ('+stat(t=>t.scheduled_p99_us/1000,3,true)+')' : ''),
     stat(t=>100*t.scheduled_miss_500us/t.updates)+'%',stat('cpu_us_update'),stat('client_us_update'),steal]))
   else out.push(row([label,...rates,stat('p99_us',0),stat('cpu_us_update'),
     stat(t=>1e6*t.server_user_s/t.updates),stat(t=>1e6*(t.cpu_s-t.server_user_s)/t.updates),stat('client_us_update'),stat('rss_after_MiB'),
-    shards ? '—' : stat(t=>t.polls/t.updates),stat(t=>1000*t.server_voluntary/t.updates,0),stat(t=>1000*t.client_involuntary/t.updates,2),steal]))
+    (shards || single || slots) ? '—' : stat(t=>t.polls/t.updates),stat(t=>1000*t.server_voluntary/t.updates,0),stat(t=>1000*t.client_involuntary/t.updates,2),steal]))
 }
-if (study==='optimized') {
+if (arrivals) {
+  out.splice(out.indexOf('## Saturation')-1)
+  for (const profile of ['aot-speed','tokio','cpp'])
+    for (const pacing of ['fixed','pooled'])
+      summarize(profile+' '+pacing,t=>t.profile===profile && t.pacing===pacing,300000)
+} else if (slots) {
+  summarize('Admission order', t=>t.grouped===0)
+  summarize('Grouped by home worker', t=>t.grouped===1)
+} else if (study==='optimized' || single) {
   for (const profile of ['aot-speed','tokio','cpp'])
     for (const rate of [0,300000]) summarize(profile,t=>t.profile===profile,rate)
 } else if (study==='codegen') {
@@ -109,7 +152,12 @@ if (study==='optimized') {
       summarize('Shared, '+order,t=>t.layout==='shared' && t.ordering===order && t.idle_probes===0,rate)
 }
 if (rows.some(t=>t.rate>0)) out.push(...paced,'','Unverified includes undispatched updates and outstanding replies. Send p99 starts before encoding and ends after verification. Scheduled p99 starts at the intended send time. Drain and CPU include any catch-up.')
-out.push('',shards ? 'Server RSS sums all four processes at the end of each trial. Shared mappings count separately for each process.' :
+if (single) out.push('','Parentheses give the full run range for scheduled p99.',...delayed,'',
+  'Both intervals refer to the same late updates. Percentages and per-update means are calculated per trial before taking medians. A trial without misses contributes zero. Time before dispatch includes waiting for earlier responses, scheduling delays and client work. Time after dispatch includes encoding, both TCP paths, server work and client verification.')
+if (single) out.push(...fairness,'',
+  'The ratio compares the least and most active sessions within each paced run. CPU throttling is cgroup-wide and includes other processes in the same group.')
+if (arrivals) out.push('','Steal is the guest-wide fraction from Linux CPU accounting.','')
+else out.push('',shards ? 'Server RSS sums all four processes at the end of each trial. Shared mappings count separately for each process.' :
   'Server RSS is the process snapshot at the end of each trial.','',
   'Switch counts are per thousand verified updates. Steal is the guest-wide fraction from Linux CPU accounting.','')
 writeFileSync(join(root,'summary.md'),out.join('\n'))

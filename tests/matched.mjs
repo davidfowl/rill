@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert'
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -16,6 +16,19 @@ if (process.argv.includes('--aot')) peers.push('aot')
 if (process.argv.includes('--aot-reuse')) peers.push('aot-reuse')
 if (process.argv.includes('--aot-speed')) peers.push('aot-speed')
 if (process.argv.includes('--aot-small')) peers.push('aot-small')
+
+function affinity(path) {
+  return /^Cpus_allowed_list:\s*(.+)$/m.exec(readFileSync(path+'/status','utf8'))[1]
+}
+const placed = process.argv.includes('--placed')
+if (placed) {
+  const cpus = affinity('/proc/self').split(',').flatMap(part => {
+    const [a,b=a] = part.split('-').map(Number)
+    return Array.from({length:b-a+1},(_,i)=>i+a)
+  })
+  assert.ok(cpus.length >= 2, 'Placement tests require two allowed CPUs')
+  process.env.RILL_WS_WORKER_CPUS = cpus.slice(0,2).join(',')
+}
 
 async function serve(peer, work, test) {
   const idle = work === 'ws' ? String(timeout) : '0'
@@ -40,6 +53,16 @@ async function serve(peer, work, test) {
     const [text] = await Promise.race([once(lines, 'line'), exited.then(() => { throw Error('Early exit') })])
     const port = Number(text)
     assert.ok(port > 0)
+    if (work === 'ws' && env.RILL_WS_WORKER_CPUS) {
+      const path = '/proc/'+child.pid+'/task'
+      const masks = new Set()
+      for (const tid of readdirSync(path)) {
+        try { masks.add(affinity(path+'/'+tid)) }
+        catch (e) { if (e.code !== 'ENOENT' && e.code !== 'ESRCH') throw e }
+      }
+      for (const cpu of env.RILL_WS_WORKER_CPUS.split(','))
+        assert.ok(masks.has(cpu), peer+' has no thread pinned to CPU '+cpu)
+    }
     await test(async action => {
       const socket = createConnection({ host: '127.0.0.1', port })
       socket.setNoDelay(true)

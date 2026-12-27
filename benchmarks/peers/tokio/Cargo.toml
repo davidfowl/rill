@@ -12,7 +12,7 @@ sha1 = "0.10"
 libc = "0.2"
 
 [features]
-matched = []
+matched = ["tokio/sync"]
 
 [[bin]]
 name = "tokio-matched"

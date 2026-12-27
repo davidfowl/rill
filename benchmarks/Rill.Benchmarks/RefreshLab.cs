@@ -10,14 +10,15 @@ using static System.Diagnostics.Stopwatch;
 static class RefreshLab
 {
     const string Header = "engine,run,clients,seconds,updates,expired,updates_s,cpu_s,cpu_us_update,p50_us,p99_us,p999_us,max_us,miss_50ms,least,most,rss_before_MiB,rss_after_MiB,allocated_B,gen0";
-    const string Extra = ",workers,senders,window,refill,masks,client_cores,server_cores,client_us_update,turns,polls,blocked,throttled_ms,rate,scheduled_p99_us,dispatch_p99_us,idle_ms,ordering,server_voluntary,server_involuntary,client_voluntary,client_involuntary,client_user_s,server_user_s,arms,steals,completions,client_polls,events,repeat_events,read_probes,empty_reads,fallbacks,pacing,dispatch_by_end,verified_by_end,dispatch_miss_500us,scheduled_miss_500us,early_reads,early_empty,vm_steal_pct";
+    const string Extra = ",workers,senders,window,refill,masks,client_cores,server_cores,client_us_update,turns,polls,blocked,throttled_ms,rate,scheduled_p99_us,dispatch_p99_us,idle_ms,ordering,server_voluntary,server_involuntary,client_voluntary,client_involuntary,client_user_s,server_user_s,arms,steals,completions,client_polls,events,repeat_events,read_probes,empty_reads,fallbacks,pacing,dispatch_by_end,verified_by_end,dispatch_miss_500us,scheduled_miss_500us,early_reads,early_empty,vm_steal_pct,late_dispatch_s,late_after_dispatch_s";
     internal static void Pressure(string[] args)
     {
         if (args is [_, "header"]) { Console.WriteLine(Header + Extra); return; }
-        if (args.Length is not (11 or 12) && !(args.Length == 13 && args[12] == "eager"))
-            throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s [eager]]");
+        if (args.Length is not (11 or 12) && !(args.Length == 13 && args[12] is "eager" or "pooled"))
+            throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s [eager|pooled]]");
         int N(int i) => int.Parse(args[i]);
-        Run(args[1], N(2), N(3), N(4), N(5), N(6), N(7), N(8), N(9), args[10], args.Length >= 12 ? N(11) : 0, true, args.Length == 13, args[0] == "pressure-shards");
+        Run(args[1], N(2), N(3), N(4), N(5), N(6), N(7), N(8), N(9), args[10], args.Length >= 12 ? N(11) : 0, true,
+            args.Length == 13 && args[12] == "eager", args[0] == "pressure-shards", args.Length == 13 && args[12] == "pooled");
     }
 
     // Sample outside the timed interval. Counts include all threads alive
@@ -119,7 +120,7 @@ static class RefreshLab
 
     internal static void Run(string engine, int clients, int seconds, int warm, int run,
         int workers = 2, int senders = 2, int window = 64, int refill = 64, string masks = "single",
-        int rate = 0, bool details = false, bool eager = false, bool shards = false)
+        int rate = 0, bool details = false, bool eager = false, bool shards = false, bool pooled = false)
     {
         int idleMs = details && Environment.GetEnvironmentVariable("RILL_WS_IDLE_MS") is { } idle ? int.Parse(idle) : 3000;
         string ordering = details ? Environment.GetEnvironmentVariable("RILL_WS_ORDER") ?? "linear" : "linear";
@@ -133,8 +134,13 @@ static class RefreshLab
             throw new ArgumentException("Read probes require Linux FIFO mode and a limit from 0 through 256");
         if (eager && (!OperatingSystem.IsLinux() || readyFirst || rate <= 0 || probes != 0))
             throw new ArgumentException("Eager pacing requires a positive rate, Linux FIFO mode and no read retries");
+        if (pooled && (eager || readyFirst || rate <= 0 || probes != 0))
+            throw new ArgumentException("Pooled pacing requires a positive rate, FIFO and no read retries");
         long emptyReads = 0, fallbacks = 0;
+        long nextArrival = -1;
         long dispatched = 0, verified = 0, earlyReads = 0, earlyEmpty = 0;
+        long lateDispatch = 0, lateAfter = 0, lateCount = 0;
+        long halfMillisecond = (Frequency + 1999) / 2000;
         bool timedIdle = idleMs != 0;
         if (clients is < 1024 or > 1048576 || clients % 1024 != 0 || seconds < 4 || warm < 1 ||
             senders is < 1 or > 128 || workers is < 1 or > 128 ||
@@ -145,10 +151,10 @@ static class RefreshLab
             throw new ArgumentException("Paired order requires one sender per worker and equal partitions");
         var senderCpus = details ? ThreadPlacement.Read("RILL_WS_SENDER_CPUS", senders) : null;
         bool managed = RuntimePeer.Controlled(engine);
-        if (Environment.GetEnvironmentVariable("RILL_WS_WORKER_CPUS") != null &&
-            (!managed || !engine.StartsWith("match-", StringComparison.Ordinal)))
-            throw new ArgumentException("Worker pinning requires a matched JIT Rill server");
-        if (!managed && engine is not ("cpp" or "tokio" or "aot" or "match-tokio" or "match-cpp" or "match-aot" or "match-aot-wheel" or "match-aot-small" or "match-aot-reuse" or "aot-small" or "aot-reference") &&
+        if (ThreadPlacement.Read("RILL_WS_WORKER_CPUS", workers) != null &&
+            (shards || !engine.StartsWith("match-", StringComparison.Ordinal)))
+            throw new ArgumentException("Worker pinning requires one matched WebSocket server");
+        if (!managed && engine is not ("cpp" or "tokio" or "aot" or "match-tokio" or "match-cpp" or "match-aot" or "match-aot-wheel" or "match-aot-speed-wheel" or "match-aot-small" or "match-aot-reuse" or "aot-small" or "aot-reference") &&
             (timedIdle || engine is not ("libuv" or "kestrel" or "netty")))
             throw new ArgumentException(nameof(engine));
         var replicas = shards ? ThreadPlacement.Read("RILL_WS_REPLICA_CPUS", workers) : null;
@@ -207,6 +213,7 @@ static class RefreshLab
                             for (int id = start; id < end; id++) poller.Arm(peers[id].Fd, false, true, id);
                         var events = readyFirst ? new long[Math.Min(window, 64)] : null;
                         long polls = 0, misses = 0, waits = 0;
+                        long late = 0, beforeSend = 0, afterSend = 0;
                         long starts = 0, completionsInWindow = 0, hits = 0, empty = 0;
                         var timestamps = new long[readyFirst ? end - start : window];
                         var targets = new long[timestamps.Length];
@@ -227,6 +234,15 @@ static class RefreshLab
                                 if (paced ? ordinal >= limit : GetTimestamp() >= stop) break;
                                 while (pending < window && (!paced || ordinal < limit))
                                 {
+                                    // In pooled mode the next available sender claims the next
+                                    // global arrival before encoding. Keep its own socket order.
+                                    // Skip silent sockets without claiming an arrival or moving
+                                    // the FIFO cursor beyond the last outstanding request.
+                                    if (paced && pooled && (!timedIdle || offset % 1024 != 0))
+                                    {
+                                        ordinal = Interlocked.Increment(ref nextArrival);
+                                        if (ordinal >= limit) break;
+                                    }
                                     // A fixed window defers verification while waiting for
                                     // future arrivals. Use spare time to check the FIFO head
                                     // without waiting for a reply or advancing the send clock.
@@ -248,7 +264,7 @@ static class RefreshLab
                                         {
                                             targets[slot] = target;
                                             while (GetTimestamp() < target) Thread.SpinWait(1);
-                                            ordinal += senders;
+                                            if (!pooled) ordinal += senders;
                                         }
                                         timestamps[slot] = GetTimestamp();
                                         if (paced)
@@ -325,7 +341,16 @@ static class RefreshLab
                                             if (paced)
                                             {
                                                 if (now < deadline) completionsInWindow++;
-                                                due!.Add(now - targets[slot]);
+                                                long elapsedTicks = now - targets[slot];
+                                                due!.Add(elapsedTicks);
+                                                // Attribute both intervals of the SAME late update.
+                                                // Independent percentiles cannot be subtracted.
+                                                if (elapsedTicks >= halfMillisecond)
+                                                {
+                                                    late++;
+                                                    beforeSend += timestamps[slot] - targets[slot];
+                                                    afterSend += now - timestamps[slot];
+                                                }
                                             }
                                             counts[id]++;
                                         }
@@ -355,6 +380,9 @@ static class RefreshLab
                         sampled.Wait();
                         lock (histogram)
                         {
+                            lateCount += late;
+                            lateDispatch = checked(lateDispatch + beforeSend);
+                            lateAfter = checked(lateAfter + afterSend);
                             dispatched += starts;
                             verified += completionsInWindow;
                             earlyReads += hits;
@@ -459,7 +487,9 @@ static class RefreshLab
             long scheduledMiss = ops - scheduled.Bins.Take(500).Sum();
             if (rate > 0 && (verified > dispatched || dispatched > ops ||
                 dispatched - verified > (long)senders * window || earlyReads > ops ||
-                dispatchMiss > scheduledMiss || scheduledMiss > ops))
+                dispatchMiss > scheduledMiss || scheduledMiss > ops ||
+                lateCount != scheduledMiss || lateDispatch < 0 || lateAfter < 0 ||
+                (Int128)lateDispatch + lateAfter < (Int128)lateCount * halfMillisecond))
                 throw new IOException("Invalid paced workload counters");
             string row = string.Join(",", engine, run, clients, elapsed, ops, silent.Length, ops / elapsed,
                 cpu, cpu * 1e6 / ops, histogram.P(500), histogram.P(990), histogram.P(999), histogram.Max,
@@ -473,9 +503,11 @@ static class RefreshLab
                 idleMs, ordering, serverDelta?.Voluntary, serverDelta?.Involuntary, clientDelta?.Voluntary, clientDelta?.Involuntary,
                 clientUserSeconds, serverUserSeconds, last?.Stats.Arms - first?.Stats.Arms, last?.Stats.Steals - first?.Stats.Steals,
                 completions, readyFirst ? clientPolls : null, last?.Events - first?.Events, last?.Repeats - first?.Repeats,
-                probes, emptyReads, fallbacks, rate == 0 ? "unpaced" : eager ? "eager" : "fixed",
+                probes, emptyReads, fallbacks, rate == 0 ? "unpaced" : eager ? "eager" : pooled ? "pooled" : "fixed",
                 rate > 0 ? dispatched : null, rate > 0 ? verified : null,
-                rate > 0 ? dispatchMiss : null, rate > 0 ? scheduledMiss : null, earlyReads, earlyEmpty, stealPct);
+                rate > 0 ? dispatchMiss : null, rate > 0 ? scheduledMiss : null, earlyReads, earlyEmpty, stealPct,
+                rate > 0 ? (double)lateDispatch / Frequency : null,
+                rate > 0 ? (double)lateAfter / Frequency : null);
             Console.WriteLine(row);
         }
         finally

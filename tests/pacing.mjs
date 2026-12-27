@@ -23,5 +23,22 @@ assert.ok(+t.early_reads>0 && +t.early_reads<=+t.updates)
 assert.ok(+t.verified_by_end>0 && +t.verified_by_end<=+t.dispatch_by_end && +t.dispatch_by_end<=+t.updates)
 assert.ok(+t.dispatch_by_end-t.verified_by_end<=3*17)
 assert.ok(+t.dispatch_miss_500us<=+t.scheduled_miss_500us && +t.scheduled_miss_500us<=+t.updates)
+for (const k of ['late_dispatch_s','late_after_dispatch_s']) {
+  assert.ok(t[k] !== '' && Number.isFinite(+t[k]) && +t[k]>=0)
+}
+assert.ok(+t.late_dispatch_s+1e-9>=+t.dispatch_miss_500us*0.0005)
+assert.ok(+t.late_dispatch_s + +t.late_after_dispatch_s+1e-9>=+t.scheduled_miss_500us*0.0005)
 assert.ok(+t.scheduled_p99_us>=Math.max(+t.dispatch_p99_us,+t.p99_us))
 console.log('Verified '+t.updates+' paced replies across uneven client partitions and checked the final drain')
+
+// Distribute an odd number of arrivals among senders with unequal partitions.
+// A silent socket consumes no ordinal and the last FIFO may be partially full.
+const pooled = pressure('match-rill','1024','4','1','2','2','3','17','4','buffer','20003','pooled')
+assert.equal(keys.length,pooled.length)
+const p = Object.fromEntries(keys.map((k,i)=>[k,pooled[i]]))
+assert.equal(p.pacing,'pooled')
+assert.equal(+p.updates,80012)
+assert.ok(+p.expired===1 && +p.least>0 && +p.least*1023<=+p.updates && +p.most*1023>=+p.updates)
+assert.ok(+p.dispatch_by_end>=+p.verified_by_end && +p.dispatch_by_end- +p.verified_by_end<=3*17)
+assert.ok(+p.dispatch_miss_500us<=+p.scheduled_miss_500us)
+console.log('Verified '+p.updates+' pooled arrivals and per-socket progress')

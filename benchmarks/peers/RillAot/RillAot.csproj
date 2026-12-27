@@ -11,6 +11,7 @@
     <ProjectReference Include="../../../src/Rill/Rill.csproj" />
     <Compile Include="../../Rill.Benchmarks/MatchedProtocol.cs" Link="MatchedProtocol.cs" />
     <Compile Include="../../Rill.Benchmarks/BenchmarkTimers.cs" Link="BenchmarkTimers.cs" />
+    <Compile Include="../../Rill.Benchmarks/ThreadPlacement.cs" Link="ThreadPlacement.cs" />
     <Compile Include="../../Rill.Benchmarks/ServerRuntime.cs" Link="ServerRuntime.cs" />
   </ItemGroup>
 </Project>

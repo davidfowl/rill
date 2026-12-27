@@ -69,7 +69,11 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
             throw new ArgumentOutOfRangeException(nameof(options));
         if (Protocols && config.UseIoUring)
             throw new NotSupportedException("Connection protocols require a poller with synchronous disarm.");
+#if RILL_SLOT_STUDY
+        live = new Slots(config.MaxConnections, Environment.GetEnvironmentVariable("RILL_GROUP_SLOTS") == "1" ? config.Workers : 1);
+#else
         live = new Slots(config.MaxConnections);
+#endif
         listener = Native.Listen(config.Port, config.ListenOnAllInterfaces, out int port);
         Port = port;
         try

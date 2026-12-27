@@ -171,7 +171,12 @@ struct Client : Deadline {
     }
 };
 
-static void loop(int listener) {
+static void loop(int listener, bool mailbox);
+#ifdef MATCHED
+#include "placement.hh"
+#endif
+
+static void loop(int listener, [[maybe_unused]] bool mailbox) {
     int ep = check(epoll_create1(EPOLL_CLOEXEC));
     epoll_event ev{}, batch[64];
     ev.events = EPOLLIN;
@@ -201,7 +206,11 @@ static void loop(int listener) {
             auto* c = static_cast<Client*>(batch[i].data.ptr);
             if (!c) {
                 for (int j = 0; j < 64; ++j) {
-                    int fd = accept4(listener, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+                    int fd =
+#ifdef MATCHED
+                        mailbox ? receive_fd(listener) :
+#endif
+                        accept4(listener, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
                     if (fd < 0 && (errno == EAGAIN || errno == EINTR)) break;
                     check(fd);
                     int one = 1;
@@ -239,16 +248,26 @@ int main(int argc, char** argv) {
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    const char* cpus = nullptr;
+#ifdef MATCHED
+    if (work == WS) cpus = std::getenv("RILL_WS_WORKER_CPUS");
+#endif
     std::vector<std::thread> loops;
     for (int i = 0; i < workers; ++i) {
         int fd = check(socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
         int one = 1;
-        check(setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof(one)));
+        if (!cpus) check(setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof(one)));
         check(bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)));
         socklen_t len = sizeof(addr);
         check(getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len));
         check(listen(fd, 512));
-        loops.emplace_back(loop, fd);
+#ifdef MATCHED
+        if (cpus) {
+            distribute(fd, ntohs(addr.sin_port), workers, cpus);
+            return 0;
+        }
+#endif
+        loops.emplace_back(loop, fd, false);
     }
     std::cout << ntohs(addr.sin_port) << std::endl;
     std::cin.get();
