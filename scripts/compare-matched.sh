@@ -8,7 +8,7 @@ mkdir -p "$out"
 if [[ -e "$out/manifest.txt" ]]; then out=$(mktemp -d "$out/run.XXXXXXXX"); fi
 echo "Output in $out" >&2
 export RILL_GC=server RILL_WS_IDLE_MS=3000
-unset RILL_SERVER_CPUS
+unset RILL_SERVER_CPUS RILL_WS_COMPLETIONS
 read -ra peers <<< "${PEERS:-match-rill match-tokio match-cpp}"
 for name in "${peers[@]}"; do
   case "$name" in

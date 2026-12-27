@@ -17,6 +17,7 @@ public sealed partial class Server<TProtocol, TState>
         readonly int index;
         internal readonly Poller Poll;
         internal readonly Thread Thread;
+        internal long Events, Repeats;
         internal long Turns, Polls, Arms, Steals, Blocks, ReadBytes, WrittenBytes;
         readonly bool canSteal, adaptive;
         readonly object gate = new();
@@ -78,7 +79,7 @@ public sealed partial class Server<TProtocol, TState>
                 if (timer) Disarm(ref c);
                 else c.Armed = false;
             }
-            Append(id, ref c);
+            if (!Append(id, ref c) && !timer) Repeats++;
         }
 
         void Disarm(ref Connection c)
@@ -120,14 +121,15 @@ public sealed partial class Server<TProtocol, TState>
         }
         void Append(int id) => Append(id, ref server.live.At(id));
 
-        void Append(int id, ref Connection c)
+        bool Append(int id, ref Connection c)
         {
-            if (c.Dispatch == Dispatch.Queued) return; // Level-triggered events can repeat before the next turn.
+            if (c.Dispatch == Dispatch.Queued) return false; // Level-triggered events can repeat before the next turn.
             c.Dispatch = Dispatch.Queued;
             if (last == 0) first = id;
             else server.live.At(last).Next = id;
             last = id;
             count++;
+            return true;
         }
         int Pop(bool steal = false)
         {
@@ -163,7 +165,9 @@ public sealed partial class Server<TProtocol, TState>
 
         void Loop()
         {
-            Span<long> events = stackalloc long[64];
+            Span<long> events = stackalloc long[config.PollBatch];
+            bool finishBatch = config.FinishReadyBatch && config.Policy == Scheduling.Balanced &&
+                Poll.Persistent && !Poll.Edge;
             int interval = 8, turns = 0;
             try
             {
@@ -180,8 +184,13 @@ public sealed partial class Server<TProtocol, TState>
                     {
                         Polls++;
                         int n = Poll.Wait(events, empty ? Timers.Timeout(canSteal ? 2000 : 25000) : 0);
+                        Events += n;
                         turns = 0;
-                        if (adaptive) interval = n == 0 ? Math.Min(interval * 2, 32) : Math.Max(2, interval / 2);
+                        // Level-triggered readiness persists until the socket is
+                        // serviced. Give the returned batch a turn before polling
+                        // again. A timer and new admissions are checked every turn.
+                        if (finishBatch) interval = Math.Max(8, n);
+                        else if (adaptive) interval = n == 0 ? Math.Min(interval * 2, 32) : Math.Max(2, interval / 2);
                         for (int i = 0; i < n; i++)
                         {
                             if (Protocols) Notify(events[i], false);

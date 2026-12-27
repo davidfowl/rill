@@ -1,0 +1,27 @@
+side,thread,elapsed_ms,user_ms,kernel_ms,on_cpu_ms,run_queue_ms,slices,voluntary,involuntary
+server,dotnet,6011.854,0,0,0.000,0.000,0,0,0
+server,.NET SynchManag,6011.854,0,0,0.000,0.000,0,0,0
+server,.NET EventPipe,6011.854,0,0,0.000,0.000,0,0,0
+server,.NET DebugPipe,6011.854,0,0,0.000,0.000,0,0,0
+server,.NET Debugger,6011.854,0,0,0.000,0.000,0,0,0
+server,.NET Server GC,6011.854,0,0,0.000,0.000,0,0,0
+server,.NET Server GC,6011.854,0,0,0.000,0.000,0,0,0
+server,.NET Finalizer,6011.854,0,0,0.000,0.000,0,0,0
+server,.NET Tiered Com,6011.854,0,0,0.126,1.828,3,3,0
+server,Rill 0,6011.854,950,4680,5627.761,126.264,18960,18378,582
+server,Rill accept,6011.854,0,10,7.439,7.381,239,239,0
+server,.NET SigHandler,6011.854,0,0,0.000,0.000,0,0,0
+client,dotnet,6011.854,0,0,0.323,0.466,5,4,1
+client,.NET SynchManag,6011.854,0,0,0.000,0.000,0,0,0
+client,.NET EventPipe,6011.854,0,0,0.000,0.000,0,0,0
+client,.NET DebugPipe,6011.854,0,0,0.000,0.000,0,0,0
+client,.NET Debugger,6011.854,0,0,0.000,0.000,0,0,0
+client,.NET Finalizer,6011.854,0,0,0.233,0.013,2,2,0
+client,.NET SigHandler,6011.854,0,0,0.000,0.000,0,0,0
+client,.NET Sockets,6011.854,0,0,0.000,0.000,0,0,0
+client,.NET Timer,6011.854,0,0,0.000,0.000,0,0,0
+client,.NET TP Worker,6011.854,0,0,0.000,0.000,0,0,0
+client,.NET TP Gate,6011.854,0,0,0.000,0.000,0,0,0
+client,.NET TP Worker,6011.854,0,0,0.000,0.000,0,0,0
+client,Generator 0,6011.854,380,2830,3215.813,18.948,88392,88152,241
+client,Generator 1,6011.854,400,2900,3301.803,51.081,84310,84090,221

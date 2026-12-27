@@ -147,8 +147,14 @@ internal static unsafe class Native
     {
         fixed (byte* p = bytes)
         {
+#if RILL_TIMING
+            var stamp = CallTiming.Begin();
+#endif
             int n;
             do { n = recv(fd, p, (nuint)bytes.Length, 0); } while (n < 0 && Error == 4);
+#if RILL_TIMING
+            CallTiming.End(stamp, CallTiming.Kind.Receive);
+#endif
             return n;
         }
     }
@@ -156,8 +162,14 @@ internal static unsafe class Native
     {
         fixed (byte* p = bytes)
         {
+#if RILL_TIMING
+            var stamp = CallTiming.Begin();
+#endif
             int n;
             do { n = send(fd, p, (nuint)bytes.Length, Win || Mac ? 0 : 0x4000); } while (n < 0 && Error == 4);
+#if RILL_TIMING
+            CallTiming.End(stamp, CallTiming.Kind.Send);
+#endif
             return n;
         }
     }

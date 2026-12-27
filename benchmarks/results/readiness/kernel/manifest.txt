@@ -1,0 +1,5 @@
+workers=1 server=1,3 client=0,2
+Linux 6.18.64 x86_64 GNU/Linux
+100
+10.0.405
+strace -- version 6.13

@@ -4,6 +4,8 @@
 
 [Full comparison](../benchmarks/results/matched/summary.md) · [Scheduling controls](../benchmarks/results/matched/policies/summary.md) · [Raw data](../benchmarks/results/matched)
 
+The [kernel investigation](kernel.md) follows up on duplicate readiness, process CPU, syscall costs and the load generator.
+
 ## Which change is worth testing?
 
 The [policy matrix](../benchmarks/results/matched/policies/summary.md) repeats the same two-sender rolling workload with different settings on the existing worker loop. Linux x64, 4,096 stateful WebSockets, one idle deadline per socket, three fresh runs for each row. Each sender has a window of 32 updates across its own connections.

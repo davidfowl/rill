@@ -58,6 +58,7 @@ static class Tests
         PollRing.LayoutTest();
         TestSlots();
         TestReadiness();
+        if (OperatingSystem.IsLinux()) TestReadyBurst();
         TimerTests.Test();
         ProtocolTests.Run();
         InlineTests.Run();
@@ -176,6 +177,65 @@ static class Tests
         }
         Require(!slots.IsCurrent(0) && !slots.IsCurrent(-1), "reserved cookie");
         Console.WriteLine("Stale readiness rejected across slot and page reuse");
+    }
+
+    readonly struct ByteReply : IProtocol<byte>
+    {
+        static readonly byte[] Ack = [1];
+        public static void OnRead(ref ConnectionContext connection, ref byte state, ReadOnlySpan<byte> input)
+        {
+            connection.Consume(1);
+            connection.Write(Ack);
+        }
+    }
+
+    // Make more sockets readable than fit in one epoll batch. The worker
+    // acknowledges one byte per connection before and after the burst.
+    static void TestReadyBurst()
+    {
+        foreach (var (batch, finish) in new[] { (64, false), (8, false), (64, true) })
+        {
+            using var waiting = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            using var server = new Server<ByteReply, byte>(new()
+            {
+                Workers = 1, PollBatch = batch, FinishReadyBatch = finish
+            });
+            var control = (IServerControl)server;
+            var clients = new List<Peer>();
+            try
+            {
+                for (int i = 0; i < 96; i++)
+                {
+                    var client = new Peer(server.Port);
+                    clients.Add(client);
+                    client.Send([1]);
+                    client.Expect([1]);
+                }
+                server.ScheduleAt(0, () =>
+                {
+                    waiting.Set();
+                    if (!release.Wait(5000)) throw new TimeoutException();
+                });
+                Require(waiting.Wait(5000), "Worker did not pause");
+                var before = control.Readiness;
+                foreach (var client in clients) client.Send([1]);
+                release.Set();
+                foreach (var client in clients) client.Expect([1]);
+                var after = control.Readiness;
+                long repeats = after.Repeats - before.Repeats;
+                Require(after.Events - before.Events == clients.Count + repeats, "Lost readiness");
+                Require(batch == 64 && !finish ? repeats > 0 : repeats == 0, "Unexpected repeated readiness");
+                foreach (var client in clients) { client.Send([1]); client.Expect([1]); }
+                Require(server.Failure == null && server.Stats.Faults == 0, "Burst corrupted worker state");
+                Console.WriteLine($"LT burst batch={batch} finish={finish} repeats={repeats}");
+            }
+            finally
+            {
+                release.Set();
+                foreach (var client in clients) client.Dispose();
+            }
+        }
     }
 
     static void TestReadiness()

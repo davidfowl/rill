@@ -21,11 +21,13 @@ sealed class RuntimePeer : IEndpoint, IDisposable
     internal TimeSpan UserCpu => child.UserProcessorTime;
 
     internal static bool Controlled(string name) => name is
-        "heap" or "wheel" or "match-rill" or "match-wheel" or "match-edge" or "match-oneshot" or "match-steal" or "match-adaptive";
+        "heap" or "wheel" or "match-rill" or "match-wheel" or "match-edge" or "match-oneshot" or "match-steal" or "match-adaptive"
+        or "match-limit" or "match-batch";
 
     internal RuntimePeer(string name, string work, int workers, int idleMs = 0, int limit = 4096)
     {
         bool matched = name.StartsWith("match-", StringComparison.Ordinal);
+        bool limitPoll = name == "match-limit", finishBatch = name == "match-batch";
         string policy = name switch
         {
             "match-steal" => "Steal",
@@ -84,6 +86,8 @@ sealed class RuntimePeer : IEndpoint, IDisposable
         if (matched) start.Environment["LD_LIBRARY_PATH"] = Path.GetFullPath(Assets);
         start.Environment["RILL_API"] = matched ? "matched" : idleMs != 0 ? "inline-timed" : name is "shared" or "shared-bulk" ? "shared" : "inline";
         start.Environment["RILL_REQUIRE_SENDFILE"] = "1";
+        start.Environment["RILL_POLL_BATCH"] = limitPoll ? "8" : "64";
+        start.Environment["RILL_FINISH_BATCH"] = finishBatch ? "1" : "0";
         start.Environment["RILL_EPOLL"] = epoll;
         start.Environment.Remove("RILL_RING");
         child = Process.Start(start)!;
@@ -104,6 +108,14 @@ sealed class RuntimePeer : IEndpoint, IDisposable
         child.Refresh();
         return new(default, child.TotalProcessorTime.Ticks, child.WorkingSet64, child.PeakWorkingSet64, 0, 0, 0);
     }
+
+#if RILL_TIMING
+    internal void SetTiming(bool enabled)
+    {
+        child.StandardInput.WriteLine(enabled ? "clock-start" : "clock-stop");
+        if (child.StandardOutput.ReadLine() != "ok") throw new IOException("Sampling control lost");
+    }
+#endif
 
     internal Snapshot ManagedSample()
     {
@@ -131,7 +143,8 @@ sealed class RuntimePeer : IEndpoint, IDisposable
         {
             var due = new Histogram();
             var service = new Histogram();
-            var bulk = Load.Saturated(peer, "http", seconds, warm, due, service);
+            int bulkClients = int.Parse(Environment.GetEnvironmentVariable("RILL_BULK_CLIENTS") ?? "8");
+            var bulk = Load.Saturated(peer, "http", seconds, warm, due, service, bulkClients);
             if (due.Count != 1000L * seconds || service.Count != due.Count || bulk.Least <= 0)
                 throw new IOException("Incomplete mixed workload");
             double cpuTime = (bulk.After.Cpu - bulk.Before.Cpu) / 1e7;

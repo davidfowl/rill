@@ -30,6 +30,7 @@ internal interface IServerControl : IDisposable
 {
     int Port { get; }
     Statistics Stats { get; }
+    (long Events, long Repeats) Readiness { get; }
     Exception? Failure { get; }
     TimerToken ScheduleAt(long timestamp, Action callback, int worker = 0);
 }
@@ -39,6 +40,7 @@ public sealed class Server : IDisposable, IServerControl
     readonly IServerControl server;
     public int Port => server.Port;
     public Statistics Stats => server.Stats;
+    (long Events, long Repeats) IServerControl.Readiness => server.Readiness;
     public Exception? Failure => server.Failure;
 
     public Server(Func<ISession> createSession, Options? options = null)

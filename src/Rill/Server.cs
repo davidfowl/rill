@@ -5,6 +5,8 @@ public enum Scheduling { Rearm, Drain, Fixed, Adaptive, Steal, Balanced }
 public sealed record Options
 {
     internal EpollMode BalancedPoll { get; init; } = EpollMode.Level;
+    internal int PollBatch { get; init; } = 64;
+    internal bool FinishReadyBatch { get; init; }
     internal bool PreciseTimers { get; init; } = true;
     public int Port { get; init; }
     public bool UseIoUring { get; init; }
@@ -41,6 +43,8 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
     Exception? fatal;
     public Exception? Failure => Volatile.Read(ref fatal);
     public int Port { get; }
+    (long Events, long Repeats) IServerControl.Readiness =>
+        (shards.Sum(s => s.Events), shards.Sum(s => s.Repeats));
     public Statistics Stats => new(Interlocked.Read(ref accepted), Interlocked.Read(ref rejected),
         live.Count, Interlocked.Read(ref faults), shards.Sum(s => s.Turns), shards.Sum(s => s.Polls),
         shards.Sum(s => s.Arms), shards.Sum(s => s.Steals), shards.Sum(s => s.Blocks),
@@ -53,6 +57,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         factory = createState;
         config = options ?? new();
         if (config.Workers is < 1 or > 128 || config.MaxConnections < 1 || config.MaxInputBytes is < 1 or > 67108864 ||
+            config.PollBatch is < 1 or > 64 ||
             config.MaxResponseBytes < 1 || config.Port is < 0 or > 65535 ||
             config.Quantum is < 1024 or > 16777216 || !Enum.IsDefined(config.Policy) || !Enum.IsDefined(config.ConnectionTimers))
             throw new ArgumentOutOfRangeException(nameof(options));

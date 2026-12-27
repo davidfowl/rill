@@ -2,6 +2,8 @@
 
 Rill accepts TCP connections on one thread. Each worker owns one poller and one queue. A ready event gives a worker a reason to try nonblocking I/O. Only the result of `recv` or `send` tells it how much progress it made. A single turn can consume several frames, part of one frame, or no bytes at all.
 
+See [Linux call costs and readiness batching](kernel.md) for a burst test and two controls that reduce repeated level-triggered notifications.
+
 The design question is **who remembers unfinished work when a worker yields?** The choice determines the syscall cost, the number of speculative reads and whether another worker can safely take the connection.
 
 | Mode in the Linux experiment | When the worker can sleep | Cost or failure to guard against |

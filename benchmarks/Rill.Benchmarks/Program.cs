@@ -43,6 +43,8 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
         Workers = int.Parse(num),
         Port = int.Parse(port),
         Policy = Enum.Parse<Scheduling>(policy),
+        PollBatch = int.Parse(Environment.GetEnvironmentVariable("RILL_POLL_BATCH") ?? "64"),
+        FinishReadyBatch = Environment.GetEnvironmentVariable("RILL_FINISH_BATCH") == "1",
         BalancedPoll = Enum.Parse<EpollMode>(Environment.GetEnvironmentVariable("RILL_EPOLL") ?? "Level"),
         UseIoUring = Environment.GetEnvironmentVariable("RILL_RING") == "1",
         ConnectionTimers = Enum.Parse<TimerIndex>(Environment.GetEnvironmentVariable("RILL_TIMERS") ?? "Heap"),
@@ -71,14 +73,28 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
         _ => throw new ArgumentException("Unknown RILL_API mode")
     };
     Console.WriteLine(server.Port);
-    while (Console.ReadLine() is string command && command is "sample" or "collect")
+    while (Console.ReadLine() is string command)
     {
+#if RILL_TIMING
+        if (command is "clock-start" or "clock-stop")
+        {
+            if (command == "clock-start") CallTiming.Start(); else CallTiming.Stop();
+            Console.WriteLine("ok");
+            continue;
+        }
+#endif
+        if (command is not ("sample" or "collect")) break;
         if (command == "collect") GC.GetTotalMemory(true);
         proc.Refresh();
+        var ready = server.Readiness;
         Console.WriteLine(JsonSerializer.Serialize(new Snapshot(server.Stats,
             proc.TotalProcessorTime.Ticks, proc.WorkingSet64, proc.PeakWorkingSet64,
-            GC.GetTotalAllocatedBytes(true), GC.GetTotalMemory(false), GC.CollectionCount(0))));
+            GC.GetTotalAllocatedBytes(true), GC.GetTotalMemory(false), GC.CollectionCount(0), ready.Events, ready.Repeats)));
     }
+#if RILL_TIMING
+    server.Dispose();
+    CallTiming.Report("server");
+#endif
     if (server.Failure is { } failure) throw failure;
     return;
 }
@@ -130,7 +146,7 @@ if (args is ["bench", var repeats, var seconds, var wsSeconds, var workers, var 
 Console.Error.WriteLine("storm | rio | refresh <heap|wheel|cpp|tokio> <clients> <seconds> <warm> <run> | deadlines <heap|wheel|locked|eager> <entries> <rounds> <run> | dispatch | quantum | timers | heartbeats | memory | cycles | serve <redis|http|ws> <policy> <workers> <port> [quantum] | bench <repeats> <seconds> <wsSeconds> <workers> <all|redis|http|ws> <all|comma-separated policies> | fixtures <path> | runtime <name> <work> <workers> <seconds> <warmup> <run>");
 Environment.ExitCode = 2;
 
-record Snapshot(Statistics Stats, long Cpu, long Rss, long High, long Alloc, long Heap, int Gen0);
+record Snapshot(Statistics Stats, long Cpu, long Rss, long High, long Alloc, long Heap, int Gen0, long Events = 0, long Repeats = 0);
 
 interface IEndpoint
 {
@@ -251,10 +267,11 @@ static class Load
         return (Encoding.ASCII.GetBytes(req.ToString()), result.ToArray());
     }
     public static Result Saturated(IEndpoint remote, string work, int seconds, int warmup = 1,
-        Histogram? probeDue = null, Histogram? probeService = null)
+        Histogram? probeDue = null, Histogram? probeService = null, int bulkClients = 8)
     {
+        if (bulkClients is < 1 or > 128) throw new ArgumentOutOfRangeException(nameof(bulkClients));
         bool bulk = work == "http";
-        int clients = bulk ? 8 : 24;
+        int clients = bulk ? bulkClients : 24;
         int total = clients + (probeDue == null ? 0 : 4);
         var peers = new List<Peer>();
         var hist = Enumerable.Range(0, clients).Select(_ => new Histogram()).ToArray();

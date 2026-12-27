@@ -10,7 +10,7 @@ using static System.Diagnostics.Stopwatch;
 static class RefreshLab
 {
     const string Header = "engine,run,clients,seconds,updates,expired,updates_s,cpu_s,cpu_us_update,p50_us,p99_us,p999_us,max_us,miss_50ms,least,most,rss_before_MiB,rss_after_MiB,allocated_B,gen0";
-    const string Extra = ",workers,senders,window,refill,masks,client_cores,server_cores,client_us_update,turns,polls,blocked,throttled_ms,rate,scheduled_p99_us,dispatch_p99_us,idle_ms,ordering,server_voluntary,server_involuntary,client_voluntary,client_involuntary,client_user_s,server_user_s,arms,steals";
+    const string Extra = ",workers,senders,window,refill,masks,client_cores,server_cores,client_us_update,turns,polls,blocked,throttled_ms,rate,scheduled_p99_us,dispatch_p99_us,idle_ms,ordering,server_voluntary,server_involuntary,client_voluntary,client_involuntary,client_user_s,server_user_s,arms,steals,completions,client_polls,events,repeat_events";
     internal static void Pressure(string[] args)
     {
         if (args is [_, "header"]) { Console.WriteLine(Header + Extra); return; }
@@ -77,9 +77,13 @@ static class RefreshLab
         int idleMs = details && Environment.GetEnvironmentVariable("RILL_WS_IDLE_MS") is { } idle ? int.Parse(idle) : 3000;
         string ordering = details ? Environment.GetEnvironmentVariable("RILL_WS_ORDER") ?? "linear" : "linear";
         if (idleMs is not (0 or 3000) || ordering is not ("linear" or "shuffle")) throw new ArgumentException();
+        string completions = details ? Environment.GetEnvironmentVariable("RILL_WS_COMPLETIONS") ?? "fifo" : "fifo";
+        if (completions is not ("fifo" or "ready")) throw new ArgumentException(nameof(completions));
+        bool readyFirst = completions == "ready";
+        if (readyFirst && !OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
         bool timedIdle = idleMs != 0;
         if (clients is < 1024 or > 1048576 || clients % 1024 != 0 || seconds < 4 || warm < 1 ||
-            senders is < 1 or > 128 || clients % senders != 0 || workers is < 1 or > 128 ||
+            senders is < 1 or > 128 || workers is < 1 or > 128 ||
             window < 1 || window > clients / senders || refill < 1 || refill > window ||
             masks is not ("single" or "buffer") || rate < 0 || (rate != 0 && rate < clients))
             throw new ArgumentOutOfRangeException();
@@ -99,7 +103,7 @@ static class RefreshLab
         var scheduled = new Histogram();
         var dispatch = new Histogram();
         var counts = new int[clients];
-        long startTime = 0, deadline = 0;
+        long startTime = 0, deadline = 0, clientPolls = 0;
         Exception? failure = null;
         try
         {
@@ -125,7 +129,7 @@ static class RefreshLab
             {
                 int lane = i;
                 int start = i * clients / senders;
-                int end = start + clients / senders;
+                int end = (i + 1) * clients / senders;
                 var thread = new Thread(() =>
                 {
                     bool signalled = false, completed = false;
@@ -134,8 +138,15 @@ static class RefreshLab
                         var h = new Histogram();
                         var due = rate == 0 ? null : new Histogram();
                         var lag = rate == 0 ? null : new Histogram();
-                        var timestamps = new long[window];
-                        var targets = new long[window];
+                        // An out-of-order reply is identified by its socket. FIFO
+                        // needs only one timestamp per slot in the rolling window.
+                        using var poller = readyFirst ? Poller.Create(EpollMode.Level) : null;
+                        if (poller != null)
+                            for (int id = start; id < end; id++) poller.Arm(peers[id].Fd, false, true, id);
+                        var events = readyFirst ? new long[Math.Min(window, 64)] : null;
+                        long polls = 0;
+                        var timestamps = new long[readyFirst ? end - start : window];
+                        var targets = new long[timestamps.Length];
                         var buffer = masks == "buffer" ? new byte[8192] : null;
                         int maskPosition = 8192;
                         int offset = start;
@@ -143,6 +154,7 @@ static class RefreshLab
                         void Drive(bool timed)
                         {
                             int read = 0, write = 0, pending = 0;
+                            int head = 0, length = 0;
                             long ordinal = lane;
                             long limit = (long)rate * seconds;
                             long stop = timed ? deadline : until;
@@ -153,19 +165,25 @@ static class RefreshLab
                                 while (pending < window && (!paced || ordinal < limit))
                                 {
                                     int id = offset;
+                                    int slot = readyFirst ? id - start : write;
+                                    // Preserve send order even if one socket falls a
+                                    // full rotation behind. Never pipeline a socket.
+                                    if (readyFirst && timestamps[slot] != 0) break;
                                     if (++offset == end) offset = start;
-                                    // Keep the silent slots in the window to preserve batch boundaries.
+                                    // FIFO retains the original batch boundaries.
+                                    // Ready mode counts actual outstanding sends.
+                                    if (readyFirst && timed && timedIdle && id % 1024 == 0) continue;
                                     if (!timed || !timedIdle || id % 1024 != 0)
                                     {
                                         if (paced)
                                         {
                                             long target = startTime + (long)(((Int128)ordinal * Frequency) / rate);
-                                            targets[write] = target;
+                                            targets[slot] = target;
                                             while (GetTimestamp() < target) Thread.SpinWait(1);
                                             ordinal += senders;
                                         }
-                                        timestamps[write] = GetTimestamp();
-                                        if (paced) lag!.Add(timestamps[write] - targets[write]);
+                                        timestamps[slot] = GetTimestamp();
+                                        if (paced) lag!.Add(timestamps[slot] - targets[slot]);
                                         if (buffer == null) peers[id].Update(id % 17 - 8);
                                         else
                                         {
@@ -189,19 +207,43 @@ static class RefreshLab
                             {
                                 for (int j = 0; j < n; j++)
                                 {
-                                    int id = offset - pending;
-                                    if (id < start) id += end - start;
+                                    int id, slot;
+                                    if (poller != null)
+                                    {
+                                        if (head == length)
+                                        {
+                                            long since = GetTimestamp();
+                                            do
+                                            {
+                                                polls++;
+                                                length = poller.Wait(events, 15_000_000);
+                                                if (length == 0 && GetTimestamp() - since >= 15 * Frequency)
+                                                    throw new TimeoutException("Missing WebSocket response");
+                                            } while (length == 0);
+                                            head = 0;
+                                        }
+                                        id = checked((int)events![head++]);
+                                        slot = id - start;
+                                        if (timestamps[slot] == 0) throw new IOException("Unsolicited WebSocket response");
+                                    }
+                                    else
+                                    {
+                                        id = offset - pending;
+                                        if (id < start) id += end - start;
+                                        slot = read;
+                                    }
                                     if (!timed || !timedIdle || id % 1024 != 0)
                                     {
                                         peers[id].Verify();
                                         if (timed)
                                         {
                                             long now = GetTimestamp();
-                                            h.Add(now - timestamps[read]);
-                                            if (paced) due!.Add(now - targets[read]);
+                                            h.Add(now - timestamps[slot]);
+                                            if (paced) due!.Add(now - targets[slot]);
                                             counts[id]++;
                                         }
                                     }
+                                    if (readyFirst) timestamps[slot] = 0;
                                     if (++read == window) read = 0;
                                     pending--;
                                 }
@@ -209,6 +251,10 @@ static class RefreshLab
                         }
 
                         Drive(false);
+                        polls = 0;
+                        if (poller != null && timedIdle)
+                            for (int id = start; id < end; id++)
+                                if (id % 1024 == 0) poller.Disarm(peers[id].Fd, false);
                         ready.Signal();
                         signalled = true;
                         go.Wait();
@@ -221,6 +267,7 @@ static class RefreshLab
                         sampled.Wait();
                         lock (histogram)
                         {
+                            clientPolls += polls;
                             histogram.Merge(h);
                             if (rate > 0) { scheduled.Merge(due!); dispatch.Merge(lag!); }
                         }
@@ -248,6 +295,10 @@ static class RefreshLab
             var first = managed ? server.ManagedSample() : null;
             var serverSwitches = details ? Switches.Capture(server.Pid) : null;
             var clientSwitches = details ? Switches.Capture(client.Id) : null;
+#if RILL_TIMING
+            if (managed) server.SetTiming(true);
+            CallTiming.Start();
+#endif
             var before = server.Sample();
             var throttled = details ? Throttled() : null;
             var clientStart = client.TotalProcessorTime;
@@ -273,8 +324,15 @@ static class RefreshLab
             double? throttledMs = details ? (Throttled() - throttled) / 1000.0 : null;
             var serverDelta = Switches.Delta(server.Pid, serverSwitches);
             var clientDelta = Switches.Delta(client.Id, clientSwitches);
+#if RILL_TIMING
+            CallTiming.Stop();
+            if (managed) server.SetTiming(false);
+#endif
             sampled.Set();
             foreach (var thread in threads) thread.Join();
+#if RILL_TIMING
+            CallTiming.Report("client");
+#endif
             var last = managed ? server.ManagedSample() : null;
             if (failure != null) throw failure;
             long ops = histogram.Count;
@@ -307,7 +365,8 @@ static class RefreshLab
                 last?.Stats.WouldBlock - first?.Stats.WouldBlock, throttledMs, rate,
                 rate > 0 ? scheduled.P(990) : null, rate > 0 ? dispatch.P(990) : null,
                 idleMs, ordering, serverDelta?.Voluntary, serverDelta?.Involuntary, clientDelta?.Voluntary, clientDelta?.Involuntary,
-                clientUserSeconds, serverUserSeconds, last?.Stats.Arms - first?.Stats.Arms, last?.Stats.Steals - first?.Stats.Steals);
+                clientUserSeconds, serverUserSeconds, last?.Stats.Arms - first?.Stats.Arms, last?.Stats.Steals - first?.Stats.Steals,
+                completions, readyFirst ? clientPolls : null, last?.Events - first?.Events, last?.Repeats - first?.Repeats);
             Console.WriteLine(row);
         }
         finally

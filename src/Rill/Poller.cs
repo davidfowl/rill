@@ -99,7 +99,13 @@ internal abstract unsafe class Poller : IDisposable
         internal override int Wait(Span<long> output, int timeoutUs)
         {
             byte* batch = stackalloc byte[16 * output.Length];
+#if RILL_TIMING
+            var stamp = CallTiming.Begin();
+#endif
             int n = WaitNative(batch, output.Length, timeoutUs), ready = 0;
+#if RILL_TIMING
+            CallTiming.End(stamp, timeoutUs == 0 ? CallTiming.Kind.PollNow : CallTiming.Kind.PollWait);
+#endif
             for (int i = 0; i < n; i++)
             {
                 long id = Unsafe.ReadUnaligned<long>(batch + (i + 1) * stride - 8);

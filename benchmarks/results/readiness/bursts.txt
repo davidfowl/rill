@@ -1,0 +1,9 @@
+LT burst batch=64 finish=False repeats=448
+LT burst batch=8 finish=False repeats=0
+LT burst batch=64 finish=True repeats=0
+LT burst batch=64 finish=False repeats=448
+LT burst batch=8 finish=False repeats=0
+LT burst batch=64 finish=True repeats=0
+LT burst batch=64 finish=False repeats=448
+LT burst batch=8 finish=False repeats=0
+LT burst batch=64 finish=True repeats=0
