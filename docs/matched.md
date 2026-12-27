@@ -52,6 +52,8 @@ With the previous batch shape of 64 sends followed by 64 reads per lane, shuffli
 
 ### The 300K/s target
 
+The [paced follow-up](pacing.md) counts how many updates actually started and finished inside the four-second schedule. It also measures time that the FIFO reader adds by waiting for future sends.
+
 Each lane retains its original sequence of scheduled times even when late. Every run completed all 1.2 million scheduled updates. Actual elapsed time includes catch-up.
 
 | Server | Verified k/s | Send to verification p99 | Scheduled to verification p99 |

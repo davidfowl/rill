@@ -144,6 +144,13 @@ static class Tests
                     pong[0] = 0x8a; pong[1] = 125;
                     for (int i = 0; i < 125; i++) pong[i + 2] = (byte)(ping[6 + i] ^ ping[2 + i % 4]);
                     p.Expect(pong);
+                    if (OperatingSystem.IsLinux())
+                    {
+                        Require(!p.TryVerify(), "An empty FIFO must stay at the same sequence");
+                        p.Update(7);
+                        Wait(p.TryVerify);
+                        Require(!p.TryVerify(), "A ready reply must be consumed exactly once");
+                    }
                     for (int i = 0; i < 100; i++) { p.Update(i - 55); p.Verify(); }
                     p.Goodbye(); Closed(p);
                 }

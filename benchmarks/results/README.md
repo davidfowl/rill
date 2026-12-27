@@ -4,6 +4,7 @@ All runs used TCP loopback on Linux x64. Compare like trials within a study. The
 
 | Study | Data | How to repeat |
 |---|---|---|
+| Paced WebSocket arrivals and missed deadlines | [Comparison](pacing/summary.md) · [All trials](pacing/pressure.csv) | [Generator timing](../../docs/pacing.md) |
 | WebSocket memory, client wakeups and timed worker allocations | [C# samples](footprint/outputs/summary.md) · [shared control](footprint/summary.md) · [throughput](footprint/speed/summary.md) | [Native AOT and memory](../../docs/footprint.md) |
 | Linux kernel CPU and readiness | [Batches](readiness/summary.md) · [calls](readiness/calls/summary.md) · [profiles](readiness/kernel) | [Kernel investigation](../../docs/kernel.md) |
 | Shared protocols, WebSocket load generator and scheduler controls | [Three servers](matched/summary.md) · [Policy controls](matched/policies/summary.md) | [Matched trials](../../docs/matched.md) |

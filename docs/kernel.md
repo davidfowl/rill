@@ -76,6 +76,8 @@ With one worker, client voluntary switches fell as server send costs fell. Chang
 
 ## Where does the generator spend its time?
 
+See the [paced arrival study](pacing.md) for the effect of a third sender, dispatch backlog and the delay between a reply becoming available and the client checking it.
+
 The [client-only probe](../benchmarks/results/footprint/client/summary.md) samples the same two FIFO senders against three uninstrumented servers. Each uses the shared application, two workers, 4,096 connections, a three-second deadline and 64 outstanding slots. The OS places both processes across five visible CPUs sharing a four-CPU quota. Three rotating trials per server used two seconds of warm-up and six seconds of measurement. The following medians are CPU microseconds per verified update except for the last column.
 
 | Server | Server CPU | Client CPU | Client kernel CPU | Client send | Client receive | Server voluntary switches per 1,000 updates |

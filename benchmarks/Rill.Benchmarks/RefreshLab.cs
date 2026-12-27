@@ -10,14 +10,14 @@ using static System.Diagnostics.Stopwatch;
 static class RefreshLab
 {
     const string Header = "engine,run,clients,seconds,updates,expired,updates_s,cpu_s,cpu_us_update,p50_us,p99_us,p999_us,max_us,miss_50ms,least,most,rss_before_MiB,rss_after_MiB,allocated_B,gen0";
-    const string Extra = ",workers,senders,window,refill,masks,client_cores,server_cores,client_us_update,turns,polls,blocked,throttled_ms,rate,scheduled_p99_us,dispatch_p99_us,idle_ms,ordering,server_voluntary,server_involuntary,client_voluntary,client_involuntary,client_user_s,server_user_s,arms,steals,completions,client_polls,events,repeat_events,read_probes,empty_reads,fallbacks";
+    const string Extra = ",workers,senders,window,refill,masks,client_cores,server_cores,client_us_update,turns,polls,blocked,throttled_ms,rate,scheduled_p99_us,dispatch_p99_us,idle_ms,ordering,server_voluntary,server_involuntary,client_voluntary,client_involuntary,client_user_s,server_user_s,arms,steals,completions,client_polls,events,repeat_events,read_probes,empty_reads,fallbacks,pacing,dispatch_by_end,verified_by_end,dispatch_miss_500us,scheduled_miss_500us,early_reads,early_empty";
     internal static void Pressure(string[] args)
     {
         if (args is [_, "header"]) { Console.WriteLine(Header + Extra); return; }
-        if (args.Length is not (11 or 12))
-            throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s]");
+        if (args.Length is not (11 or 12) && !(args.Length == 13 && args[12] == "eager"))
+            throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s [eager]]");
         int N(int i) => int.Parse(args[i]);
-        Run(args[1], N(2), N(3), N(4), N(5), N(6), N(7), N(8), N(9), args[10], args.Length == 12 ? N(11) : 0, true);
+        Run(args[1], N(2), N(3), N(4), N(5), N(6), N(7), N(8), N(9), args[10], args.Length >= 12 ? N(11) : 0, true, args.Length == 13);
     }
 
     // Sample outside the timed interval. Counts include all threads alive
@@ -72,7 +72,7 @@ static class RefreshLab
 
     internal static void Run(string engine, int clients, int seconds, int warm, int run,
         int workers = 2, int senders = 2, int window = 64, int refill = 64, string masks = "single",
-        int rate = 0, bool details = false)
+        int rate = 0, bool details = false, bool eager = false)
     {
         int idleMs = details && Environment.GetEnvironmentVariable("RILL_WS_IDLE_MS") is { } idle ? int.Parse(idle) : 3000;
         string ordering = details ? Environment.GetEnvironmentVariable("RILL_WS_ORDER") ?? "linear" : "linear";
@@ -84,7 +84,10 @@ static class RefreshLab
         int probes = details ? int.Parse(Environment.GetEnvironmentVariable("RILL_WS_READ_PROBES") ?? "0") : 0;
         if (probes is < 0 or > 256 || (probes > 0 && (readyFirst || !OperatingSystem.IsLinux())))
             throw new ArgumentException("Read probes require Linux FIFO mode and a limit from 0 through 256");
+        if (eager && (!OperatingSystem.IsLinux() || readyFirst || rate <= 0 || probes != 0))
+            throw new ArgumentException("Eager pacing requires a positive rate, Linux FIFO mode and no read retries");
         long emptyReads = 0, fallbacks = 0;
+        long dispatched = 0, verified = 0, earlyReads = 0, earlyEmpty = 0;
         bool timedIdle = idleMs != 0;
         if (clients is < 1024 or > 1048576 || clients % 1024 != 0 || seconds < 4 || warm < 1 ||
             senders is < 1 or > 128 || workers is < 1 or > 128 ||
@@ -149,6 +152,7 @@ static class RefreshLab
                             for (int id = start; id < end; id++) poller.Arm(peers[id].Fd, false, true, id);
                         var events = readyFirst ? new long[Math.Min(window, 64)] : null;
                         long polls = 0, misses = 0, waits = 0;
+                        long starts = 0, completionsInWindow = 0, hits = 0, empty = 0;
                         var timestamps = new long[readyFirst ? end - start : window];
                         var targets = new long[timestamps.Length];
                         var buffer = masks == "buffer" ? new byte[8192] : null;
@@ -168,6 +172,12 @@ static class RefreshLab
                                 if (paced ? ordinal >= limit : GetTimestamp() >= stop) break;
                                 while (pending < window && (!paced || ordinal < limit))
                                 {
+                                    // A fixed window defers verification while waiting for
+                                    // future arrivals. Use spare time to check the FIFO head
+                                    // without waiting for a reply or advancing the send clock.
+                                    long target = paced ? startTime + (long)(((Int128)ordinal * Frequency) / rate) : 0;
+                                    if (paced && eager)
+                                        while (pending > 0 && GetTimestamp() < target && Drain(1, true)) { }
                                     int id = offset;
                                     int slot = readyFirst ? id - start : write;
                                     // Preserve send order even if one socket falls a
@@ -181,13 +191,16 @@ static class RefreshLab
                                     {
                                         if (paced)
                                         {
-                                            long target = startTime + (long)(((Int128)ordinal * Frequency) / rate);
                                             targets[slot] = target;
                                             while (GetTimestamp() < target) Thread.SpinWait(1);
                                             ordinal += senders;
                                         }
                                         timestamps[slot] = GetTimestamp();
-                                        if (paced) lag!.Add(timestamps[slot] - targets[slot]);
+                                        if (paced)
+                                        {
+                                            if (timestamps[slot] < deadline) starts++;
+                                            lag!.Add(timestamps[slot] - targets[slot]);
+                                        }
                                         if (buffer == null) peers[id].Update(id % 17 - 8);
                                         else
                                         {
@@ -207,7 +220,7 @@ static class RefreshLab
                             }
                             Drain(pending);
 
-                            void Drain(int n)
+                            bool Drain(int n, bool probe = false)
                             {
                                 for (int j = 0; j < n; j++)
                                 {
@@ -238,7 +251,12 @@ static class RefreshLab
                                     }
                                     if (!timed || !timedIdle || id % 1024 != 0)
                                     {
-                                        if (probes == 0) peers[id].Verify();
+                                        if (probe)
+                                        {
+                                            if (!peers[id].TryVerify()) { empty++; return false; }
+                                            hits++;
+                                        }
+                                        else if (probes == 0) peers[id].Verify();
                                         else
                                         {
                                             int failed = peers[id].ProbeAndVerify(probes);
@@ -249,7 +267,11 @@ static class RefreshLab
                                         {
                                             long now = GetTimestamp();
                                             h.Add(now - timestamps[slot]);
-                                            if (paced) due!.Add(now - targets[slot]);
+                                            if (paced)
+                                            {
+                                                if (now < deadline) completionsInWindow++;
+                                                due!.Add(now - targets[slot]);
+                                            }
                                             counts[id]++;
                                         }
                                     }
@@ -257,6 +279,7 @@ static class RefreshLab
                                     if (++read == window) read = 0;
                                     pending--;
                                 }
+                                return true;
                             }
                         }
 
@@ -277,6 +300,10 @@ static class RefreshLab
                         sampled.Wait();
                         lock (histogram)
                         {
+                            dispatched += starts;
+                            verified += completionsInWindow;
+                            earlyReads += hits;
+                            earlyEmpty += empty;
                             clientPolls += polls;
                             emptyReads += misses;
                             fallbacks += waits;
@@ -367,6 +394,14 @@ static class RefreshLab
             if (least <= 0 || ops != counts.Sum(v => (long)v) || cpu <= 0 || clientCpu <= 0 ||
                 (rate > 0 && (ops != (long)rate * seconds || scheduled.Count != ops || dispatch.Count != ops)))
                 throw new IOException("Incomplete workload");
+            // The first 500 bins cover [0,500) microseconds. A late
+            // dispatch necessarily misses the same end-to-end objective.
+            long dispatchMiss = ops - dispatch.Bins.Take(500).Sum();
+            long scheduledMiss = ops - scheduled.Bins.Take(500).Sum();
+            if (rate > 0 && (verified > dispatched || dispatched > ops ||
+                dispatched - verified > (long)senders * window || earlyReads > ops ||
+                dispatchMiss > scheduledMiss || scheduledMiss > ops))
+                throw new IOException("Invalid paced workload counters");
             string row = string.Join(",", engine, run, clients, elapsed, ops, silent.Length, ops / elapsed,
                 cpu, cpu * 1e6 / ops, histogram.P(500), histogram.P(990), histogram.P(999), histogram.Max,
                 histogram.Missed, least, counts.Max(), before.Rss / 1048576d, after.Rss / 1048576d,
@@ -379,7 +414,9 @@ static class RefreshLab
                 idleMs, ordering, serverDelta?.Voluntary, serverDelta?.Involuntary, clientDelta?.Voluntary, clientDelta?.Involuntary,
                 clientUserSeconds, serverUserSeconds, last?.Stats.Arms - first?.Stats.Arms, last?.Stats.Steals - first?.Stats.Steals,
                 completions, readyFirst ? clientPolls : null, last?.Events - first?.Events, last?.Repeats - first?.Repeats,
-                probes, emptyReads, fallbacks);
+                probes, emptyReads, fallbacks, rate == 0 ? "unpaced" : eager ? "eager" : "fixed",
+                rate > 0 ? dispatched : null, rate > 0 ? verified : null,
+                rate > 0 ? dispatchMiss : null, rate > 0 ? scheduledMiss : null, earlyReads, earlyEmpty);
             Console.WriteLine(row);
         }
         finally

@@ -69,23 +69,25 @@ internal sealed class Peer(int port) : IDisposable
         CheckState(response);
     }
 
-    // Linux diagnostic. Probe for the next FIFO reply without registering
-    // a sleeping reader. Partial reads still finish on the normal path.
-    internal int ProbeAndVerify(int limit)
+    // A false result leaves the FIFO head untouched. Once the kernel
+    // returns any bytes, complete and verify the frame before advancing.
+    internal bool TryVerify()
     {
         const int DontWait = 0x40; // Linux MSG_DONTWAIT
         Span<byte> response = stackalloc byte[18];
-        for (int i = 0; i < limit; i++)
-        {
-            int n = Native.Read(Fd, response, DontWait);
-            if (n < 0 && Native.Again(Native.Error)) continue;
-            if (Native.Check(n) == 0) throw new EndOfStreamException();
-            if (n < response.Length) Read(response[n..]);
-            CheckState(response);
-            return i;
-        }
-        Read(response);
+        int n = Native.Read(Fd, response, DontWait);
+        if (n < 0 && Native.Again(Native.Error)) return false;
+        if (Native.Check(n) == 0) throw new EndOfStreamException();
+        if (n < response.Length) Read(response[n..]);
         CheckState(response);
+        return true;
+    }
+
+    internal int ProbeAndVerify(int limit)
+    {
+        for (int i = 0; i < limit; i++)
+            if (TryVerify()) return i;
+        Verify();
         return limit;
     }
 

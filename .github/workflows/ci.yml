@@ -83,6 +83,8 @@ jobs:
           DOTNET_gcServer=1 RILL_API=inline-timed dotnet "$app" allocations 1 > artifacts/allocations.csv
           cat artifacts/allocations.csv
           awk -F, 'NF != 12 || $9 != 0 || $10 != 0 { exit 1 } END { if (NR != 3) exit 1 }' artifacts/allocations.csv
+      - name: Check paced WebSocket deadlines and FIFO reads
+        run: node tests/pacing.mjs
       - name: Verify sampled socket calls and ready-first completions
         run: |
           dotnet build benchmarks/Rill.Benchmarks -c Release --artifacts-path "$PWD/artifacts/clock-build" -p:DefineConstants=RILL_TIMING
