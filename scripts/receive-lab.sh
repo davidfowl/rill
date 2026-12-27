@@ -148,20 +148,7 @@ for ((r=1;r<=rounds;r++)); do
       if [[ $engine == match-aot-speed-wheel ]]; then
         grep -q '^RillAot GC=server ' "$log"
         if [[ $build == optimized ]]; then
-          grep -q '^RillAot finish=True timers=HierarchicalWheel
-        sed -n "s/^READY,/$name,$r,$mode,/p" "$log" | tee -a "$out/lifetime.csv"
-      fi
-    done
-  done
-done
-
-# Run the separate instrumented JIT control only after the AOT measurements.
-DOTNET_gcServer=1 RILL_API=inline-timed RILL_ALLOCATION_PROBES=1 dotnet "$app" allocations 1 \
-  2> "$out/intervals.txt" | tee "$out/allocations.csv"
-cat "$out/intervals.txt"
-node scripts/receive-report.mjs "$out"
-cat "$out/summary.md"
- "$log"
+          grep -q '^RillAot finish=True timers=HierarchicalWheel$' "$log"
           if grep -q '^READY,' "$log"; then exit 1; fi
           continue
         fi
