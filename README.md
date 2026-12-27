@@ -17,7 +17,7 @@ Rill lets you choose how long a busy connection keeps a worker. During a **turn*
 - **Backpressure.** Set connection, input and response limits. Each connection has one pending write. Short sends retain their place and suppress further reads until the write drains.
 - **Connection timers.** Expiry makes the connection runnable. The owner checks that the deadline is still current before invoking the protocol. Close removes outstanding deadlines.
 
-[Follow a connection through the scheduler](docs/architecture.md) or [inspect the worker loop](src/Rill/Transport.cs).
+[Follow a connection through the scheduler](docs/architecture.md) or [inspect the worker loop](src/Rill/Scheduler.cs).
 
 ## Try it
 
@@ -32,7 +32,7 @@ Connect with `nc 127.0.0.1 8080`. The server greets the client, echoes complete 
 
 ### Network samples
 
-These [runnable servers](samples/README.md) use the same protocol structs as the benchmarks. Each accepts a port, scheduling policy and worker count.
+The [runnable servers](samples/README.md) share their protocol structs with the C# sample benchmarks. Each accepts a port, scheduling policy and worker count.
 
 | Sample | Try it | What it exercises |
 |---|---|---|
@@ -85,18 +85,23 @@ The [protocol contract](docs/protocol.md) covers pause, resume, yield, close, ab
 
 ## Benchmarks
 
-These medians come from four TCP loopback trials per workload on Linux x64. Rill used two workers, the Balanced scheduler and Server GC. The client ran in a separate process and shared a four-CPU quota with the server.
+The [matched comparison](benchmarks/results/footprint/speed/summary.md) runs the **same compiled protocol code** on Rill, Tokio and C++ epoll. Each server uses two workers. A separate load generator verifies every reply. The numbers below are medians of four fresh-process runs per configuration on Linux x64 TCP loopback. Client and server share a four-CPU quota.
 
-| Workload | Throughput | p99 latency | Server CPU per operation | Server RSS |
-|---|---:|---:|---:|---:|
-| HTTP · 1 MiB downloads, default 64 KiB quantum | 51.65 Gbit/s | 3.03 ms | 321 µs/download | 33.51 MiB |
-| HTTP · 1 MiB downloads, 512 KiB quantum | 73.03 Gbit/s | 2.83 ms | 227 µs/download | 34.20 MiB |
-| RESP2 · pipelines of 16 GETs | 3.47M GET/s | 0.324 ms | 0.531 µs/GET | 35.64 MiB |
-| WebSockets · 1,024 stateful connections | 2,560 updates/s | 5.08 ms | 8.79 µs/update | 42.07 MiB |
+| Workload | Rill · Native AOT | Tokio | C++ epoll |
+|---|---:|---:|---:|
+| HTTP · 1 MiB downloads | 47.18 Gbit/s | 56.13 Gbit/s | 54.10 Gbit/s |
+| Redis · pipelines of 16 GETs | 2.58M GET/s | 2.38M GET/s | 2.79M GET/s |
+| WebSocket · 4,096 stateful connections | 217.0K updates/s | 273.9K updates/s | 204.3K updates/s |
+| WebSocket · server CPU per update | 6.25 µs | 6.07 µs | 5.67 µs |
+| WebSocket · p99 from send to verification | 893 µs | 546 µs | 984 µs |
 
-Cache latency covers a full pipeline. The WebSocket test sends updates to 128 active sessions at a fixed rate and verifies state on all 1,024 connections. Its p99 measures time from the scheduled update to the verified reply. RSS covers the server process at the end of each trial.
+Rill used Balanced scheduling and Server GC. HTTP used ordinary writes with a 2 MiB base quantum. The WebSocket workload kept up to 64 updates in flight and checked four idle expirations. The two client threads used nearly two cores, so these rates describe the client and server together.
 
-[Matched workload trials](docs/matched.md) · [Compare Rill and Tokio](benchmarks/results/paths/summary.md) · [Compare five runtimes](docs/benchmarks.md#runtime-comparison) · [Heap and timing wheel](docs/deadlines.md) · [Run the benchmarks](docs/benchmarks.md) · [Browse raw measurements](benchmarks/results/README.md)
+### C# sample measurements
+
+The [WebSocket sample](samples/Rill.WebSockets/WebSocketProtocol.cs) uses its own C# parser and reply storage. With 4,096 idle sessions the standard Native AOT host used **6.46 MiB** of process RSS, or **6.86 MiB** with a five-minute timer on every connection. In a separate JIT test with Server GC, the two workers allocated **zero managed bytes** during the measured HTTP, Redis and WebSocket requests. This excludes connection setup and client allocations.
+
+[Reproduce the comparison](docs/footprint.md#reproduce-on-linux) · [Sample results](benchmarks/results/footprint/outputs/summary.md) · [Scheduler experiments](docs/matched.md) · [Earlier five-runtime study](docs/benchmarks.md#runtime-comparison) · [Heap and timing wheel](docs/deadlines.md) · [All measurements](benchmarks/results/README.md)
 
 ## Correctness
 
