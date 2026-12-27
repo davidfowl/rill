@@ -1,0 +1,46 @@
+name: WebSocket CPU placement
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [bench/transports]
+    paths: [scripts/compare-disjoint.sh]
+
+permissions:
+  contents: read
+
+jobs:
+  split:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build server and clients
+        run: |
+          mkdir -p artifacts/peers
+          gcc -O3 -std=gnu11 -Wall -Wextra -Werror -fPIC -shared benchmarks/peers/matched/wire.c -lcrypto -o artifacts/peers/librill_wire.so
+          dotnet build benchmarks/Rill.Benchmarks -c Release
+          dotnet publish benchmarks/peers/RillAot -c Release -r linux-x64 -m:1 \
+            -p:CppCompilerAndLinker=gcc -p:UseSharedCompilation=false -p:OptimizationPreference=Speed \
+            -p:DefineConstants=RILL_SLOT_STUDY%3BRILL_REUSE_OUTPUT \
+            --artifacts-path "$PWD/artifacts/build" -o artifacts/peers/aot-speed
+      - name: Measure both processes on separate and shared CPUs
+        run: bash scripts/compare-disjoint.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: split
+          path: |
+            artifacts/split/manifest.txt
+            artifacts/split/pressure.csv
+            artifacts/split/threads.csv
+            artifacts/split/tcp.csv
+            artifacts/split/lifetime.csv

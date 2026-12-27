@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Diagnostic run. Four sender threads and four event loops in every row.
+# Vary only the process masks. Sample /proc during the measured interval.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+out=artifacts/split
+if [[ -e $out ]]; then out=$(mktemp -d artifacts/split.XXXXXXXX); fi
+mkdir -p "$out"
+echo "Data in $out"
+cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:4])))')}
+[[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]] || { echo "Need four allowed logical CPUs" >&2; exit 1; }
+IFS=, read -r a b c d <<< "$cpus"
+export DOTNET_PROCESSOR_COUNT=4 RILL_GC=server RILL_GC_REPORT=1 RILL_GROUP_SLOTS=0 RILL_AOT_FINISH_BATCH=1
+export RILL_WS_IDLE_MS=3000 RILL_WS_ORDER=shuffle RILL_WS_COMPLETIONS=fifo
+unset RILL_WS_WORKER_CPUS RILL_WS_SENDER_CPUS RILL_NET_CPUS RILL_WS_READ_PROBES RILL_WS_REPLICA_CPUS
+{
+  echo "revision=$(git rev-parse HEAD) cpus=$cpus rounds=2 warm=2 seconds=4 policy=SCHED_OTHER processors=4"
+  uname -srmo
+  lscpu -e=CPU,CORE,SOCKET,CACHE
+  if [[ -r /sys/fs/cgroup/cpu.max ]]; then cat /sys/fs/cgroup/cpu.max; fi
+  dotnet --version
+  sha256sum artifacts/peers/{librill_wire.so,aot-speed/RillAot} "$app" "$(dirname "$app")/Rill.dll"
+} | tee "$out/manifest.txt"
+echo "layout,client_mask,server_mask,$(dotnet "$app" pressure header)" | tee "$out/pressure.csv"
+echo 'layout,run,rate,side,thread,elapsed_ms,user_ms,kernel_ms,on_cpu_ms,run_queue_ms,slices,voluntary,involuntary' > "$out/threads.csv"
+echo 'layout,run,rate,counter,delta' > "$out/tcp.csv"
+echo 'layout,run,rate,finish,turns,polls,events,repeats' > "$out/lifetime.csv"
+layouts=(shared one_client blocks alternating one_server)
+rates=(0 300000)
+for run in 1 2; do
+  for ((p=0;p<2;p++)); do
+    rate=${rates[(p+run-1)%2]}
+    for ((i=0;i<5;i++)); do
+      layout=${layouts[run==1?i:4-i]}
+      case $layout in
+        shared)      client=$cpus;   server=$cpus ;;
+        one_client)  client=$a;      server=$b,$c,$d ;;
+        blocks)      client=$a,$b;   server=$c,$d ;;
+        alternating) client=$a,$c;   server=$b,$d ;;
+        one_server)  client=$a,$b,$c; server=$d ;;
+      esac
+      echo "Trial $layout $run $rate"
+      path=$out/$layout-$run-$rate
+      RILL_SERVER_CPUS=$server chrt --other 0 taskset -c "$client" dotnet "$app" pressure \
+        match-aot-speed-wheel 4096 4 2 "$run" 4 4 16 1 buffer "$rate" > "$path.row" 2> "$path.log" &
+      parent=$!
+      child=
+      for ((k=0;k<600;k++)); do
+        child=$(awk '$1 == "MEASURE" {print $2}' "$path.log" 2>/dev/null || true)
+        if [[ -n $child ]] || ! kill -0 "$parent" 2>/dev/null; then break; fi
+        sleep .05
+      done
+      if [[ ! $child =~ ^[0-9]+$ ]]; then cat "$path.log" >&2; wait "$parent"; exit 1; fi
+      # Check live masks on the actual event loop and sender threads. The
+      # server starts inside the client mask before taskset replaces it.
+      python3 - "$parent" "$client" "$child" "$server" <<'PY'
+import os, sys
+def verify(pid, mask, prefix):
+    wanted = set(map(int, mask.split(',')))
+    assert os.sched_getaffinity(int(pid)) == wanted
+    directory = '/proc/' + pid + '/task/'
+    found = set()
+    for tid in os.listdir(directory):
+        try:
+            with open(directory + tid + '/comm') as f:
+                name = f.read().strip()
+            if name in {prefix + str(i) for i in range(4)}:
+                assert os.sched_getaffinity(int(tid)) == wanted
+                found.add(name)
+        except FileNotFoundError:
+            pass
+    assert len(found) == 4, found
+verify(sys.argv[1], sys.argv[2], 'Generator ')
+verify(sys.argv[3], sys.argv[4], 'Rill ')
+PY
+      node scripts/kernel-sample.mjs "$parent" "$child" "$path" 2
+      if ! wait "$parent"; then cat "$path.log" >&2; exit 1; fi
+      grep -q '^RillAot GC=server processors=4' "$path.log"
+      grep -q '^READY,1,' "$path.log"
+      sed "s/^/$layout,${client//,/+},${server//,/+},/" "$path.row" | tee -a "$out/pressure.csv"
+      sed -n "s/^READY,/$layout,$run,$rate,/p" "$path.log" >> "$out/lifetime.csv"
+      awk -F, -v prefix="$layout,$run,$rate," '$2 ~ /^(Generator|Rill) [0-3]$/ {print prefix $0}' \
+        "$path-threads.csv" >> "$out/threads.csv"
+      tail -n +2 "$path-tcp.csv" | sed "s/^/$layout,$run,$rate,/" >> "$out/tcp.csv"
+    done
+  done
+done
+cat "$out/lifetime.csv" "$out/threads.csv" "$out/tcp.csv"
