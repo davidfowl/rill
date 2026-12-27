@@ -25,6 +25,22 @@ cp model/Steal.cfg "$out/negative/"
   echo "Negative control detected a lost wake"
 )
 
+# Ignore the pending timer when retaining a persistent watch. The shortcut
+# must no longer be equivalent to publishing a wait.
+mkdir -p "$out/read-negative"
+sed '/^KeepRead(w) ==/,/^$/ { /~hint/d; }' model/Rill.tla > "$out/read-negative/Rill.tla"
+cp model/Level.cfg "$out/read-negative/"
+(
+  cd "$out/read-negative"
+  if java -XX:+UseParallelGC -Xmx768m -cp "$TLA_JAR" tlc2.TLC -workers 1 \
+    -metadir states -cleanup -config Level.cfg Rill.tla >counterexample.log 2>&1; then
+    echo "The deliberately lost read wake passed unexpectedly" >&2
+    exit 1
+  fi
+  grep -E '(Invariant TimerSafety|Action property ReadRefinement) is violated' counterexample.log
+  echo "Negative control detected a retained watch with pending timer"
+)
+
 # Proposed TX lifetime. Returning a block at final acceptance (or abort)
 # while a kernel hold survives must fail the same safety invariant.
 java -XX:+UseParallelGC -Xmx768m -cp "$TLA_JAR" tlc2.TLC -workers 2 -cleanup \

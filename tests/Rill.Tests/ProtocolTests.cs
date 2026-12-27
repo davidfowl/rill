@@ -76,6 +76,25 @@ static class ProtocolTests
         }
     }
 
+    sealed class DueBurst : IProtocol
+    {
+        public int Fired;
+
+        public void OnRead(ref ConnectionContext c, ReadOnlySpan<byte> input)
+        {
+            c.Consume(input.Length);
+            for (int id = 1; id <= 9; id++) c.ScheduleAt(0, id);
+        }
+
+        public void OnTimer(ref ConnectionContext c, int timerId)
+        {
+            Check(timerId == Fired + 1, "Timer order after a bounded turn");
+            if (Interlocked.Increment(ref Fired) != 9) return;
+            c.Write("ninth"u8.ToArray());
+            c.Close();
+        }
+    }
+
     sealed class TimedEcho : IProtocol
     {
         int busy;
@@ -214,6 +233,19 @@ static class ProtocolTests
 
     static void Exercise(TimerIndex index)
     {
+        // With a persistent watch, the first eight callbacks leave the
+        // socket armed and empty. No further input can rescue a lost wake.
+        var burst = new DueBurst();
+        using (var server = Server.StartProtocol(() => burst, new() { Workers = 1, ConnectionTimers = index }))
+        using (var peer = new Peer(server.Port))
+        {
+            peer.Send([1]);
+            Wait(() => Volatile.Read(ref burst.Fired) == 9);
+            peer.Expect("ninth"u8);
+            ExpectEof(peer);
+            Check(server.Stats.Faults == 0 && server.Failure == null, "Lost timer wake");
+        }
+
         foreach (var mode in Enum.GetValues<Scheduling>())
             foreach (var poll in mode == Scheduling.Balanced && OperatingSystem.IsLinux()
                 ? Enum.GetValues<EpollMode>() : new[] { EpollMode.OneShot })

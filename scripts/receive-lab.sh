@@ -8,7 +8,9 @@ relative=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
 app=$root/$relative
 layout=${LAYOUT:-paired}
 study=$layout
-if [[ $study == refresh || $study == turn || $study == write || $study == dequeue ]]; then layout=paired; fi
+case $study in
+  refresh|turn|write|dequeue|readwait) layout=paired ;;
+esac
 case $layout in
   paired)
     builds=(baseline candidate)
@@ -20,7 +22,7 @@ case $layout in
     profiles=(candidate tokio cpp libuv netty kestrel)
     order=(0 1 5 2 4 3)
     rounds=3 stride=2 warm=4 policy=other ordering=shuffle ;;
-  *) echo "Expected LAYOUT=paired, shared, isolated, refresh, turn, write or dequeue" >&2; exit 1 ;;
+  *) echo "Expected LAYOUT=paired, shared, isolated, refresh, turn, write, dequeue or readwait" >&2; exit 1 ;;
 esac
 out=$root/artifacts/receive
 if [[ -e $out ]]; then out=$(mktemp -d "$root/artifacts/receive.XXXXXXXX"); fi
@@ -40,9 +42,12 @@ elif [[ $study == turn ]]; then
   version=archived
 elif [[ $study == write ]]; then
   base=b4a0feab10444b76676ff82d6928f4d337f794c6
-  version=working
+  version=archived
 elif [[ $study == dequeue ]]; then
   base=85b4f7f300ec9073f2811586125e24fd9c5e05e9
+  version=archived
+elif [[ $study == readwait ]]; then
+  base=ad150d0e099c6f17a07014289cc0e0a67e2a7bb3
   version=working
 elif [[ -z $version ]]; then
   if [[ $layout == paired ]]; then version=scratch; else version=working; fi
@@ -53,6 +58,8 @@ case $version in
     case $study in
       refresh) revision=b218c3b581d467fa3c3e701da2f2f8584cad9606 ;;
       turn) revision=50f051f548985eafa6b03dadaa89e5eb55cfbc63 ;;
+      write) revision=bf6683c3f658d77adc56f6f4f36fc75f55159ae7 ;;
+      dequeue) revision=283c91c0a6b219d2a6bc825befab6a6856549bda ;;
       *) exit 1 ;;
     esac ;;
   scratch) revision=3b25bd18c31e10526d4fc0677e27caa284812a1e ;;
@@ -84,11 +91,14 @@ if [[ $version != working ]]; then
 fi
 if [[ $layout == paired ]]; then
   mkdir "$stage/baseline"
-  if [[ $study == turn || $study == refresh || $study == write || $study == dequeue ]]; then
+  if [[ $study != paired ]]; then
     # Both hosts use the same protocol, compiler flags and common wire library.
-    file=src/Rill/IProtocol.cs
-    if [[ $study == turn || $study == dequeue ]]; then file=src/Rill/Scheduler.cs; fi
-    if [[ $study == write ]]; then file=benchmarks/Rill.Benchmarks/MatchedProtocol.cs; fi
+    case $study in
+      refresh) file=src/Rill/IProtocol.cs ;;
+      turn|dequeue|readwait) file=src/Rill/Scheduler.cs ;;
+      write) file=benchmarks/Rill.Benchmarks/MatchedProtocol.cs ;;
+      *) exit 1 ;;
+    esac
     git archive "$revision" Directory.Build.props global.json src samples benchmarks | tar -x -C "$stage/baseline"
     git show "$base:$file" > "$stage/baseline/$file"
   else

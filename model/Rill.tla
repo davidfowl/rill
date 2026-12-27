@@ -108,10 +108,23 @@ Publish(w,result) ==
        /\ timer' = IF s = 1 /\ next = "closed" THEN "none" ELSE timer
     /\ UNCHANGED <<gen,wake>>
 
+(** For a private queue with unchanged read interest, a worker can leave
+    the registration untouched. A hint remaining at the callback budget
+    still requires service. The model abstracts the watch direction. *)
+KeepRead(w) ==
+    LET s == running[w] IN
+    /\ ~Steal /\ s # Idle /\ s \in armed
+    /\ (s # 1 \/ ~hint)
+    /\ phase' = [phase EXCEPT ![s] = "waiting"]
+    /\ running' = [running EXCEPT ![w] = Idle]
+    /\ UNCHANGED <<queue,gen,armed,timer,wake,hint>>
+
+ReadRefinement == [][\A w \in Workers : KeepRead(w) => Publish(w,"waiting")]_vars
+
 Finish(w) == \E r \in {"waiting","parked","queued","closed"} : Publish(w,r)
 Next ==
     \/ \E s \in Slots : Admit(s) \/ (\E g \in 1..MaxGeneration : Ready(s,g))
-    \/ \E w \in Workers : Take(w) \/ Finish(w)
+    \/ \E w \in Workers : Take(w) \/ Finish(w) \/ KeepRead(w)
     \/ \E t \in {"future","none"} : ChangeTimer(t)
     \/ Expire \/ Notify \/ CheckTimer
     \/ UNCHANGED vars

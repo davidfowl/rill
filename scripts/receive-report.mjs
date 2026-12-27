@@ -24,11 +24,11 @@ function report(files) {
   const optimized = files['manifest.txt'].includes('build=optimized')
   const refresh = manifest.includes('study=refresh')
   const turn = manifest.includes('study=turn')
-  const currentOrArchived = manifest.includes('version=working') ||
-    ((refresh || turn) && manifest.includes('version=archived'))
   const write = manifest.includes('study=write')
   const dequeue = manifest.includes('study=dequeue')
-  const paired = refresh || turn || write || dequeue
+  const readwait = manifest.includes('study=readwait')
+  const paired = refresh || turn || write || dequeue || readwait
+  const currentOrArchived = manifest.includes('version=working') || (paired && manifest.includes('version=archived'))
   check(!optimized || (shared || paired) && currentOrArchived, 'optimized configuration')
   if (paired) check(optimized && !shared && rounds===4 && warm===2, 'paired comparison')
   const profiles = shared ? ['candidate','tokio','cpp','libuv','netty','kestrel'] : ['baseline','candidate','tokio','cpp']
@@ -101,6 +101,7 @@ function report(files) {
         (optimized?' Rill runs without diagnostic lifetime counters.':' Shutdown counters are enabled on Rill.'),'']
   if (write) out.push('Both builds use the same runtime source. Rill before submits a ReadOnlyMemory slice. The candidate passes the array, offset and length directly.','')
   if (dequeue) out.push('Rill before looks up the connection to dequeue it, then looks it up again to run the turn. The candidate reuses one lookup for both operations when stealing is disabled. Both use the same intrusive FIFO.','')
+  if (readwait) out.push('The candidate skips publication when an owner has an unchanged read watch and no outstanding timer hint. Both builds use the same single lookup to dequeue a connection.','')
   if (turn) out.push('Rill before uses the previous scheduler in the same source tree. Both versions enable FinishReadyBatch. The candidate keeps a new batch in the poll buffer when the run queue is empty.','')
   if (refresh) out.push('Rill before uses the previous relative deadline conversion in the same source tree. The HTTP and Redis runs provide controls without per-request idle resets.','')
   const row = (...cells)=>out.push('| '+cells.join(' | ')+' |')
