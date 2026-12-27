@@ -1,5 +1,7 @@
 # Does the WebSocket scheduler need to change?
 
+The [current comparison](comparison.md) measures all three workloads on two Linux hosts. The [arrival study](rates.md) separates the client's dispatch delay from time spent waiting for a verified response.
+
 The [six-transport follow-up](receive.md) uses the same compiled parser with libuv, Netty and Kestrel as well. Its runner and CPU topology differ from this three-server study.
 
 **Keep Balanced and the existing round-robin acceptor as the defaults.** The current WebSocket result depends on how quickly the client can issue work, what each wake costs and how long the client waits to read replies. A worker consuming less than one core can be waiting for incoming data. Extra work stealing cannot by itself fix that.

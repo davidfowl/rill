@@ -1,5 +1,7 @@
 # Reproducing the TCP benchmarks
 
+Start with the [six-server comparison on x64 and Arm64](comparison.md), the [WebSocket rate sweep](rates.md) and [worker allocation measurements](footprint.md#native-aot-at-the-transport-connection-counts).
+
 The [matched Linux trials](matched.md) use one shared protocol library to isolate transport, scheduling and timer costs. The earlier studies on this page compare complete applications.
 
 See [heap and wheel trials](deadlines.md), [stress profiles and stack counts](load.md), [Tokio, C++ and Windows RIO](native.md) and the [zero-copy proposal](zero-copy.md).

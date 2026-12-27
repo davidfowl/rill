@@ -106,19 +106,25 @@ jobs:
             node scripts/fifo-report.mjs "benchmarks/results/fifo/$arch"
             node scripts/rate-report.mjs "benchmarks/results/rates/$arch"
             node scripts/poller-report.mjs "benchmarks/results/pollers/admission/$arch"
-            node scripts/receive-report.mjs "benchmarks/results/readwait/$arch"
-            awk -F, 'NF!=12 || $9!=0 || $10!=0 || $11<4096 || $12<4096 {exit 1} END {if (NR!=3) exit 1}' \
-              "benchmarks/results/readwait/$arch/allocations.csv"
-            node scripts/receive-report.mjs "benchmarks/results/dequeue/$arch"
-            awk -F, 'NF!=12 || $9!=0 || $10!=0 || $11<4096 || $12<4096 {exit 1} END {if (NR!=3) exit 1}' \
-              "benchmarks/results/dequeue/$arch/allocations.csv"
+            for study in dequeue readwait comparison; do
+              node scripts/receive-report.mjs "benchmarks/results/$study/$arch"
+              awk -F, 'NF!=12 || $9!=0 || $10!=0 || $11<4096 || $12<4096 {exit 1} END {if (NR!=3) exit 1}' \
+                "benchmarks/results/$study/$arch/allocations.csv"
+            done
             node scripts/write-report.mjs "benchmarks/results/write-range/$arch"
             node scripts/receive-report.mjs "benchmarks/results/write-range/tcp-$arch"
           done
-          for file in benchmarks/results/worker-allocations/{x64,arm64}/allocations.csv benchmarks/results/write-range/workers-x64/allocations.csv; do
+          for file in benchmarks/results/worker-allocations/{x64,arm64,standard-x64}/allocations.csv benchmarks/results/write-range/workers-x64/allocations.csv; do
             awk -F, 'NR==1 {next} NF!=13 || $10!=0 || $11!=0 || $12<4096 || $13<4096 {exit 1} END {if (NR!=19) exit 1}' \
               "$file"
           done
+          awk -F, 'NR==1 {next}
+            $1!="workloads" || NF!=13 || $2<1 || $2>3 || $4!=2 || $10!=0 || $11!=0 || $12<4096 || $13<4096 {exit 1}
+            $3=="http" && $5==8 && $6==128 && $7==1024 {seen[$2,$3]++; next}
+            $3=="redis" && $5==24 && $6==4096 && $7==1572864 {seen[$2,$3]++; next}
+            $3=="ws" && $5==4096 && $6==128 && $7==524288 {seen[$2,$3]++; next}
+            {exit 1}
+            END {if (NR!=10 || length(seen)!=9) exit 1}' benchmarks/results/worker-allocations/workloads-x64/allocations.csv
           for batch in initial repeat; do
             for os in linux macos windows; do
               node scripts/poller-report.mjs "benchmarks/results/pollers/$batch/$os"
