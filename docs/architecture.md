@@ -58,11 +58,15 @@ sequenceDiagram
     H->>Q: Mark the owned slot for another turn
     W->>Q: Publish the finished turn under the same lock
     Q->>H: A worker acquires the next turn
-    H->>H: Claim the timer if still current
-    H->>H: Run OnTimer
+    alt Timer still ready
+        H->>H: Claim timer and remove registration
+        H->>H: Run OnTimer
+    else Previous owner cancelled or replaced it
+        H->>H: Skip the stale notification
+    end
 ```
 
-The diagram shows one legal outcome. Either worker can claim the next turn. Under Steal, the timer lock protects both the [heap and hierarchical wheel](deadlines.md). With one owner, extending a distant wheel deadline can update the timestamp in place. The home worker isolates standalone callbacks in a separate heap in this configuration. The home queue lock protects ownership under Steal. Neither lock is held while application callbacks execute. If a timer expires while the socket is armed for one-shot I/O, the home worker first revokes that interest before allowing a steal. Linux Balanced uses persistent level-triggered interest and one owner. See [polling details](polling.md).
+The diagram shows the [connection deadline](protocol.md#timers-and-cancellation) path. Standalone callbacks are claimed when the event loop removes them from its heap. They bypass the connection queue. Either worker can claim the next turn. Under Steal, the timer lock protects both the [heap and hierarchical wheel](deadlines.md). With one owner, extending a distant wheel deadline can update the timestamp in place. The home worker isolates standalone callbacks in a separate heap in this configuration. The home queue lock protects ownership under Steal. Neither lock is held while application callbacks execute. If a timer expires while the socket is armed for one-shot I/O, the home worker first revokes that interest before allowing a steal. Linux Balanced uses persistent level-triggered interest and one owner. See [polling details](polling.md).
 
 ## Native boundary
 

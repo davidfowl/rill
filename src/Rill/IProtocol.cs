@@ -105,5 +105,7 @@ public readonly ref struct ConnectionContext
         timers.Schedule(ref slot.TimerHead, Id, timestamp, timerId);
     }
 
+    /// <summary>Cancel the current registration for this ID, even if already due.
+    /// Returns false if absent or already claimed for dispatch.</summary>
     public bool CancelTimer(int timerId) => timers.CancelBound(ref slot.TimerHead, timerId);
 }

@@ -33,7 +33,29 @@ The context is a borrowed `readonly ref struct`. Both references are valid only 
 
 Rill owns the descriptor, blocking mode and poll registration. Never retain, close, transfer or re-register the handle. Avoid direct reads and writes. They bypass buffered input, pending output, I/O budgets and statistics, and can reorder bytes. The OS may reuse the same number immediately after close.
 
-## Connection deadlines
+## Timers and cancellation
+
+Choose the owner of the work. A worker can sample counters or refill a shared quota even when there are no connections. A connection can expire a session or send a heartbeat while holding exclusive access to its state. Both use one-shot deadlines on the event loop, in monotonic `Stopwatch` timestamp units. A deadline makes work eligible. A busy worker can run it late.
+
+| Owner | Arm | Cancel | Last point cancellation can win |
+|---|---|---|---|
+| Worker | `server.ScheduleAt(timestamp, callback, worker)` | `token.Cancel()` from any thread | Before the worker removes the callback from the heap |
+| Connection | `c.ScheduleAt(timestamp, id)` or `c.ScheduleAfter(delay, id)` | `c.CancelTimer(id)` during a connection callback | Before the worker claims that ID for `OnTimer`, even if expiry has queued a turn |
+
+### Worker callbacks
+
+```csharp
+long due = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
+TimerToken token = server.ScheduleAt(due, SampleCounters, worker: 0);
+// From a control thread, if the sample is no longer needed
+bool prevented = token.Cancel();
+```
+
+The worker defaults to zero. Passing timestamp zero makes the callback immediately eligible. The callback can run before the caller receives the token. Keep it short. It runs on the selected thread and has no ownership of any connection. It can outlive a connection, so never retain a context or rely on worker affinity to access a slot. The [allocation probe](../benchmarks/Rill.Benchmarks/AllocationLab.cs) uses immediate callbacks to read each worker’s own allocation counter.
+
+`TimerToken` is a copyable value identifying one registration. All copies refer to the same deadline. A successful cancellation prevents invocation. A false result can mean the token was empty, cancelled, claimed, or invalidated by shutdown. **It does not mean the callback has finished.** A stale copy cannot cancel a new occupant of the same timer slot. For an external resource that must outlive a callback, arrange a completion signal or wait for server disposal on a control thread.
+
+### Connection deadlines
 
 ```csharp
 c.ScheduleAfter(TimeSpan.FromSeconds(10), timerId: 1);
@@ -41,15 +63,21 @@ c.ScheduleAt(Stopwatch.GetTimestamp() + Stopwatch.Frequency, timerId: 2);
 bool cancelled = c.CancelTimer(1);
 ```
 
-IDs are local to the connection. Setting the same ID replaces the previous deadline. Both methods schedule one callback. Use an absolute `Stopwatch` deadline for periodic work if you need to avoid drift. Decide whether missed periods should be skipped or caught up.
+IDs are local to the connection. Setting the same ID replaces the previous deadline. Cancellation by ID targets the **current** registration. After a refresh, cancelling that ID removes the new deadline. Each deadline fires at most once. Use an absolute `Stopwatch` deadline for periodic work if you need to avoid drift. Decide whether missed periods should be skipped or caught up.
 
 Every connection carries a single integer link to its timers. With k IDs on a connection and n deadlines on a worker, the default indexed min-heap costs O(k + log n) for replacement or cancellation. Storage grows and is reused. Bound the number of timer IDs in application code.
 
 Set `new Options { ConnectionTimers = TimerIndex.HierarchicalWheel }` to try the [hierarchical wheel](deadlines.md) for idle deadlines. Extending a distant deadline can leave its bucket unchanged. This takes O(1) for the head ID, O(k) to find another ID. The wheel uses an exact heap for near deadlines. A large cohort can incur work when the original bucket opens even if few timers fire. Standalone worker callbacks always use a heap.
 
-Expiry marks an entry ready and queues its connection. A worker claims it immediately before invoking `OnTimer`. Cancellation or replacement can still win between expiry and dispatch. Ready timers on one connection are claimed by deadline and then insertion order. Close removes all pending deadlines. A reused slot has a different generation. The worker examines up to 16 expirations and 64 wheel promotions per pass and up to eight timer callbacks per connection turn before trying I/O. These limits cannot preempt application code. The [heartbeat workload](../benchmarks/Rill.Benchmarks/BoundTimersLab.cs) shows server push from a timer and rearming on write completion.
+Expiry marks an entry ready and queues its connection. A worker claims it immediately before invoking `OnTimer`. Cancellation or replacement can still win between expiry and dispatch. Ready timers on one connection are claimed by deadline and then insertion order. Closing suppresses further timer callbacks and rejects new deadlines. Cleanup removes all remaining deadlines before `OnClose`. A reused slot has a different generation. The worker examines up to 16 expirations and 64 wheel promotions per pass and up to eight timer callbacks per connection turn before trying I/O. These limits cannot preempt application code. The [heartbeat workload](../benchmarks/Rill.Benchmarks/BoundTimersLab.cs) shows server push from a timer and rearming on write completion.
 
-`Server.ScheduleAt(long timestamp, Action callback, int worker = 0)` remains available for standalone worker timers. Its `TimerToken.Cancel()` is safe from other threads. These callbacks have no connection ownership and can outlive a connection.
+### What cancellation stops
+
+Cancelling a timer only prevents that invocation. It cannot interrupt a callback, retract a send, or cancel an external operation. An idle timer that should disconnect a peer must explicitly call `c.Abort()` or `c.Close()`. If you need a deadline on a slow write, keep the connection open while it drains. Arm the deadline when submitting the write, cancel it in `OnWritable`, and abort on timeout. Calling `Close()` immediately would suppress the timeout.
+
+Rill has no public cross-thread command to cancel a connection timer by connection ID. A standalone callback on the home worker cannot substitute for a serialized connection turn, especially with stealing. For an external cancellation signal today, protocol code can check a shared flag in its next callback. Changing the flag alone will not wake an idle connection.
+
+See the [worker handoff diagram](architecture.md#a-timer-fires-during-a-stolen-turn). The [dispatch tests](../tests/Rill.Tests/TimerTests.cs) cover the standalone cancellation race. The [heap](../tests/Rill.Tests/ProtocolTests.cs) and [wheel](../tests/Rill.Tests/WheelTests.cs) tests cancel or replace due entries before the connection claims them.
 
 ## Lifecycle and transport limits
 

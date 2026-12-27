@@ -16,7 +16,8 @@ public readonly struct TimerToken
         this.sequence = sequence;
     }
 
-    /// <summary>True only if cancellation won the race with callback dispatch.</summary>
+    /// <summary>True if this call prevented dispatch. Safe to call from any thread.
+    /// False does not guarantee that the callback has finished.</summary>
     public bool Cancel() => owner?.Cancel(index, sequence) ?? false;
 }
 

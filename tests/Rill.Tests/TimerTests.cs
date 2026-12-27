@@ -45,7 +45,40 @@ static class TimerTests
         Require(!default(TimerToken).Cancel(), "default token");
         heap.Stop();
 
-        foreach (var index in Enum.GetValues<TimerIndex>()) WorkerTests(index);
+        foreach (var index in Enum.GetValues<TimerIndex>())
+        {
+            DispatchBoundary(index, ownerOnly: false);
+            DispatchBoundary(index, ownerOnly: true);
+            WorkerTests(index);
+        }
+    }
+
+    static void DispatchBoundary(TimerIndex index, bool ownerOnly)
+    {
+        // Drive dispatch one step at a time without relying on thread timing.
+        var timers = new Timers(index, ownerOnly: ownerOnly);
+        bool ran = false;
+        var token = timers.Add(0, () => ran = true, null);
+        var copy = token;
+        var claimed = timers.TakeDue(0) ?? throw new Exception("Missing worker callback");
+        Require(!copy.Cancel() && !ran, "Worker cancellation won after claim");
+        claimed();
+        Require(ran && !token.Cancel(), "Claimed worker timer did not run");
+
+        int head = 0;
+        timers.Schedule(ref head, 42, 0, 7);
+        timers.TakeDue(0, out long tag);
+        Require(tag == 42 && timers.CancelBound(ref head, 7), "Cannot cancel ready deadline");
+        Require(!timers.TryClaim(ref head, out _), "Cancelled deadline still ready");
+        timers.Schedule(ref head, 42, 0, 7);
+        timers.TakeDue(0, out tag);
+        Require(tag == 42 && timers.TryClaim(ref head, out int id) && id == 7, "Missing bound timer");
+        Require(!timers.CancelBound(ref head, 7), "Bound cancellation won after claim");
+        timers.Schedule(ref head, 42, Frequency, 7);
+        timers.Schedule(ref head, 42, Frequency * 2, 7);
+        Require(timers.CancelBound(ref head, 7) && head == 0 && timers.Next == long.MaxValue,
+            "Cancellation by ID must remove the replacement");
+        timers.Stop();
     }
 
     static void WorkerTests(TimerIndex index)
