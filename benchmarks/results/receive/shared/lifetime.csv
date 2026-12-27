@@ -1,0 +1,16 @@
+profile,run,mode,finish,turns,polls,events,repeats
+candidate,1,saturated,1,1553526,584203,1549426,0
+candidate,1,fixed,1,1995944,781756,1991844,0
+candidate,1,http,1,99514,61301,99506,0
+candidate,1,redis,1,1527195,510509,1527171,0
+candidate,1,idle,1,20480,20735,16384,0
+candidate,2,fixed,1,2014902,812808,2010802,0
+candidate,2,http,1,99314,59998,99306,0
+candidate,2,redis,1,1516342,469333,1516318,0
+candidate,2,idle,1,20480,20735,16384,0
+candidate,2,saturated,1,1529668,604443,1525568,0
+candidate,3,http,1,99046,62377,99038,0
+candidate,3,redis,1,1518647,463786,1518623,0
+candidate,3,idle,1,20480,20735,16384,0
+candidate,3,saturated,1,1499826,595580,1495726,0
+candidate,3,fixed,1,1967784,771915,1963684,0

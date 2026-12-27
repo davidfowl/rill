@@ -1,5 +1,7 @@
 # Does the WebSocket scheduler need to change?
 
+The [six-transport follow-up](receive.md) uses the same compiled parser with libuv, Netty and Kestrel as well. Its runner and CPU topology differ from this three-server study.
+
 **Keep Balanced and the existing round-robin acceptor as the defaults.** The current WebSocket result depends on how quickly the client can issue work, what each wake costs and how long the client waits to read replies. A worker consuming less than one core can be waiting for incoming data. Extra work stealing cannot by itself fix that.
 
 [Full comparison](../benchmarks/results/matched/summary.md) · [Scheduling controls](../benchmarks/results/matched/policies/summary.md) · [Raw data](../benchmarks/results/matched)

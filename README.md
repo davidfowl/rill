@@ -86,39 +86,26 @@ The [protocol contract](docs/protocol.md) covers pause, resume, yield, close, ab
 
 ## Benchmarks
 
-The [matched comparison](benchmarks/results/footprint/speed/summary.md) runs the **same compiled protocol code** on Rill, Tokio and C++ epoll. Each server uses two workers. A separate load generator verifies every reply. The throughput and latency figures are medians of four fresh-process runs per configuration on Linux x64 TCP loopback. Client and server share a four-CPU quota.
+The [six-server study](docs/receive.md) runs the same compiled application protocol over loopback on one Linux x64 runner. The client and each server share four logical CPUs on two cores. Each cell is a median of three trials. The Rill row uses a **research build** with worker-local receive storage, Native AOT, Server GC, readiness batching, a timing wheel and reply reuse. A [separate comparison](benchmarks/results/receive/paired/summary.md) found no consistent gain from the receive change, so the library keeps its existing buffer ownership.
 
-| Workload | Rill · Native AOT | Tokio | C++ epoll |
-|---|---:|---:|---:|
-| HTTP · 1 MiB downloads | 47.18 Gbit/s | 56.13 Gbit/s | 54.10 Gbit/s |
-| Redis · pipelines of 16 GETs | 2.58M GET/s | 2.38M GET/s | 2.79M GET/s |
-| WebSocket · 4,096 stateful connections | 217.0K updates/s | 273.9K updates/s | 204.3K updates/s |
-| WebSocket · server CPU per update | 6.25 µs | 6.07 µs | 5.67 µs |
-| WebSocket · p99 from send to verification | 893 µs | 546 µs | 984 µs |
+| Server | HTTP Gbit/s | Redis M GET/s | WebSocket k/s | Server µs/update | Send p99 µs | Idle RSS MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| Rill candidate | 103.70 | 3.01 | 187.62 | 9.47 | 789 | 10.34 |
+| Tokio | 102.05 | 2.78 | 169.17 | 9.77 | 1216 | 14.09 |
+| C++ epoll | 106.08 | 3.11 | 190.69 | 9.05 | 894 | 11.49 |
+| libuv | 104.46 | 2.99 | 187.35 | 9.82 | 831 | 12.45 |
+| Netty | 101.23 | 2.86 | 152.53 | 11.41 | 946 | 138.89 |
+| Kestrel | 58.76 | 2.24 | 128.13 | 16.91 | 1341 | 85.16 |
 
-Rill used Balanced scheduling and Server GC. HTTP used ordinary writes with a 2 MiB base quantum. The WebSocket workload kept up to 64 updates in flight and checked four idle expirations. The two client threads used nearly two cores, so these rates describe the client and server together.
+HTTP uses ordinary writes of 1 MiB objects. Redis pipelines 16 GETs. The WebSocket client checks every sequence and running total. Send p99 runs from dispatch through verification at saturation. At 300K scheduled arrivals/s the Rill candidate fell behind. Its p99 from intended arrival was **2.364 seconds**. The [CPU split](benchmarks/results/receive/split/summary.md) shows why this runner cannot establish generator headroom at 300K/s.
 
-With [four pinned workers and local clients](docs/network-placement.md), Rill delivered **81.59 Gbit/s for HTTP and 6.50M GET/s for Redis** under normal Linux scheduling. All six trials exceeded 80 Gbit/s or 4M GET/s respectively. C++ led HTTP under that policy. The three Redis medians were within 1% of one another. Linux batch scheduling increased Rill’s HTTP rate to 86.91 Gbit/s but the slowest client completed only 55.5% as many downloads as the fastest.
-
-In a [six-round Linux saturation test](docs/dispatch.md), four workers with `FinishReadyBatch = true` and reply reuse delivered **378.2K verified WebSocket updates/s** at 4.23 µs server CPU per update. The default poll interval delivered 371.4K, Tokio 355.2K and C++ epoll 381.6K. The ranges overlap. The client and server shared CPUs under Linux batch scheduling. [Earlier rotations](docs/single-process.md) include a run where Rill trailed both peers.
-
-Latency depends on where the clock starts. At 300K scheduled arrivals/s the [client experiment](docs/senders.md) measured 151 µs p99 from dispatch and 18.35 ms from scheduled arrival with a sleeping, grouped sender and the default poll interval. The [fixed arrival comparison](docs/dispatch.md#fixed-arrivals) checks both intervals for each server.
+[Throughput, latency, CPU and fairness](benchmarks/results/receive/shared/summary.md) · [Raw data](benchmarks/results/receive/shared) · [Earlier two-worker results](benchmarks/results/footprint/speed/summary.md) · [Pinned clients](docs/network-placement.md) · [Epoll scheduling](docs/dispatch.md)
 
 ### Memory
 
-Median server process RSS for the same three implementations, including shared libraries. The client runs separately. Kernel socket buffers are outside process RSS.
+Idle RSS includes the entire server process with 4,096 open WebSockets and one five-minute deadline each. The client runs separately. Kernel socket memory is outside process RSS. The Rill candidate used the least idle RSS in this study and missed the 7 MiB target. Its [idle measurements](benchmarks/results/receive/shared/resident.csv) ranged from 10.21 to 10.36 MiB.
 
-| Workload | Rill · Native AOT | Tokio | C++ epoll |
-|---|---:|---:|---:|
-| HTTP · 8 active connections | 6.02 MiB | 4.24 MiB | 4.55 MiB |
-| Redis · 24 active connections | 5.08 MiB | 3.40 MiB | 3.66 MiB |
-| WebSocket · 4,092 active after 4 expirations | 7.51 MiB | 10.64 MiB | 7.58 MiB |
-| WebSocket · 4,096 idle, no timers | 7.11 MiB | 10.14 MiB | 7.57 MiB |
-| WebSocket · 4,096 idle, one timer each | 7.51 MiB | 10.67 MiB | 7.57 MiB |
-
-[Active RSS](benchmarks/results/footprint/speed/summary.md#server-memory-under-load) was sampled at the end of each of the four throughput trials. The [idle sweep](benchmarks/results/footprint/summary.md) used three fresh processes per setting, five-minute deadlines when enabled and no forced collection. The matched WebSocket application reserves a 160-byte output buffer per connection in each runtime.
-
-The [four-worker host with reply reuse](docs/single-process.md#startup-and-reply-buffer-reuse) used **6.98 MiB** with 4,096 idle sessions and one deadline each. In a [separate Rill experiment](docs/footprint.md#reusing-output-in-the-shared-protocol), reusing drained buffers reduced RSS from **7.51 to 6.67 MiB** with 4,096 idle connections and a deadline on each. The table above keeps the same buffer policy across all three servers.
+Rill used [6.98 MiB on an earlier host](docs/single-process.md#startup-and-reply-buffer-reuse). Runtime versions, host memory mappings and workload settings matter. The [memory study](docs/footprint.md) separates idle, active and shared memory costs.
 
 ### C# sample measurements
 

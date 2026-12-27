@@ -1,6 +1,14 @@
 # Comparing runtime implementations
 
-For the same application logic on Rill, Tokio and C++ epoll, run the [matched trials](../../docs/matched.md). The independent implementations below are whole-server comparisons.
+For a [shared application protocol on all six transports](../../docs/receive.md), install the prerequisites below including JDK 21 and libuv development headers. Add the [C++ prerequisites](../../docs/native.md) and use the following commands on Linux x64. The shared layout lets the runtimes distribute work within the same CPU mask.
+
+```sh
+MATCH_SHARED=1 bash scripts/build-matched.sh
+node tests/matched.mjs --shared
+LAYOUT=shared bash scripts/receive-lab.sh
+```
+
+The earlier [three-server comparison](../../docs/matched.md) covers Rill, Tokio and C++ epoll. The independent implementations below are whole-server comparisons.
 
 These are optional Linux x64 benchmark servers for a trusted loopback client. They implement only the messages sent by [Rill.Benchmarks](../Rill.Benchmarks/Program.cs). Use them locally. The library and the normal test suite have no Rust, Java or libuv dependencies.
 

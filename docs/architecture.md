@@ -30,6 +30,12 @@ stateDiagram-v2
 
 An explicit pause with no timer or pending write leaves the connection parked until server shutdown. Shutdown can reclaim slots from any state after all workers stop. It may call `OnClose` for an admitted connection that never got its first turn.
 
+## What happens to partial input?
+
+The span in `OnRead` is borrowed for one callback. Return without consuming an incomplete field and Rill waits for more bytes. After `Consume(n)`, Rill can present the remaining suffix in the same turn. An outstanding reply drains first. Store the parse phase and counters in `TState`.
+
+The [bulk parser](../samples/Rill.Bulk/BulkProtocol.cs) processes up to 1 MiB a chunk at a time. It can finish a payload, leave a lone carriage return buffered, then verify the line feed on a later turn. The [slot](../src/Rill/Connections.cs) holds the array and cursors until every byte is consumed. If the buffer fills, the transport compacts it before growing it. An incomplete field that fills `MaxInputBytes` without progress closes the connection. The [handoff experiment](receive.md) measures the cost of delaying the assignment of the array to the slot.
+
 ## What is in a slot?
 
 ```text

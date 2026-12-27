@@ -74,6 +74,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Validate archived receive and CPU placement records
+        run: |
+          dir=benchmarks/results/receive
+          for file in scripts/{build-event-peers,receive-lab,compare-disjoint,compare-http-source}.sh; do bash -n "$file"; done
+          node scripts/receive-report.mjs "$dir/paired"
+          node scripts/receive-report.mjs "$dir/shared"
+          node scripts/disjoint-report.mjs "$dir/split"
+          node scripts/http-source-report.mjs "$dir/source"
+          git diff --exit-code -- "$dir"
       - name: Build Linux benchmark peers with the shared protocol
         run: |
           sudo apt-get update

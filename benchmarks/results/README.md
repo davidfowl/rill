@@ -1,9 +1,10 @@
 # Benchmark records
 
-All runs used TCP loopback on Linux x64. Compare like trials within a study. The client and server shared a four-CPU quota. A row from a different study can have a different warm-up, load pattern, runtime revision or GC setting.
+All runs used TCP loopback on Linux x64. Compare like trials within a study. The client and server use the CPU limits and placement recorded in each study. A row from a different study can have a different warm-up, load pattern, runtime revision or GC setting.
 
 | Study | Data | How to repeat |
 |---|---|---|
+| Receive handoff and six matched transports | [Paired](receive/paired/summary.md) · [Shared](receive/shared/summary.md) · [CPU budgets](receive/split/summary.md) · [HTTP source alignment](receive/source/summary.md) | [Design and reproduction](../../docs/receive.md) |
 | WebSocket epoll interval and slot placement | [Saturation](locality/dispatch/summary.md) · [Fixed arrivals](locality/dispatch-paced/summary.md) · [Lifetime counters](locality/dispatch/lifetime.csv) | [Poll interval study](../../docs/dispatch.md) |
 | WebSocket dispatch delays and client CPU | [Full comparison](senders/summary.md) · [Thread timings](senders/phases.csv) · [Pilots](senders/pilots/README.md) | [Arrival groups and Linux scheduling](../../docs/senders.md) |
 | HTTP and Redis with four pinned workers | [Throughput, CPU, latency, RSS and fairness](network/paired/summary.md) · [All trials](network/paired/network.csv) · [Pilot](network/pilot/network.csv) | [Worker and client placement](../../docs/network-placement.md) |
