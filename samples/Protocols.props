@@ -1,0 +1,11 @@
+<Project>
+  <!-- Link the sample code directly so the benchmarks measure the same protocol structs. -->
+  <ItemGroup>
+    <Using Include="Rill.Samples" />
+    <Compile Include="$(MSBuildThisFileDirectory)Common/ProtocolDriver.cs" Link="Samples/ProtocolDriver.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Rill.Http/HttpRequest.cs" Link="Samples/HttpRequest.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Rill.Http/HttpProtocol.cs" Link="Samples/HttpProtocol.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Rill.Redis/RedisProtocol.cs" Link="Samples/RedisProtocol.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Rill.WebSockets/WebSocketProtocol.cs" Link="Samples/WebSocketProtocol.cs" />
+  </ItemGroup>
+</Project>

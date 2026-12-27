@@ -27,8 +27,8 @@ sealed class WireHandler : ConnectionHandler
     {
         ISession parser = Work switch
         {
-            "http" => new Objects(),
-            "redis" => new Cache(),
+            "http" => new ObjectSession(),
+            "redis" => new CacheSession(),
             "ws" or "idle" => new Realtime(),
             _ => throw new InvalidOperationException()
         };

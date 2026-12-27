@@ -17,16 +17,19 @@ sealed class RuntimePeer : IEndpoint, IDisposable
         File.WriteAllBytes(Path.Combine(directory, "redis.bin"), Cache.Records);
     }
 
-    RuntimePeer(string name, string work, int workers)
+    internal int Pid => child.Id;
+    internal RuntimePeer(string name, string work, int workers, int idleMs = 0, int limit = 4096)
     {
         string[] command = name switch
         {
-            "rill" => ["dotnet", typeof(RuntimePeer).Assembly.Location, "serve", work, "Balanced", workers.ToString(), "0"],
+            "heap" or "wheel" or "rill" => ["dotnet", typeof(RuntimePeer).Assembly.Location, "serve", work, "Balanced", workers.ToString(), "0"],
             "bulk" or "shared" or "shared-bulk" when work == "http" =>
                 ["dotnet", typeof(RuntimePeer).Assembly.Location, "serve", work, "Balanced", workers.ToString(),
                     "0", name == "shared" ? "65536" : "524288"],
             "kestrel" => ["dotnet", "benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll", work, workers.ToString()],
-            "tokio" => [Assets + "/rust/release/rill-tokio-peer", work, workers.ToString(), Assets],
+            "tokio" => [Assets + "/rust/release/rill-tokio-peer", work, workers.ToString(), Assets, idleMs.ToString()],
+            "aot" => [Assets + "/aot/RillAot", work, workers.ToString()],
+            "cpp" => [Assets + "/cpp-peer", work, workers.ToString(), Assets, idleMs.ToString()],
             "tokio-shared" when work == "http" =>
                 [Assets + "/rust/release/rill-tokio-peer", work, workers.ToString(), Assets, "shared"],
             "netty" => ["java", "-cp", Assets + "/netty" + Path.PathSeparator + Assets + "/netty/*",
@@ -41,8 +44,11 @@ sealed class RuntimePeer : IEndpoint, IDisposable
             RedirectStandardOutput = true
         };
         foreach (var arg in command.AsSpan(1)) start.ArgumentList.Add(arg);
-        if (command[0] == "dotnet") ServerRuntime.Configure(start);
-        start.Environment["RILL_API"] = name is "shared" or "shared-bulk" ? "shared" : "inline";
+        if (command[0] == "dotnet" || name == "aot") ServerRuntime.Configure(start);
+        start.Environment["RILL_TIMERS"] = name == "wheel" ? "HierarchicalWheel" : "Heap";
+        start.Environment["RILL_LIMIT"] = limit.ToString();
+        start.Environment["RILL_IDLE_MS"] = idleMs.ToString();
+        start.Environment["RILL_API"] = idleMs != 0 ? "inline-timed" : name is "shared" or "shared-bulk" ? "shared" : "inline";
         start.Environment["RILL_REQUIRE_SENDFILE"] = "1";
         start.Environment.Remove("RILL_EPOLL");
         start.Environment.Remove("RILL_RING");
@@ -63,6 +69,13 @@ sealed class RuntimePeer : IEndpoint, IDisposable
         if (collect) throw new NotSupportedException();
         child.Refresh();
         return new(default, child.TotalProcessorTime.Ticks, child.WorkingSet64, child.PeakWorkingSet64, 0, 0, 0);
+    }
+
+    internal Snapshot ManagedSample()
+    {
+        child.StandardInput.WriteLine("sample");
+        return System.Text.Json.JsonSerializer.Deserialize<Snapshot>(child.StandardOutput.ReadLine()
+            ?? throw new IOException("Lost server"))!;
     }
 
     public void Dispose()

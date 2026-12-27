@@ -100,8 +100,8 @@ static class DispatchLab
         Action<int, bool>[] cases = [
             Make<ObjectAdapter, ObjectAdapter>("echo", "protocol", Echo, Echo, () => new(new EchoObject()), tiny),
             Make<EchoInline, ObjectAdapter>("echo", "inline", Echo, Echo, () => new(new EchoObject()), tiny),
-            Make<SessionAdapter, SessionAdapter>("redis", "session", request, reply, () => new(new Cache()), cache),
-            Make<ObjectAdapter, ObjectAdapter>("redis", "protocol", request, reply, () => new(new Cache()), cache),
+            Make<SessionAdapter, SessionAdapter>("redis", "session", request, reply, () => new(new CacheSession()), cache),
+            Make<ObjectAdapter, ObjectAdapter>("redis", "protocol", request, reply, () => new(new CacheSession()), cache),
             Make<CacheProtocol, CacheState>("redis", "inline", request, reply, () => default, cache),
             Make<DirectCacheProtocol, CacheState>("redis", "direct", request, reply, () => default, cache)
         ];

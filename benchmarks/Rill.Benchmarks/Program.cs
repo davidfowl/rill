@@ -7,6 +7,19 @@ using Rill;
 using Lab;
 
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+if (args is ["rio"]) { WindowsRioLab.Run(); return; }
+if (args is ["storm"]) { StormLab.Run(); return; }
+if (args is ["refresh", var target, var clients, var period, var preheat, var iteration])
+{
+    RefreshLab.Run(target, int.Parse(clients), int.Parse(period), int.Parse(preheat), int.Parse(iteration));
+    return;
+}
+if (args is ["deadlines", var indexName, var entries, var passes, var pass])
+{
+    DeadlineLab.Measure(indexName, 4096, 32, 0);
+    DeadlineLab.Measure(indexName, int.Parse(entries), int.Parse(passes), int.Parse(pass));
+    return;
+}
 if (args is ["fixtures", var output]) { RuntimePeer.Fixtures(output); return; }
 if (args is ["runtime", var engine, var workload, var count, var durationText, var warmup, var run])
 {
@@ -18,8 +31,8 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
     ServerRuntime.Verify("rill");
     Func<ISession> make = work switch
     {
-        "http" => () => new Objects(),
-        "redis" => () => new Cache(),
+        "http" => () => new ObjectSession(),
+        "redis" => () => new CacheSession(),
         "ws" => () => new Realtime(),
         _ => throw new ArgumentException("Unknown protocol")
     };
@@ -31,7 +44,8 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
         Policy = Enum.Parse<Scheduling>(policy),
         BalancedPoll = Enum.Parse<EpollMode>(Environment.GetEnvironmentVariable("RILL_EPOLL") ?? "Level"),
         UseIoUring = Environment.GetEnvironmentVariable("RILL_RING") == "1",
-        MaxConnections = 4096
+        ConnectionTimers = Enum.Parse<TimerIndex>(Environment.GetEnvironmentVariable("RILL_TIMERS") ?? "Heap"),
+        MaxConnections = int.Parse(Environment.GetEnvironmentVariable("RILL_LIMIT") ?? "4096")
     };
     if (args.Length == 6) options = options with { Quantum = int.Parse(args[5]) };
     string? api = Environment.GetEnvironmentVariable("RILL_API");
@@ -111,7 +125,7 @@ if (args is ["bench", var repeats, var seconds, var wsSeconds, var workers, var 
             }
     return;
 }
-Console.Error.WriteLine("dispatch | quantum | timers | heartbeats | memory | cycles | serve <redis|http|ws> <policy> <workers> <port> [quantum] | bench <repeats> <seconds> <wsSeconds> <workers> <all|redis|http|ws> <all|comma-separated policies> | fixtures <path> | runtime <name> <work> <workers> <seconds> <warmup> <run>");
+Console.Error.WriteLine("storm | rio | refresh <heap|wheel|cpp|tokio> <clients> <seconds> <warm> <run> | deadlines <heap|wheel|locked|eager> <entries> <rounds> <run> | dispatch | quantum | timers | heartbeats | memory | cycles | serve <redis|http|ws> <policy> <workers> <port> [quantum] | bench <repeats> <seconds> <wsSeconds> <workers> <all|redis|http|ws> <all|comma-separated policies> | fixtures <path> | runtime <name> <work> <workers> <seconds> <warmup> <run>");
 Environment.ExitCode = 2;
 
 record Snapshot(Statistics Stats, long Cpu, long Rss, long High, long Alloc, long Heap, int Gen0);

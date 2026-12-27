@@ -41,7 +41,7 @@ static class TimersLab
 
     static void Run(bool loaded, bool precise)
     {
-        using var server = new Server(() => new Cache(), new() { Workers = 1, PreciseTimers = precise });
+        using var server = new Server(() => new CacheSession(), new() { Workers = 1, PreciseTimers = precise });
         using var signal = new ManualResetEventSlim();
         const int total = 1000;
         var late = new long[total];

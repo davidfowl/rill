@@ -2,6 +2,8 @@
 
 These are optional Linux x64 benchmark servers for a trusted loopback client. They implement only the messages sent by [Rill.Benchmarks](../Rill.Benchmarks/Program.cs). Use them locally. The library and the normal test suite have no Rust, Java or libuv dependencies.
 
+See [native comparisons](../../docs/native.md) for the C++ epoll peer, Tokio idle deadlines and the optional Rill Native AOT host.
+
 ## Reproduce
 
 Use the .NET 10 SDK, Node 24, Rust with Cargo, JDK 21, a C compiler, libuv and OpenSSL development headers, pkg-config, curl and Bash. Allow at least 4,200 file descriptors per process. The build downloads the Cargo dependencies in the lockfile and verifies the pinned Netty jars from Maven Central. All benchmark binaries and fixtures live under the ignored artifacts directory or build output directories.
@@ -30,7 +32,7 @@ RILL_GC=server PRIOR_NATIVE=artifacts/control RESULTS=artifacts/server-gc SOAK_S
 
 | Server | Path under test |
 |---|---|
-| Rill | [Static protocols](../Rill.Benchmarks/InlineProtocols.cs), Balanced, level-triggered epoll, inline state and no idle timer |
+| Rill | [Sample protocols](../../samples/README.md), Balanced, level-triggered epoll, inline state and no idle timer |
 | [Tokio](tokio/src/main.rs) | Release Rust build, multithreaded Tokio runtime, one asynchronous task per stream and write_all |
 | [Netty](netty/NettyPeer.java) | Native epoll transport, one acceptor, pooled direct output buffers and a ByteToMessageDecoder per stream |
 | [libuv](libuv/peer.c) | C implementation, one POSIX acceptor dispatching round robin to uv_tcp_t handles on independent loops, uv_try_write with uv_write on partial sends |

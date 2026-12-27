@@ -45,8 +45,13 @@ static class TimerTests
         Require(!default(TimerToken).Cancel(), "default token");
         heap.Stop();
 
+        foreach (var index in Enum.GetValues<TimerIndex>()) WorkerTests(index);
+    }
+
+    static void WorkerTests(TimerIndex index)
+    {
         using var signal = new ManualResetEventSlim();
-        using var server = new Server(() => new Cache(), new() { Workers = 2 });
+        using var server = new Server(() => new CacheSession(), new() { Workers = 2, ConnectionTimers = index });
         var old = server.ScheduleAt(GetTimestamp() + 60 * Frequency, () => throw new Exception("cancelled"), 1);
         Thread.Sleep(10); // let worker enter the poll wait
         long target = GetTimestamp() + Frequency / 200;

@@ -62,6 +62,7 @@ static class Tests
         ProtocolTests.Run();
         InlineTests.Run();
         SharedPayloadTests.Run();
+        HttpTests.Run();
         Require(Realtime.Accept("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", "WebSocket handshake");
         foreach (var mode in Enum.GetValues<Scheduling>())
             foreach (var poll in mode == Scheduling.Balanced && OperatingSystem.IsLinux()
@@ -110,7 +111,7 @@ static class Tests
                 if (!failures.IsEmpty) throw new AggregateException(failures);
                 Wait(() => s.Stats.Active == 0 && Echo.Disposals == initial + 69);
                 Require(s.Failure == null && s.Stats.Faults == 2, "Handler isolation or shutdown");
-                using (var http = new Server(() => new Objects(), new() { Workers = 1, Policy = mode, BalancedPoll = poll }))
+                using (var http = new Server(() => new ObjectSession(), new() { Workers = 1, Policy = mode, BalancedPoll = poll }))
                 {
                     var (q, r) = Load.Request("http", 0);
                     using var slow = new Peer(http.Port);
@@ -122,7 +123,7 @@ static class Tests
                     for (int k = 0; k < 12; k++) slow.Expect(r);
                     Require(http.Failure == null && http.Stats.Faults == 0, "Backpressure");
                 }
-                using (var cache = new Server(() => new Cache(), new() { Workers = 1, Policy = mode, BalancedPoll = poll }))
+                using (var cache = new Server(() => new CacheSession(), new() { Workers = 1, Policy = mode, BalancedPoll = poll }))
                 {
                     var (q, r) = Load.Request("redis", 23);
                     using var p = new Peer(cache.Port);

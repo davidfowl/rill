@@ -55,7 +55,11 @@ static class BoundTimersLab
     {
         long[] late = new long[Clients * Ticks];
         Array.Fill(late, -1);
-        using var server = new Server<Heartbeat, Pulse>(new Options { Workers = 1 },
+        using var server = new Server<Heartbeat, Pulse>(new Options
+        {
+            Workers = 1,
+            ConnectionTimers = Enum.Parse<TimerIndex>(Environment.GetEnvironmentVariable("RILL_TIMERS") ?? "Heap")
+        },
             createState: () => new Pulse(late));
         var peers = new List<Peer>();
         try

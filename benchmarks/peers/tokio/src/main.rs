@@ -144,12 +144,31 @@ async fn upgrade(stream: &mut TcpStream) -> io::Result<()> {
     stream.write_all(response.as_bytes()).await
 }
 
-async fn state(mut stream: TcpStream) -> io::Result<()> {
+// Poll the same pinned Sleep on each idle wait. Reset keeps the timer
+// registered and lets Tokio defer moving it when its deadline increases.
+async fn state(mut stream: TcpStream, timeout_ms: u64) -> io::Result<()> {
+    use std::future::{poll_fn, Future};
+    use std::task::Poll;
+    use tokio::time::{sleep, Duration, Instant};
     upgrade(&mut stream).await?;
     let (mut seq, mut total) = (0i64, 0i64);
     let mut frame = [0u8; 22];
+    let timeout = Duration::from_millis(timeout_ms);
+    let mut idle = (timeout_ms != 0).then(|| Box::pin(sleep(timeout)));
     loop {
-        let n = stream.read(&mut frame).await?;
+        let n = if let Some(timer) = idle.as_mut() {
+            let mut read = std::pin::pin!(stream.read(&mut frame));
+            poll_fn(|cx| {
+                if timer.as_mut().poll(cx).is_ready() {
+                    Poll::Ready(Ok(0))
+                } else {
+                    read.as_mut().poll(cx)
+                }
+            })
+            .await?
+        } else {
+            stream.read(&mut frame).await?
+        };
         if n == 0 {
             return Ok(());
         }
@@ -175,6 +194,9 @@ async fn state(mut stream: TcpStream) -> io::Result<()> {
         total += i64::from_be_bytes(frame[14..22].try_into().unwrap());
         frame[4..6].copy_from_slice(&[0x82, 16]);
         frame[14..].copy_from_slice(&total.to_be_bytes());
+        if let Some(timer) = idle.as_mut() {
+            timer.as_mut().reset(Instant::now() + timeout);
+        }
         stream.write_all(&frame[4..]).await?;
     }
 }
@@ -182,7 +204,9 @@ async fn state(mut stream: TcpStream) -> io::Result<()> {
 fn main() -> io::Result<()> {
     let args: Vec<_> = env::args().collect();
     let work = &args[1];
+    let timeout_ms = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(0);
     let runtime = Builder::new_multi_thread()
+        .enable_time()
         .worker_threads(args[2].parse().unwrap())
         .enable_io()
         .build()?;
@@ -203,7 +227,7 @@ fn main() -> io::Result<()> {
         while let Ok((stream, _)) = listener.accept().await {
             stream.set_nodelay(true).unwrap();
             if ws {
-                tokio::spawn(state(stream));
+                tokio::spawn(state(stream, timeout_ms));
             } else {
                 tokio::spawn(requests(stream, data.clone(), http, file.clone()));
             }

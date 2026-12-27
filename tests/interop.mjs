@@ -4,14 +4,22 @@ import { once } from 'node:events'
 import assert from 'node:assert/strict'
 import { createInterface } from 'node:readline'
 import { createHash } from 'node:crypto'
+import { createConnection } from 'node:net'
+
+const samples = process.argv.includes('--samples')
+const projects = { http: 'Rill.Http', redis: 'Rill.Redis', ws: 'Rill.WebSockets' }
 async function server(work, test) {
-  const child = spawn('dotnet', ['benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll','serve',work,'Balanced','2','0'],
-                      {stdio:['pipe','pipe','inherit'],env:{...process.env,DOTNET_gcServer:'1'}})
+  const project = projects[work]
+  const args = samples
+    ? ['samples/'+project+'/bin/Release/net10.0/'+project+'.dll','0']
+    : ['benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll','serve',work,'Balanced','2','0']
+  const child = spawn('dotnet', args, {stdio:['pipe','pipe','inherit'],env:{...process.env,DOTNET_gcServer:'1'}})
   const timeout=setTimeout(()=>child.kill(),15000)
   const exited=once(child,'exit')
   try {
     const lines=createInterface({input:child.stdout})
-    const [port]=await Promise.race([once(lines,'line'),exited.then(()=>{throw Error('Server exited early')})])
+    const [line]=await Promise.race([once(lines,'line'),exited.then(()=>{throw Error('Server exited early')})])
+    const port = samples ? /^Listening on 127\.0\.0\.1:(\d+)\./.exec(line)?.[1] : line
     assert.ok(Number(port)>0)
     await test('127.0.0.1:'+port)
   } finally {
@@ -22,6 +30,9 @@ async function server(work, test) {
   }
 }
 await server('http',async host=>{
+  const probe = await fetch('http://'+host+'/probe')
+  assert.equal(probe.status, 200)
+  assert.equal(await probe.text(), 'ok')
   const hashes=new Set()
   for(let i=0;i<5;i++){
     const r=await fetch('http://'+host+'/object')
@@ -56,4 +67,37 @@ await server('ws',async host=>{
   const [event]=await closed
   assert.equal(event.code,1000)
   console.log('WebSocket state verified through 200 updates and normal close')
+})
+
+await server('redis',async host=>{
+  const socket = createConnection({host:'127.0.0.1', port:Number(host.split(':')[1])})
+  try {
+    await once(socket,'connect')
+    // Split the first request, then exceed the 16-command response batch.
+    const request = key => '*2\r\n$3\r\nGET\r\n$3\r\n'+key+'\r\n'
+    const keys = Array.from({length:35}, (_,i)=>['000','042','999'][i%3])
+    const bytes = keys.map(request).join('')
+    socket.setNoDelay(true)
+    socket.write(bytes.slice(0,9))
+    await new Promise(resolve=>setTimeout(resolve,10))
+    socket.write(bytes.slice(9))
+    const expected = keys.length * 71
+    let received = Buffer.alloc(0)
+    for await (const chunk of socket) {
+      received = Buffer.concat([received,chunk])
+      if (received.length >= expected) break
+    }
+    assert.equal(received.length,expected)
+    const values = new Map()
+    keys.forEach((key,i)=>{
+      const record = received.subarray(71*i,71*(i+1))
+      assert.equal(record.toString('ascii',0,5),'$64\r\n')
+      assert.equal(record.toString('ascii',69),'\r\n')
+      const value = record.subarray(5,69).toString('hex')
+      if (values.has(key)) assert.equal(value,values.get(key))
+      values.set(key,value)
+    })
+    assert.equal(new Set(values.values()).size,3)
+    console.log('RESP verified 35 pipelined GETs across three keys')
+  } finally { socket.destroy() }
 })

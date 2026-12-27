@@ -24,3 +24,17 @@ cp model/Steal.cfg "$out/negative/"
   grep -F 'Invariant TimerSafety is violated' counterexample.log
   echo "Negative control detected a lost wake"
 )
+
+# Proposed TX lifetime. Returning a block at final acceptance (or abort)
+# while a kernel hold survives must fail the same safety invariant.
+java -XX:+UseParallelGC -Xmx768m -cp "$TLA_JAR" tlc2.TLC -workers 2 -cleanup \
+  -metadir "$out/TxLease" -config model/TxLease.cfg model/TxLease.tla | tee "$out/TxLease.log"
+sed 's/UnsafeReuse = FALSE/UnsafeReuse = TRUE/' model/TxLease.cfg > "$out/negative/TxLease.cfg"
+if java -XX:+UseParallelGC -Xmx768m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup \
+    -metadir "$out/negative/tx" -config "$out/negative/TxLease.cfg" model/TxLease.tla \
+    > "$out/negative/recycle.log" 2>&1; then
+  echo "The deliberately broken TX release passed unexpectedly" >&2
+  exit 1
+fi
+grep -F 'Invariant LeaseSafety is violated' "$out/negative/recycle.log"
+echo "Negative control detected reuse with a live kernel reference"

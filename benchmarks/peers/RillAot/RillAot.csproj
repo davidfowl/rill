@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../../samples/Protocols.props" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Rill/Rill.csproj" />
+    <Compile Include="../../Rill.Benchmarks/BenchmarkTimers.cs" Link="BenchmarkTimers.cs" />
+    <Compile Include="../../Rill.Benchmarks/ServerRuntime.cs" Link="ServerRuntime.cs" />
+  </ItemGroup>
+</Project>

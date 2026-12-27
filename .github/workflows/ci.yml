@@ -33,6 +33,10 @@ jobs:
       - run: node tests/interop.mjs
         env:
           RILL_API: inline-timed
+      - run: node tests/interop.mjs --samples
+      - name: Verify native registered I/O and IOCP
+        if: runner.os == 'Windows'
+        run: dotnet benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll rio
       - run: dotnet pack src/Rill -c Release --no-build -o artifacts/packages
 
   check-model:
@@ -46,7 +50,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Check both TLA+ configurations and the lost wakeup control
+      - name: Check scheduler and TX lifetime models with negative controls
         run: |
           export TLA_JAR="$RUNNER_TEMP/tla2tools.jar"
           curl --fail --location --retry 3 --output "$TLA_JAR" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
