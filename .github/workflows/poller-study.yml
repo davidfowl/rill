@@ -1,0 +1,40 @@
+name: Native poller diagnostics
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/pollers]
+    paths: ['benchmarks/Rill.Benchmarks/PollerStudy*.cs']
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Time native waits on established loopback connections
+        shell: bash
+        run: |
+          if [[ $RUNNER_OS == macOS ]]; then ulimit -Sn 4096; fi
+          dotnet build benchmarks/Rill.Benchmarks -c Release
+          mkdir -p artifacts/native
+          echo "revision=$(git rev-parse HEAD) sdk=$(dotnet --version) tiering=off" | tee artifacts/native/results.txt
+          DOTNET_TieredCompilation=0 dotnet benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll poller-study | tee -a artifacts/native/results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: poll-${{ matrix.runner }}
+          path: artifacts/native/*
+          if-no-files-found: warn
