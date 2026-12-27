@@ -28,7 +28,7 @@ const out = clientOnly ? ['# Client socket costs by server', '',
   '| Mode | k updates/s | Server CPU, all threads | Server kernel CPU | Worker send CPU | Worker receive CPU | Worker poll CPU | Sender send CPU | Sender receive CPU |',
   '|---|---:|---:|---:|---:|---:|---:|---:|---:|']
 const wall = clientOnly ? ['','## Client elapsed time including waits','',
-  '| Server | Send | Receive |','|---|---:|---:|'] : ['','## Elapsed time including waits','',
+  '| Server | Send | Receive | Server voluntary switches per 1k updates | Client cores |','|---|---:|---:|---:|---:|'] : ['','## Elapsed time including waits','',
   '| Mode | Worker send | Worker receive | Worker poll | Sender send | Sender receive |',
   '|---|---:|---:|---:|---:|---:|']
 const raw = ['engine,run,scope,operation,samples,estimated_cpu_us_update,estimated_elapsed_us_update']
@@ -71,8 +71,10 @@ for (const engine of engines) {
     median(runs.map(t=>(t.cpu_s-t.server_user_s)*1e6/t.updates)),
     ...clientOnly ? [median(runs.map(t=>+t.client_us_update)),median(runs.map(t=>t.client_us_update-t.client_user_s*1e6/t.updates))] : [],
     ...cols('cpu')].join(' | ')+' |')
-  wall.push('| '+[engine,...cols('elapsed')].join(' | ')+' |')
+  wall.push('| '+[engine,...cols('elapsed'),
+    ...clientOnly ? [median(runs.map(t=>1000*t.server_voluntary/t.updates)),median(runs.map(t=>+t.client_cores))] : []
+  ].join(' | ')+' |')
 }
 writeFileSync(join(dir,'costs.csv'),raw.join('\n')+'\n')
 writeFileSync(join(dir,'summary.md'),[...out,...wall,'',
-  'The probe samples about 1/64 calls. Subtract each thread’s mean clock-pair cost and multiply the sampled total by 64 before dividing by verified updates. These estimates include native interop and userspace work within the timed boundary. Only the process kernel column isolates kernel CPU. Elapsed times overlap across threads. Sampling noise and independent medians preclude exact sums.',''].join('\n'))
+  'The probe samples about 1/64 calls. Subtract each thread’s mean clock-pair cost and multiply the sampled total by 64 before dividing by verified updates. These estimates include native interop and userspace work within the timed boundary. Only the process kernel '+(clientOnly?'columns isolate':'column isolates')+' kernel CPU. Elapsed times overlap across threads. Sampling noise and independent medians preclude exact sums.',''].join('\n'))

@@ -1,0 +1,9 @@
+rounds=3 workers=2 client_only=1 window=32
+6d6a636d12d3baec6bf970e44e22b856e017db13a370d4b2dea84c103795ed22  artifacts/peers/aot/RillAot
+5c282a8df35a50cdf5375739541868d2822bf9c03c4f334648e008206f2e500a  artifacts/peers/cpp-matched
+793ff6e6f0fd3e5402c19beaaeb64f935e5390678d8208b88f48109e63c11345  artifacts/peers/rust/release/tokio-matched
+Cpus_allowed_list:	0-4
+400000 100000
+Linux 6.18.64 x86_64 GNU/Linux
+10.0.405
+6c1dcd68d8f18f083123d61a6c14efe1a061b18517d6fb80cca242e223e04054  artifacts/peers/librill_wire.so

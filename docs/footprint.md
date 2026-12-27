@@ -77,7 +77,7 @@ The [matched application](matched.md) still gives each connection a 160-byte out
 
 The compact build saved resident memory and had similar WebSocket throughput here. HTTP varied widely. In [round three](../benchmarks/results/footprint/speed/policies.csv) the standard Rill host and C++ each fell below 78K updates/s. Both runs are included. These short trials support keeping the compact switches optional. No server cleared the combined throughput, CPU and tail targets.
 
-The server CPU gap between compact Rill and Tokio was 0.09 µs/update. The client gap was 1.72 µs/update. Both clients used over 1.9 cores out of two sender threads. The four-CPU quota includes both processes. The [reader trials](kernel.md#does-the-client-change-send-cost) demonstrate how changing only the client can move server costs. Sustaining 300K/s with a fixed offered schedule and spare client capacity still needs verification.
+The server CPU gap between compact Rill and Tokio was 0.09 µs/update. The client gap was 1.72 µs/update. Both clients used over 1.9 cores out of two sender threads. The four-CPU quota includes both processes. The [reader trials](kernel.md#does-the-client-change-send-cost) demonstrate how changing only the client can move server costs. The [client call probes](kernel.md#where-does-the-generator-spend-its-time) isolate the largest difference in the send path. Sustaining 300K/s with a fixed offered schedule and spare client capacity still needs verification.
 
 ## Reproduce on Linux
 

@@ -74,6 +74,29 @@ With one worker, client voluntary switches fell as server send costs fell. Chang
 
 [Reproduction commands](footprint.md#reproduce-on-linux) include the reader controls. Use separate, uninstrumented runs to compare throughput.
 
+## Where does the generator spend its time?
+
+The [client-only probe](../benchmarks/results/footprint/client/summary.md) samples the same two FIFO senders against three uninstrumented servers. Each uses the shared application, two workers, 4,096 connections, a three-second deadline and 64 outstanding slots. The OS places both processes across five visible CPUs sharing a four-CPU quota. Three rotating trials per server used two seconds of warm-up and six seconds of measurement. The following medians are CPU microseconds per verified update except for the last column.
+
+| Server | Server CPU | Client CPU | Client kernel CPU | Client send | Client receive | Server voluntary switches per 1,000 updates |
+|---|---:|---:|---:|---:|---:|---:|
+| Rill Native AOT | 5.95 | 8.59 | 7.63 | 7.34 | 0.91 | 167 |
+| Tokio | 6.44 | 7.47 | 6.49 | 6.09 | 1.02 | 71 |
+| C++ epoll | 5.39 | 8.93 | 7.95 | 7.70 | 1.05 | 230 |
+
+The largest difference was **sending the 22-byte client update**. The sampled send boundary cost 1.25 µs more against Rill than against Tokio. Receive CPU was slightly lower against Rill. Kernel CPU covers the entire process and overlaps the send and receive estimates. Do not add the columns together. [Individual trials](../benchmarks/results/footprint/client/pressure.csv) and [calibrated call costs](../benchmarks/results/footprint/client/costs.csv) show variation even within one configuration.
+
+A server that sleeps more often may shift wakeup work onto the sender in loopback TCP. The ordering of server voluntary switch counts is consistent with this explanation. It does not prove causation. The next useful trace would correlate scheduler wakeups and kernel stacks on the sending thread with server poll transitions.
+
+At 300K/s two fully occupied generator threads have just 6.67 µs of CPU per update between them. In these runs the client used 1.90–1.95 cores and every median client cost exceeded that budget. At the measured 8.59 µs/update, sustaining 300K/s against Rill would take about 2.58 client cores if costs stayed constant. This is a capacity estimate. The measured rates describe the pair, and independent generator headroom is still missing.
+
+```sh
+bash scripts/build-matched.sh
+bash scripts/build-aot.sh
+CLIENT_ONLY=1 RESULTS=artifacts/client bash scripts/sample-calls.sh
+node scripts/call-report.mjs artifacts/client
+```
+
 ## Reproduce on Linux
 
 Install the [matched dependencies](native.md#reproduce), Node.js 24, taskset, procps, coreutils and strace. Use a host with adequate file descriptor limits. The [recorded CPU topology](../benchmarks/results/readiness/manifest.txt) has five visible CPUs and four CPUs of quota. Choose appropriate disjoint CPU lists for another machine. The extra client CPU still shares the quota.
