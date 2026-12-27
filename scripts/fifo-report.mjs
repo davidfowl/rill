@@ -27,6 +27,12 @@ const sum=(a,k)=>a.reduce((s,t)=>s+t[k],0)
 const med=(a,f,digits=0)=>a.map(f).sort((x,y)=>x-y)[1].toFixed(digits)
 const near=(a,b)=>Math.abs(a-b)<.001
 check(pressure.length===3*(4*peers.length+6) && phases.length===108 && gaps.length===72,'missing rows')
+for(const t of [...phases,...gaps]){
+  for(const [key,value] of Object.entries(t)){
+    if(key!=='scenario' && key!=='phase')
+      check(Number.isSafeInteger(value) && value>=0,'invalid counter '+key)
+  }
+}
 
 function trials(id,peer='rill'){
   const a=select(pressure,id).filter(t=>t.profile===peer)
@@ -35,6 +41,7 @@ function trials(id,peer='rill'){
   const rate=sat?0:id.startsWith('reserve-')?360000:300000
   check(a.length===3 && a.every((t,i)=>t.run===i+1),id+' '+peer+' rounds')
   for(const t of a){
+    check(t.allocated_B===null && t.gen0===null && t.turns===null,'unexpected instrumentation')
     check(t.engine===engine && t.workers===2 && t.senders===2 && t.clients===4096 && t.expired===4 &&
       t.idle_ms===3000 && t.masks==='buffer' && t.ordering==='shuffle' && t.completions==='fifo' &&
       t.read_probes===0 && t.rate===rate && t.window===(sat || id.endsWith('short')?16:64) &&
@@ -47,6 +54,8 @@ function trials(id,peer='rill'){
       check(t.verified_by_end===null && t.scheduled_p99_us===null,'saturation')
       continue
     }
+    check([t.dispatch_by_end,t.verified_by_end,t.dispatch_miss_500us,t.scheduled_miss_500us,
+      t.early_reads,t.early_empty,t.fallbacks].every(Number.isSafeInteger),'paced counters')
     check(t.updates===rate*4 && t.dispatch_by_end<=t.updates && t.verified_by_end>0 &&
       t.dispatch_by_end>=t.verified_by_end && t.dispatch_by_end-t.verified_by_end<=2*t.window &&
       t.scheduled_p99_us>=Math.max(t.p99_us,t.dispatch_p99_us) && t.dispatch_miss_500us>=0 &&
@@ -61,7 +70,7 @@ function trials(id,peer='rill'){
     check(p.length===12 && g.length===8 && sum(p,'late')===t.dispatch_miss_500us,'trace reconciliation')
     for(const lane of [0,1]){
       const laneRows=p.filter(b=>b.lane===lane)
-      check(sum(laneRows,'ticks')<=t.seconds*1e9+1e6,'sender lifetime')
+      check(sum(laneRows,'ticks')>0 && sum(laneRows,'ticks')<=t.seconds*1e9+1e6,'sender lifetime')
       for(const phase of ['Start',...categories,'Accumulated']){
         const matches=laneRows.filter(b=>b.phase===phase)
         const s=matches[0]

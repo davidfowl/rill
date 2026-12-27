@@ -6,6 +6,8 @@
 
 ## What changes when a sender falls behind?
 
+The [FIFO follow-up](fifo.md) measures how often long delays coincide with a voluntary switch, CPU use or a wait to run. It tests whether letting a sender use extra slots can reduce those delays.
+
 At 300,000 arrivals per second there is one new arrival every 3.33 µs. Each of two sender threads owns a different 2,048 sockets. With fixed assignments, a sender delayed for 1 ms still owes its 150 updates. With pooled assignments, an available sender can claim future arrivals. Each sender updates only its own connections in the original order. A pooled schedule can favor the faster partition. Use fixed assignments when every session has its own rate contract.
 
 The [client](../benchmarks/Rill.Benchmarks/RefreshLab.cs) limits each sender to 16 positions in a FIFO and one outstanding update per session. Each send has its own mask and TCP write. There is no application message coalescing.

@@ -6,6 +6,8 @@
 
 ## Why test the queue?
 
+The [dequeue experiment](dequeue.md) keeps this FIFO and measures the cost of looking up the same connection twice on one turn.
+
 The [C++ peer](../benchmarks/peers/cpp/peer.cc) puts a stable client pointer in the epoll cookie. It services each returned event directly and checks timers between batches. [Rill](../src/Rill/Scheduler.cs) validates a slot number and generation, checks timers between turns and merges a timer wake with any queued turn for the same connection. These guarantees matter when slots are reused or a protocol yields.
 
 On a Neoverse N2, the [initial profile](../benchmarks/results/ws-turn/profile/summary.md) found `NotifyOwned` at 107 of 1,092 and 62 of 755 sample locations. This includes any inlined work such as slot validation and queue insertion. The two Rill processes used 0.704 and 0.711 µs of user CPU per update. The C++ processes used 0.340 and 0.317 µs. Both spent more than 5 µs per update in the kernel. Even eliminating all queue overhead would leave most CPU time elsewhere.
