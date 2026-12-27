@@ -33,7 +33,7 @@ static class Tests
     {
         if (!SpinWait.SpinUntil(done, 5000)) throw new TimeoutException("Server did not reach expected state");
     }
-    static void Closed(Peer p)
+    internal static void Closed(Peer p)
     {
         Span<byte> one = stackalloc byte[1];
         int n = Native.Read(p.Fd, one);
@@ -65,6 +65,7 @@ static class Tests
         InlineTests.Run();
         SharedPayloadTests.Run();
         HttpTests.Run();
+        BulkTests.Run();
         UpgradeTests.Run();
         Require(Realtime.Accept("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", "WebSocket handshake");
         foreach (var mode in Enum.GetValues<Scheduling>())

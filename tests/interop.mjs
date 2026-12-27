@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { createConnection } from 'node:net'
 
 const samples = process.argv.includes('--samples')
-const projects = { http: 'Rill.Http', redis: 'Rill.Redis', ws: 'Rill.WebSockets' }
+const projects = { bulk: 'Rill.Bulk', http: 'Rill.Http', redis: 'Rill.Redis', ws: 'Rill.WebSockets' }
 async function server(work, test) {
   const project = projects[work]
   const args = samples
@@ -99,5 +99,26 @@ await server('redis',async host=>{
     })
     assert.equal(new Set(values.values()).size,3)
     console.log('RESP verified 35 pipelined GETs across three keys')
+  } finally { socket.destroy() }
+})
+
+if (samples) await server('bulk',async host=>{
+  const socket = createConnection({host:'127.0.0.1', port:Number(host.split(':')[1])})
+  try {
+    await once(socket,'connect')
+    socket.setNoDelay(true)
+    socket.write('$65536\r')
+    socket.write('\n')
+    socket.write(Buffer.alloc(65536, 10))
+    socket.write('\r')
+    socket.write('\n$0\r\n\r\n$5\r\na\nb\nc\r\n')
+    const expected = ':65536\r\n:0\r\n:2\r\n'
+    let received = ''
+    for await (const chunk of socket) {
+      received += chunk.toString('ascii')
+      if (received.length >= expected.length) break
+    }
+    assert.equal(received,expected)
+    console.log('Streaming RESP verified a 64 KiB body, empty frame and pipelined follow-up')
   } finally { socket.destroy() }
 })

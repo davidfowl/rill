@@ -3,6 +3,7 @@
     <Project Path="src/Rill/Rill.csproj" />
   </Folder>
   <Folder Name="/samples/">
+    <Project Path="samples/Rill.Bulk/Rill.Bulk.csproj" />
     <Project Path="samples/Rill.Http/Rill.Http.csproj" />
     <Project Path="samples/Rill.Redis/Rill.Redis.csproj" />
     <Project Path="samples/Rill.WebSockets/Rill.WebSockets.csproj" />

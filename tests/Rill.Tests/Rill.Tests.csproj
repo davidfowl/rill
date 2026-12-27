@@ -5,6 +5,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../samples/Rill.Bulk/BulkProtocol.cs" Link="Samples/BulkProtocol.cs" />
     <ProjectReference Include="../../src/Rill/Rill.csproj" />
     <ProjectReference Include="../../benchmarks/Rill.Benchmarks/Rill.Benchmarks.csproj" />
   </ItemGroup>

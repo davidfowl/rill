@@ -27,6 +27,12 @@ The context is a borrowed `readonly ref struct`. Both references are valid only 
 - `Yield()` ends this turn and requeues the connection. A callback that repeatedly yields without progress can keep a worker busy.
 - `Close()` flushes pending output and closes without another write callback. `Abort()` drops unsent application output. Neither can retract bytes already accepted by the OS.
 
+### When a field is incomplete
+
+The [streaming RESP parser](../samples/Rill.Bulk/BulkProtocol.cs) shows two ways to make progress. For a short field such as a split `\r\n`, return without consuming it. Rill retains those bytes and tries to read more. For a large body, process the available part, call `Consume(n)` and store the remaining count in `TState`. Never keep the input span across callbacks.
+
+After you consume bytes, Rill can call `OnRead` again with the buffered suffix before the socket receives another byte. That suffix could be the trailer or even the next request. The [walkthrough](../samples/README.md#streaming-resp) traces both cases. Size `MaxInputBytes` for the longest prefix you need to retain.
+
 ## Native socket access
 
 `c.DangerousGetSocketHandle()` borrows the Unix file descriptor or Windows `SOCKET` as a native-sized integer. A protocol can pass it to a platform-specific function such as `getsockopt` for the duration of the callback. See the [live TCP_NODELAY probe](../tests/Rill.Tests/InlineTests.cs).

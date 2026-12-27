@@ -32,10 +32,11 @@ Connect with `nc 127.0.0.1 8080`. The server greets the client, echoes complete 
 
 ### Network samples
 
-The [runnable servers](samples/README.md) share their protocol structs with the C# sample benchmarks. Each accepts a port, scheduling policy and worker count.
+Each [server below](samples/README.md) accepts a port, scheduling policy and worker count. The HTTP, Redis and WebSocket benchmarks use the same protocol structs as their samples.
 
 | Sample | Try it | What it exercises |
 |---|---|---|
+| [Streaming RESP](samples/Rill.Bulk/BulkProtocol.cs) | `dotnet run --project samples/Rill.Bulk -c Release` | A three-state parser, split delimiters and a 1 MiB payload through a 256-byte input buffer |
 | [HTTP/1.1](samples/Rill.Http/HttpProtocol.cs) | `dotnet run --project samples/Rill.Http -c Release` | A 1 MiB response, short writes and keep-alive |
 | [Redis GET](samples/Rill.Redis/RedisProtocol.cs) | `dotnet run --project samples/Rill.Redis -c Release` | Incremental RESP parsing and pipelined replies |
 | [WebSocket](samples/Rill.WebSockets/WebSocketProtocol.cs) | `dotnet run --project samples/Rill.WebSockets -c Release` | Session state, ordered updates and idle timers |
