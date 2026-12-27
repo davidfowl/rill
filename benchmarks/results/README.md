@@ -4,6 +4,8 @@ All runs used TCP loopback on Linux x64. Compare like trials within a study. The
 
 | Study | Data | How to repeat |
 |---|---|---|
+| Rill Native AOT reply buffer ownership | [Resident memory](buffers/summary.md) · [Throughput and CPU](buffers/speed/summary.md) | [Reuse experiment](../../docs/footprint.md#reusing-output-in-the-shared-protocol) |
+| WebSocket sender and worker placement | [Comparison](placement/summary.md) · [All trials](placement/pressure.csv) | [Linux thread placement](../../docs/kernel.md#does-pairing-each-sender-with-one-worker-help) |
 | Paced WebSocket arrivals and missed deadlines | [Comparison](pacing/summary.md) · [All trials](pacing/pressure.csv) | [Generator timing](../../docs/pacing.md) |
 | WebSocket memory, client wakeups and timed worker allocations | [C# samples](footprint/outputs/summary.md) · [shared control](footprint/summary.md) · [throughput](footprint/speed/summary.md) | [Native AOT and memory](../../docs/footprint.md) |
 | Linux kernel CPU and readiness | [Batches](readiness/summary.md) · [calls](readiness/calls/summary.md) · [profiles](readiness/kernel) | [Kernel investigation](../../docs/kernel.md) |

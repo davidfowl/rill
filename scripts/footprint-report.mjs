@@ -17,7 +17,8 @@ function csv(dir,file) {
   })
 }
 const samples = process.argv[3] === 'samples'
-const out = [samples ? '# WebSocket output storage and sample allocations' : '# WebSocket resident memory and client wakeups', '']
+const resident = process.argv[3] === 'resident'
+const out = [resident ? '# Resident memory of matched WebSocket hosts' : samples ? '# WebSocket output storage and sample allocations' : '# WebSocket resident memory and client wakeups', '']
 function table(title, columns) {
   out.push('## '+title, '', '| '+columns.join(' | ')+' |', '|---|'+'---:|'.repeat(columns.length-1))
 }
@@ -93,7 +94,7 @@ if (samples) {
     row(work,total('operations'),total('worker0_B'),total('worker1_B'),Math.min(...controls)+'–'+Math.max(...controls))
   }
   out.push('', 'Totals across '+count+' trials per workload. Control allocations occurred before each measured window. Setup, the load generator, native memory and other threads are excluded.', '')
-} else for (const workers of [1,2]) {
+} else if (!resident) for (const workers of [1,2]) {
   const dir = workers===1 ? 'wakes' : 'wakes2'
   const [,rounds,n] = /^rounds=(\d+) workers=(\d+) /.exec(read(dir,'manifest.txt')[0])
   assert.equal(+n,workers)

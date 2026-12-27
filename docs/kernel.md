@@ -99,6 +99,22 @@ CLIENT_ONLY=1 RESULTS=artifacts/client bash scripts/sample-calls.sh
 node scripts/call-report.mjs artifacts/client
 ```
 
+## Does pairing each sender with one worker help?
+
+The [placement experiment](../benchmarks/results/placement/summary.md) tested whether keeping one client thread’s traffic on one worker would reduce wakeups. In **all nine** comparisons within a round and CPU layout, pairing increased voluntary server context switches per thousand verified updates. With only process masks, the median rose from 162 to 278. Server polls per update rose from 0.55 to 0.81. The median throughput fell from 239.8K to 223.5K updates/s, with overlapping ranges. These counters give little reason to change the scheduler.
+
+The client upgrades sockets sequentially. Balanced assigns them to workers round robin. The regular shuffle mixes all 4,096 sockets. The paired order splits by admission ordinal modulo two, then shuffles within each half. Each of two senders holds up to 32 updates in flight and verifies replies in FIFO order. Four sessions time out. The server uses JIT, Server GC, level-triggered epoll and heap deadlines. Each run gets two seconds of warm-up and four seconds of measurement. A [six-run pilot](../benchmarks/results/placement/pilot.csv) used a shorter one-second warm-up and is excluded from the matrix.
+
+| Placement | Senders | Workers |
+|---|---|---|
+| Mask | Linux chooses within CPUs 0 and 2 | Linux chooses within CPUs 1 and 3 |
+| Aligned | Threads pinned to 0 and 2 | Pinned to 1 and 3, respectively |
+| Crossed | Threads pinned to 0 and 2 | Pinned to 3 and 1, respectively |
+
+The [guest topology](../benchmarks/results/placement/manifest.txt) reports a common L2 for CPUs 0 and 1, and for 2 and 3. Actual host placement is unknown. The [startup callbacks](../benchmarks/Rill.Benchmarks/ThreadPlacement.cs) run on each worker before the server announces its port. The diagnostic checks each thread’s allowed CPU mask before pinning and verifies the result. Only paired order fixes the sender-to-worker mapping.
+
+The two slowest [runs](../benchmarks/results/placement/pressure.csv) delivered 132.6K and 138.3K updates/s. Linux reported 18.9% and 19.4% steal time during those intervals. This is the change in steal ticks divided by the change in total ticks across every guest CPU in `/proc/stat`. It measures time withheld by the hypervisor. It is distinct from cgroup throttling and the scheduler’s work stealing. The report keeps every run unadjusted. These data cannot isolate a cache locality effect.
+
 ## Reproduce on Linux
 
 Install the [matched dependencies](native.md#reproduce), Node.js 24, taskset, procps, coreutils and strace. Use a host with adequate file descriptor limits. The [recorded CPU topology](../benchmarks/results/readiness/manifest.txt) has five visible CPUs and four CPUs of quota. Choose appropriate disjoint CPU lists for another machine. The extra client CPU still shares the quota.
@@ -116,6 +132,13 @@ node scripts/call-report.mjs artifacts/calls2
 ```
 
 Each script prints its output directory and creates a fresh one on rerun. `MODES=passive` avoids ptrace. The normal build contains no call timing instrumentation. The [generator pilot](../benchmarks/results/readiness/generator.csv) used one second of warm-up and one run per setting before adding the readiness counters. `RILL_WS_COMPLETIONS=ready` uses a Linux level-triggered epoll set per sender to select readable replies. The sender still verifies the full 18-byte response, so a partial read can block. It keeps the original send order and at most one update per connection. The default `fifo` reads in send order. The [placement pilot](../benchmarks/results/readiness/placement.csv) used 64 slots. The first two layouts used CPUs 0,1 for clients and 2,3 for servers. The split layouts used 0,2 and 1,3. The three-client-CPU layouts added CPU 4 and used four senders. Neither pilot is a ranking.
+
+For the placement diagnostic, select four distinct CPUs allowed by the host, in the desired pairing order. The matched peers and JIT client must be built first.
+
+```sh
+TWO_CPUS=0,2 RILL_SERVER_CPUS=1,3 bash scripts/compare-placement.sh
+node scripts/placement-report.mjs artifacts/placement
+```
 
 ## Getting kernel function stacks
 

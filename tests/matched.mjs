@@ -13,6 +13,7 @@ const assets = resolve('artifacts/peers')
 const timeout = 1000
 const peers = ['rill', 'tokio', 'cpp']
 if (process.argv.includes('--aot')) peers.push('aot')
+if (process.argv.includes('--aot-reuse')) peers.push('aot-reuse')
 if (process.argv.includes('--aot-small')) peers.push('aot-small')
 
 async function serve(peer, work, test) {
@@ -21,6 +22,7 @@ async function serve(peer, work, test) {
     rill: ['dotnet', 'benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll',
       'serve', work, 'Balanced', '2', '0'],
     aot: [assets+'/aot/RillAot', work, '2'],
+    'aot-reuse': [assets+'/aot-reuse/RillAot', work, '2'],
     'aot-small': [assets+'/aot-small/RillAot', work, '2'],
     tokio: [assets+'/rust/release/tokio-matched', work, '2', assets, idle],
     cpp: [assets+'/cpp-matched', work, '2', assets, idle]
@@ -119,6 +121,15 @@ for (const peer of peers) {
       write(batch.slice(317))
       for (const key of keys) await expect(records.subarray(Number(key)*71, (Number(key)+1)*71))
     })
+    // Delay reads on more sockets than there are workers. A reply borrowed
+    // by a slow socket must survive writes to other sockets on the same worker.
+    await Promise.all(['001','112','223','334'].map((key,i) => connect(async (write, expect) => {
+      const record = records.subarray(Number(key)*71, (Number(key)+1)*71)
+      const chunk = Buffer.concat(Array(16*16).fill(record))
+      write(('*2\r\n$3\r\nGET\r\n$3\r\n'+key+'\r\n').repeat(16*4096))
+      await delay(50+20*i)
+      for (let n=0; n<256; n++) await expect(chunk)
+    })))
     await connect(async (write, _, eof) => {
       write(batch.slice(0, 352).replace('000', 'a00'))
       await eof()

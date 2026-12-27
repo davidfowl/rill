@@ -111,6 +111,8 @@ Median server process RSS for the same three implementations, including shared l
 
 [Active RSS](benchmarks/results/footprint/speed/summary.md#server-memory-under-load) was sampled at the end of each of the four throughput trials. The [idle sweep](benchmarks/results/footprint/summary.md) used three fresh processes per setting, five-minute deadlines when enabled and no forced collection. The matched WebSocket application reserves a 160-byte output buffer per connection in each runtime.
 
+In a [separate Rill experiment](docs/footprint.md#reusing-output-in-the-shared-protocol), reusing drained buffers reduced RSS from **7.51 to 6.67 MiB** with 4,096 idle connections and a deadline on each. The table above keeps the same buffer policy across all three servers.
+
 ### C# sample measurements
 
 The [WebSocket sample](samples/Rill.WebSockets/WebSocketProtocol.cs) uses its own C# parser and reuses a worker’s reply buffer after the write drains. With 4,096 idle sessions the standard Native AOT host used **6.46 MiB** of process RSS, or **6.86 MiB** with a five-minute timer on every connection. In a separate JIT test with Server GC, the two workers allocated **zero managed bytes** during the measured HTTP, Redis and WebSocket requests. This excludes connection setup and client allocations.

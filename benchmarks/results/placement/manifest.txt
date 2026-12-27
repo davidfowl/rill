@@ -1,0 +1,11 @@
+rounds=3 server=1,3 client=0,2
+Linux 6.18.64 x86_64 GNU/Linux
+CPU CORE L1d:L1i:L2:L3
+  0    0 0:0:0:0
+  1    1 0:0:0:0
+  2    2 1:1:1:0
+  3    3 1:1:1:0
+  4    4 2:2:2:0
+400000 100000
+10.0.405
+6c1dcd68d8f18f083123d61a6c14efe1a061b18517d6fb80cca242e223e04054  artifacts/peers/librill_wire.so

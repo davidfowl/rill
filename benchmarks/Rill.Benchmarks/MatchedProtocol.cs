@@ -14,7 +14,7 @@ internal struct WireState
 internal struct MatchedState
 {
     public WireState Wire;
-    public byte[] Output;
+    public byte[]? Output;
 }
 
 internal readonly struct MatchedProtocol : IProtocol<MatchedState>
@@ -43,11 +43,33 @@ internal readonly struct MatchedProtocol : IProtocol<MatchedState>
         return new(options with { MaxInputBytes = 512, Quantum = 2 * 1024 * 1024 });
     }
 
+#if RILL_REUSE_OUTPUT
+    // Separate AOT experiment. The shared parser still receives its full
+    // workspace. A pending write keeps the buffer in the owning slot.
+    [ThreadStatic] static byte[]? spare;
+
+    public static void OnWritable(ref ConnectionContext c, ref MatchedState state)
+    {
+        // If another completion already replenished the worker, keep
+        // this array on the connection for its next turn instead.
+        if (spare != null) return;
+        spare = state.Output;
+        state.Output = null;
+    }
+#else
     public static void OnOpen(ref ConnectionContext c, ref MatchedState state) =>
         state = new() { Output = new byte[work == 1 ? 1136 : 160] };
 
+#endif
     public static unsafe void OnRead(ref ConnectionContext c, ref MatchedState state, ReadOnlySpan<byte> input)
     {
+#if RILL_REUSE_OUTPUT
+        if (state.Output == null)
+        {
+            state.Output = spare ?? new byte[work == 1 ? 1136 : 160];
+            spare = null;
+        }
+#endif
         ref var s = ref state.Wire;
         fixed (byte* src = input, dst = state.Output, data = fixture)
             Step(ref s, work, src, (uint)input.Length, dst, data);

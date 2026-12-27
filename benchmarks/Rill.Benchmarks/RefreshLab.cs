@@ -10,7 +10,7 @@ using static System.Diagnostics.Stopwatch;
 static class RefreshLab
 {
     const string Header = "engine,run,clients,seconds,updates,expired,updates_s,cpu_s,cpu_us_update,p50_us,p99_us,p999_us,max_us,miss_50ms,least,most,rss_before_MiB,rss_after_MiB,allocated_B,gen0";
-    const string Extra = ",workers,senders,window,refill,masks,client_cores,server_cores,client_us_update,turns,polls,blocked,throttled_ms,rate,scheduled_p99_us,dispatch_p99_us,idle_ms,ordering,server_voluntary,server_involuntary,client_voluntary,client_involuntary,client_user_s,server_user_s,arms,steals,completions,client_polls,events,repeat_events,read_probes,empty_reads,fallbacks,pacing,dispatch_by_end,verified_by_end,dispatch_miss_500us,scheduled_miss_500us,early_reads,early_empty";
+    const string Extra = ",workers,senders,window,refill,masks,client_cores,server_cores,client_us_update,turns,polls,blocked,throttled_ms,rate,scheduled_p99_us,dispatch_p99_us,idle_ms,ordering,server_voluntary,server_involuntary,client_voluntary,client_involuntary,client_user_s,server_user_s,arms,steals,completions,client_polls,events,repeat_events,read_probes,empty_reads,fallbacks,pacing,dispatch_by_end,verified_by_end,dispatch_miss_500us,scheduled_miss_500us,early_reads,early_empty,vm_steal_pct";
     internal static void Pressure(string[] args)
     {
         if (args is [_, "header"]) { Console.WriteLine(Header + Extra); return; }
@@ -70,13 +70,59 @@ static class RefreshLab
         return null;
     }
 
+    // The guest-wide steal counter includes all vCPUs, regardless of taskset.
+    // Only report the fraction of guest ticks. No correction to measured rates.
+    static (long Total, long Stolen)? GuestCpu()
+    {
+        if (!OperatingSystem.IsLinux()) return null;
+        string? line;
+        try { line = File.ReadLines("/proc/stat").FirstOrDefault(); }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+        if (line == null) return null;
+        string[] fields = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (fields.Length < 9 || fields[0] != "cpu") return null;
+        long total = 0;
+        // The last two guest fields are already counted in user and nice.
+        long stolen = 0;
+        for (int i = 1; i <= 8; i++)
+        {
+            if (!long.TryParse(fields[i], out long ticks)) return null;
+            total += ticks;
+            if (i == 8) stolen = ticks;
+        }
+        return (total, stolen);
+    }
+
+    // The paired diagnostic assigns a sender only sockets with the same
+    // admission ordinal modulo the number of workers. Within that group,
+    // order is still random. Regular comparisons use the global shuffle.
+    internal static int[] Order(int count, int groups)
+    {
+        if (groups < 1 || count < 1 || count % groups != 0) throw new ArgumentOutOfRangeException();
+        var order = new int[count];
+        var random = new Random(1776);
+        int size = count / groups;
+        for (int group = 0; group < groups; group++)
+        {
+            int start = group * size;
+            for (int i = 0; i < size; i++) order[start+i] = group + groups * i;
+            for (int i = start + size - 1; i > start; i--)
+            {
+                int j = start + random.Next(i - start + 1);
+                (order[i], order[j]) = (order[j], order[i]);
+            }
+        }
+        return order;
+    }
+
     internal static void Run(string engine, int clients, int seconds, int warm, int run,
         int workers = 2, int senders = 2, int window = 64, int refill = 64, string masks = "single",
         int rate = 0, bool details = false, bool eager = false)
     {
         int idleMs = details && Environment.GetEnvironmentVariable("RILL_WS_IDLE_MS") is { } idle ? int.Parse(idle) : 3000;
         string ordering = details ? Environment.GetEnvironmentVariable("RILL_WS_ORDER") ?? "linear" : "linear";
-        if (idleMs is not (0 or 3000) || ordering is not ("linear" or "shuffle")) throw new ArgumentException();
+        if (idleMs is not (0 or 3000) || ordering is not ("linear" or "shuffle" or "paired")) throw new ArgumentException();
         string completions = details ? Environment.GetEnvironmentVariable("RILL_WS_COMPLETIONS") ?? "fifo" : "fifo";
         if (completions is not ("fifo" or "ready")) throw new ArgumentException(nameof(completions));
         bool readyFirst = completions == "ready";
@@ -94,8 +140,14 @@ static class RefreshLab
             window < 1 || window > clients / senders || refill < 1 || refill > window ||
             masks is not ("single" or "buffer") || rate < 0 || (rate != 0 && rate < clients))
             throw new ArgumentOutOfRangeException();
+        if (ordering == "paired" && (workers != senders || clients % senders != 0))
+            throw new ArgumentException("Paired order requires one sender per worker and equal partitions");
+        var senderCpus = details ? ThreadPlacement.Read("RILL_WS_SENDER_CPUS", senders) : null;
         bool managed = RuntimePeer.Controlled(engine);
-        if (!managed && engine is not ("cpp" or "tokio" or "aot" or "match-tokio" or "match-cpp" or "match-aot" or "match-aot-small" or "aot-small" or "aot-reference") &&
+        if (Environment.GetEnvironmentVariable("RILL_WS_WORKER_CPUS") != null &&
+            (!managed || !engine.StartsWith("match-", StringComparison.Ordinal)))
+            throw new ArgumentException("Worker pinning requires a matched JIT Rill server");
+        if (!managed && engine is not ("cpp" or "tokio" or "aot" or "match-tokio" or "match-cpp" or "match-aot" or "match-aot-small" or "match-aot-reuse" or "aot-small" or "aot-reference") &&
             (timedIdle || engine is not ("libuv" or "kestrel" or "netty")))
             throw new ArgumentException(nameof(engine));
         using var client = Process.GetCurrentProcess();
@@ -122,14 +174,11 @@ static class RefreshLab
                 p.Update(i);
                 p.Verify();
             }
-            if (ordering == "shuffle")
+            if (ordering != "linear")
             {
-                var random = new Random(1776);
-                for (int i = peers.Count - 1; i > 0; i--)
-                {
-                    int j = random.Next(i + 1);
-                    (peers[i], peers[j]) = (peers[j], peers[i]);
-                }
+                var original = peers.ToArray();
+                var order = Order(clients, ordering == "paired" ? senders : 1);
+                for (int i = 0; i < clients; i++) peers[i] = original[order[i]];
             }
             long until = GetTimestamp() + warm * Frequency;
             for (int i = 0; i < senders; i++)
@@ -142,6 +191,7 @@ static class RefreshLab
                     bool signalled = false, completed = false;
                     try
                     {
+                        if (senderCpus != null) ThreadPlacement.Pin(senderCpus[lane]);
                         var h = new Histogram();
                         var due = rate == 0 ? null : new Histogram();
                         var lag = rate == 0 ? null : new Histogram();
@@ -338,6 +388,7 @@ static class RefreshLab
             if (managed) server.SetTiming(true);
             CallTiming.Start();
 #endif
+            var guestStart = details ? GuestCpu() : null;
             var before = server.Sample();
             var throttled = details ? Throttled() : null;
             var clientStart = client.TotalProcessorTime;
@@ -361,6 +412,9 @@ static class RefreshLab
             double clientUserSeconds = (client.UserProcessorTime - clientUser).TotalSeconds;
             double serverUserSeconds = (server.UserCpu - serverUser).TotalSeconds;
             double? throttledMs = details ? (Throttled() - throttled) / 1000.0 : null;
+            double? stealPct = null;
+            if (guestStart is { } a && GuestCpu() is { } b && b.Total > a.Total && b.Stolen >= a.Stolen)
+                stealPct = 100.0 * (b.Stolen - a.Stolen) / (b.Total - a.Total);
             var serverDelta = Switches.Delta(server.Pid, serverSwitches);
             var clientDelta = Switches.Delta(client.Id, clientSwitches);
 #if RILL_TIMING
@@ -416,7 +470,7 @@ static class RefreshLab
                 completions, readyFirst ? clientPolls : null, last?.Events - first?.Events, last?.Repeats - first?.Repeats,
                 probes, emptyReads, fallbacks, rate == 0 ? "unpaced" : eager ? "eager" : "fixed",
                 rate > 0 ? dispatched : null, rate > 0 ? verified : null,
-                rate > 0 ? dispatchMiss : null, rate > 0 ? scheduledMiss : null, earlyReads, earlyEmpty);
+                rate > 0 ? dispatchMiss : null, rate > 0 ? scheduledMiss : null, earlyReads, earlyEmpty, stealPct);
             Console.WriteLine(row);
         }
         finally

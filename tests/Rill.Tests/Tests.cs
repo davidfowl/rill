@@ -58,6 +58,7 @@ static class Tests
         PollRing.LayoutTest();
         TestSlots();
         TestReadiness();
+        TestSenderOrder();
         if (OperatingSystem.IsLinux()) TestReadyBurst();
         TimerTests.Test();
         ProtocolTests.Run();
@@ -194,6 +195,27 @@ static class Tests
         {
             connection.Consume(1);
             connection.Write(Ack);
+        }
+    }
+
+    static void TestSenderOrder()
+    {
+        const int count = 4096;
+        // Reproduce the global shuffle used in the previous measurements.
+        var expected = Enumerable.Range(0, count).ToArray();
+        var random = new Random(1776);
+        for (int i = count - 1; i > 0; i--)
+        {
+            int j = random.Next(i + 1);
+            (expected[i], expected[j]) = (expected[j], expected[i]);
+        }
+        Require(RefreshLab.Order(count, 1).SequenceEqual(expected), "Global sequence changed");
+        foreach (int groups in new[] { 2, 4, 8 })
+        {
+            var order = RefreshLab.Order(count, groups);
+            Require(order.Order().SequenceEqual(Enumerable.Range(0, count)), "Missing or duplicate socket");
+            for (int i = 0; i < count; i++)
+                Require(order[i] % groups == i / (count / groups), "Sender crossed a worker partition");
         }
     }
 

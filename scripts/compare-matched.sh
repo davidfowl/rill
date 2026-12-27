@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build with scripts/build-matched.sh first. Run one server at a time.
 set -euo pipefail
-unset RILL_WS_READ_PROBES
+unset RILL_WS_READ_PROBES RILL_WS_WORKER_CPUS RILL_WS_SENDER_CPUS
 cd "$(dirname "$0")/.."
 app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
 out=${RESULTS:-artifacts/matched}
@@ -13,10 +13,18 @@ unset RILL_SERVER_CPUS RILL_WS_COMPLETIONS
 read -ra peers <<< "${PEERS:-match-rill match-tokio match-cpp}"
 for name in "${peers[@]}"; do
   case "$name" in
-    match-rill|match-aot|match-aot-small|match-tokio|match-cpp|match-wheel|match-edge|match-oneshot|match-steal|match-adaptive) ;;
+    match-rill|match-aot|match-aot-small|match-aot-reuse|match-tokio|match-cpp|match-wheel|match-edge|match-oneshot|match-steal|match-adaptive) ;;
     *) echo "Expected a matched server, got $name" >&2; exit 2 ;;
   esac
 done
+if [[ " ${peers[*]} " == *" match-aot-reuse "* ]]; then
+  for name in "${peers[@]}"; do
+    if [[ $name != match-aot && $name != match-aot-reuse ]]; then
+      echo "Compare output reuse only against its standard Native AOT control" >&2
+      exit 2
+    fi
+  done
+fi
 read -ra studies <<< "${STUDIES:-order senders pace network}"
 rounds=${ROUNDS:-3}
 {

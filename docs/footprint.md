@@ -79,6 +79,21 @@ The compact build saved resident memory and had similar WebSocket throughput her
 
 The server CPU gap between compact Rill and Tokio was 0.09 µs/update. The client gap was 1.72 µs/update. Both clients used over 1.9 cores out of two sender threads. The four-CPU quota includes both processes. The [reader trials](kernel.md#does-the-client-change-send-cost) demonstrate how changing only the client can move server costs. The [client call probes](kernel.md#where-does-the-generator-spend-its-time) isolate the largest difference in the send path. Sustaining 300K/s with a fixed offered schedule and spare client capacity still needs verification.
 
+## Reusing output in the shared protocol
+
+Can the matched host save memory without changing the wire code? A separate Rill Native AOT build gives each worker one spare output array. It still calls the same compiled `wire_step` with 160 bytes for HTTP and WebSockets or 1,136 bytes for Redis. Admission, timer policy, I/O budgets and wire fixtures stay fixed. The cross-language comparison above keeps one array per connection on every server.
+
+The [experimental adapter](../benchmarks/Rill.Benchmarks/MatchedProtocol.cs) acquires its workspace on first input, including a fragment. It keeps the array through a partial request or write. Only `OnWritable` can return it to the current worker's empty spare slot. If the spare is occupied, the connection keeps its array. Close drops the reference with the slot. Slow peers and overlapping sends can still require many arrays. The [independent wire checks](../tests/matched.mjs) include four concurrent Redis readers that delay consuming different replies.
+
+| Rill build | Idle MiB | Idle MiB with deadlines | Active WS MiB | WS k updates/s | p99 µs | Server µs/update | HTTP Gbit/s | M GET/s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Array per connection | 7.11 | 7.51 | 7.51 | 224.4 | 683 | 6.27 | 62.56 | 3.06 |
+| Worker spare | 6.27 | 6.67 | 6.67 | 231.6 | 629 | 5.79 | 57.67 | 3.01 |
+
+Each value is a median of four fresh processes on Linux loopback. With 4,096 idle sessions and five-minute deadlines, [whole-process RSS](../benchmarks/results/buffers/summary.md) fell by **0.84 MiB**. The reuse build measured 6.60–6.67 MiB and the control 7.50–7.52 MiB. Growth from one to 4,096 sessions fell from 413 to 197 bytes per added session. That includes allocator and page effects. Deadline storage still costs about 0.40 MiB for these sessions in both builds.
+
+[Throughput and CPU](../benchmarks/results/buffers/speed/summary.md) show a smaller, less certain effect. WebSocket ranges overlapped at 209–256K and 216–246K updates/s. The generator used over 1.9 cores in both settings. HTTP and Redis medians fell with reuse. Keep this change opt-in and separate from the shared-storage comparison. The [raw data](../benchmarks/results/buffers/speed) include all timed runs. A shell edit interrupted the wrapper after the last trial. The report validated the complete matrix before calculating these values. A separate one-round check of the updated script completed successfully and is excluded from the four-run medians.
+
 ## Reproduce on Linux
 
 Install the [matched dependencies](native.md#reproduce), the Native AOT prerequisites for .NET 10, Node.js and taskset. Allow over 4,096 descriptors in each process. The optional reference build needs the git history containing [87ad006](https://github.com/davidfowl/rill/commit/87ad006). It extracts the source into a separate directory under `artifacts`. Use a fresh results directory for each study.
@@ -101,4 +116,16 @@ export RILL_SERVER_CPUS=1,3 TWO_CPUS=0,2
 WORKERS=1 RESULTS=$base/wakes bash scripts/compare-wakes.sh
 WORKERS=2 RESULTS=$base/wakes2 bash scripts/compare-wakes.sh
 node scripts/footprint-report.mjs "$base"
+```
+
+For the output storage experiment, run the following after `bash scripts/build-matched.sh`. Use the ordinary Native AOT build as the only control for `match-aot-reuse`.
+
+```sh
+MATCH_REUSE=1 bash scripts/build-aot.sh
+node tests/matched.mjs --aot --aot-reuse
+base=artifacts/buffers
+MATCH_REUSE=1 ROUNDS=4 RESULTS=$base/resident bash scripts/compare-resident.sh
+node scripts/footprint-report.mjs "$base" resident
+PEERS="match-aot match-aot-reuse" STUDIES="policies network" ROUNDS=4 RESULTS=$base/speed bash scripts/compare-matched.sh
+node scripts/matched-report.mjs "$base/speed"
 ```

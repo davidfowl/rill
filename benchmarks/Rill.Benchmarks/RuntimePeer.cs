@@ -40,7 +40,7 @@ sealed class RuntimePeer : IEndpoint, IDisposable
             if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
             name = name switch
             {
-                "match-wheel" or "match-tokio" or "match-cpp" or "match-aot" or "match-aot-small" => name[6..],
+                "match-wheel" or "match-tokio" or "match-cpp" or "match-aot" or "match-aot-small" or "match-aot-reuse" => name[6..],
                 _ when Controlled(name) => "rill",
                 _ => throw new ArgumentException("Unknown matched peer")
             };
@@ -53,7 +53,7 @@ sealed class RuntimePeer : IEndpoint, IDisposable
                     "0", name == "shared" ? "65536" : "524288"],
             "kestrel" => ["dotnet", "benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll", work, workers.ToString()],
             "tokio" => [Assets + "/rust/release/" + (matched ? "tokio-matched" : "rill-tokio-peer"), work, workers.ToString(), Assets, idleMs.ToString()],
-            "aot" or "aot-small" or "aot-reference" => [Assets + "/" + name + "/RillAot", work, workers.ToString()],
+            "aot" or "aot-small" or "aot-reuse" or "aot-reference" => [Assets + "/" + name + "/RillAot", work, workers.ToString()],
             "cpp" => [Assets + (matched ? "/cpp-matched" : "/cpp-peer"), work, workers.ToString(), Assets, idleMs.ToString()],
             "tokio-shared" when work == "http" =>
                 [Assets + "/rust/release/rill-tokio-peer", work, workers.ToString(), Assets, "shared"],
@@ -79,7 +79,7 @@ sealed class RuntimePeer : IEndpoint, IDisposable
             RedirectStandardOutput = true
         };
         foreach (var arg in command.AsSpan(1)) start.ArgumentList.Add(arg);
-        if (binary == "dotnet" || name is "aot" or "aot-small" or "aot-reference") ServerRuntime.Configure(start);
+        if (binary == "dotnet" || name is "aot" or "aot-small" or "aot-reuse" or "aot-reference") ServerRuntime.Configure(start);
         start.Environment["RILL_TIMERS"] = name == "wheel" ? "HierarchicalWheel" : "Heap";
         start.Environment["RILL_LIMIT"] = limit.ToString();
         start.Environment["RILL_IDLE_MS"] = idleMs.ToString();
@@ -140,7 +140,7 @@ sealed class RuntimePeer : IEndpoint, IDisposable
         if (seconds < 1 || warm < 1 || workers < 1 || run < 1) throw new ArgumentOutOfRangeException();
         bool resident = work is "resident" or "resident-timed";
         int idleMs = work == "resident-timed" ? 300000 : 0;
-        if (resident && name is not ("aot" or "aot-small" or "aot-reference" or "match-aot" or "match-aot-small"
+        if (resident && name is not ("aot" or "aot-small" or "aot-reuse" or "aot-reference" or "match-aot" or "match-aot-small" or "match-aot-reuse"
             or "match-rill" or "match-tokio" or "match-cpp" or "heap" or "wheel"))
             throw new ArgumentException("This memory control requires a peer with idle deadline support");
         using var peer = new RuntimePeer(name, resident || work == "idle" ? "ws" : work == "mixed" ? "http" : work,

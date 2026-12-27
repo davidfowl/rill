@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Native AOT controls. Keep separate build trees so the switches never
-# carry over to the normal host. Both builds verify Server GC on startup.
+# carry over to the normal host. All builds verify Server GC on startup.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 args=(benchmarks/peers/RillAot -c Release -r linux-x64 -p:CppCompilerAndLinker=gcc -p:UseSharedCompilation=false -m:1)
@@ -8,6 +8,10 @@ dotnet publish "${args[@]}" -o artifacts/peers/aot
 dotnet publish "${args[@]}" --artifacts-path "$PWD/artifacts/small-host" -o artifacts/peers/aot-small \
   -p:OptimizationPreference=Size -p:IlcFoldIdenticalMethodBodies=true -p:StackTraceSupport=false \
   -p:DebuggerSupport=false -p:UseSystemResourceKeys=true
+if [[ ${MATCH_REUSE:-0} == 1 ]]; then
+  dotnet publish "${args[@]}" --artifacts-path "$PWD/artifacts/reuse-host" -o artifacts/peers/aot-reuse \
+    -p:DefineConstants=RILL_REUSE_OUTPUT
+fi
 if [[ ${REFERENCE:-0} == 1 ]]; then
   root=$PWD
   ref=$(mktemp -d "$root/artifacts/aot-reference.XXXXXXXX")
