@@ -74,6 +74,66 @@ static unsafe partial class PollerStudy
     [DllImport("libc", SetLastError = true)] static extern int kqueue();
     [DllImport("libc", SetLastError = true)] static extern int kevent(int kq, Change* changes, int n, Change* events, int max, long* timeout);
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct Change64
+    {
+        public Change Standard;
+        public ulong Ext0, Ext1;
+    }
+
+    [DllImport("libc", SetLastError = true)]
+    static extern int kevent64(int kq, Change64* changes, int n, Change64* events, int max, uint flags, long* timeout);
+
+    static void CompareImmediate(int run)
+    {
+        const int Ops = 32;
+        const uint Immediate = 1;
+        Check(sizeof(Change) == 32 && sizeof(Change64) == 48);
+        long[][] ticks = [new long[Samples], new long[Samples], new long[Samples]];
+        long* zero = stackalloc long[2] { 0, 0 };
+        Change* events = stackalloc Change[64];
+        Change64* wide = stackalloc Change64[64];
+        int legacy = Native.Check(kqueue()), modern = -1;
+        try
+        {
+            modern = Native.Check(kqueue());
+            for (int i = -Warm; i < Samples; i++)
+            {
+                for (int j = 0; j < 3; j++)
+                {
+                    int method = (i + Warm + j + run) % 3;
+                    long start = GetTimestamp();
+                    for (int k = 0; k < Ops; k++)
+                    {
+                        int n = method switch
+                        {
+                            0 => kevent(legacy, null, 0, events, 64, zero),
+                            1 => kevent64(modern, null, 0, wide, 64, 0, zero),
+                            _ => kevent64(modern, null, 0, wide, 64, Immediate, null)
+                        };
+                        Check(n == 0);
+                    }
+                    if (i >= 0) ticks[method][i] = GetTimestamp() - start;
+                }
+            }
+            // Verify that the immediate wait can actually return a ready event.
+            Change64 user = new() { Standard = new Change { Filter = -10, Flags = 0x21, Token = 7 } };
+            Check(kevent64(modern, &user, 1, null, 0, 0, null) == 0);
+            user.Standard.Flags = 0;
+            user.Standard.FilterFlags = 0x01000000;
+            Check(kevent64(modern, &user, 1, wide, 64, Immediate, null) == 1);
+            Check(wide[0].Standard.Filter == -10 && wide[0].Standard.Token == 7 && (wide[0].Standard.Flags & 0x4000) == 0);
+        }
+        finally
+        {
+            Native.Close(legacy);
+            if (modern >= 0) Native.Close(modern);
+        }
+        Print("kevent-zero", 0, run, Ops, 0, ticks[0]);
+        Print("kevent64-zero", 0, run, Ops, 0, ticks[1]);
+        Print("kevent64-now", 0, run, Ops, 0, ticks[2]);
+    }
+
     static void CompareChanges(int run)
     {
         const int Count = 64;

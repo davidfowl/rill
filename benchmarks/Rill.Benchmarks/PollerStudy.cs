@@ -26,7 +26,11 @@ static unsafe partial class PollerStudy
             foreach (int size in run == 2 ? new[] { 512, 64, 1, 0 } : new[] { 0, 1, 64, 512 })
                 Poll(size, run);
             if (OperatingSystem.IsLinux()) CompareAccept(run);
-            if (OperatingSystem.IsMacOS()) CompareChanges(run);
+            if (OperatingSystem.IsMacOS())
+            {
+                CompareChanges(run);
+                CompareImmediate(run);
+            }
         }
     }
 
@@ -48,8 +52,16 @@ static unsafe partial class PollerStudy
                 for (int i = 0; i < count; i++)
                 {
                     Clients.Add(Native.Connect(port));
-                    nint server = Native.Accept(listener);
-                    Check(server != -1);
+                    // Client connect can precede server-side admission. Only
+                    // the setup path retries here, outside the timed blocks.
+                    long deadline = GetTimestamp() + Frequency * 2;
+                    nint server;
+                    while ((server = Native.Accept(listener)) == -1)
+                    {
+                        int code = Native.Error;
+                        if (GetTimestamp() >= deadline) throw new TimeoutException($"Accept, last error {code}");
+                        Thread.Yield();
+                    }
                     Servers.Add(server);
                 }
             }
