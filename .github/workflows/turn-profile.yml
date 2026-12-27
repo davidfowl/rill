@@ -1,9 +1,6 @@
 name: WebSocket CPU samples
 
 on:
-  push:
-    branches: [perf/ws-turn]
-    paths: ['scripts/profile-turns.sh', 'scripts/leaf-profile.mjs', 'benchmarks/peers/matched/sample.c']
   workflow_dispatch:
     inputs:
       runner:
@@ -16,7 +13,7 @@ permissions:
 
 jobs:
   sample:
-    runs-on: ${{ inputs.runner || 'ubuntu-24.04-arm' }}
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

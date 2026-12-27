@@ -35,12 +35,15 @@ if [[ $study == refresh ]]; then
   version=working
 elif [[ $study == turn ]]; then
   base=b2e0fb7aa9f977a123f205307a5bf3d766e3add4
-  version=working
+  version=archived
 elif [[ -z $version ]]; then
   if [[ $layout == paired ]]; then version=scratch; else version=working; fi
 fi
 case $version in
   working) revision=$(git rev-parse HEAD) ;;
+  archived)
+    [[ $study == turn ]] || exit 1
+    revision=50f051f548985eafa6b03dadaa89e5eb55cfbc63 ;;
   scratch) revision=3b25bd18c31e10526d4fc0677e27caa284812a1e ;;
   *) echo "Expected RILL_RX_VERSION=working or scratch" >&2; exit 1 ;;
 esac
@@ -51,7 +54,7 @@ case $(uname -m) in
 esac
 build=diagnostic
 symbols=RILL_SLOT_STUDY%3BRILL_REUSE_OUTPUT
-if [[ $study != paired && $version == working ]]; then
+if [[ $study != paired && $version != scratch ]]; then
   build=optimized
   symbols=RILL_REUSE_OUTPUT
 fi
@@ -64,28 +67,25 @@ else
   echo "Unknown WebSocket handshake provider" >&2; exit 1
 fi
 stage=$(mktemp -d "$root/artifacts/hosts.XXXXXXXX")
-if [[ $version == scratch ]]; then
+if [[ $version != working ]]; then
   mkdir "$stage/candidate"
   git archive "$revision" Directory.Build.props global.json src samples benchmarks | tar -x -C "$stage/candidate"
 fi
 if [[ $layout == paired ]]; then
   mkdir "$stage/baseline"
-  if [[ $study == turn ]]; then
-    # Hold the host and protocol constant. Only the scheduler differs.
+  if [[ $study == turn || $study == refresh ]]; then
+    # Both hosts use the same protocol, compiler flags and common wire library.
+    file=IProtocol.cs
+    if [[ $study == turn ]]; then file=Scheduler.cs; fi
     git archive "$revision" Directory.Build.props global.json src samples benchmarks | tar -x -C "$stage/baseline"
-    git show "$base:src/Rill/Scheduler.cs" > "$stage/baseline/src/Rill/Scheduler.cs"
-  elif [[ $study == refresh ]]; then
-    # Only swap the deadline conversion. Both hosts get today's benchmark
-    # code, the same build flags and the same common wire library.
-    git archive "$revision" Directory.Build.props global.json src samples benchmarks | tar -x -C "$stage/baseline"
-    git show "$base:src/Rill/IProtocol.cs" > "$stage/baseline/src/Rill/IProtocol.cs"
+    git show "$base:src/Rill/$file" > "$stage/baseline/src/Rill/$file"
   else
     git archive "$base" Directory.Build.props global.json src samples benchmarks | tar -x -C "$stage/baseline"
   fi
 fi
 for name in "${builds[@]}"; do
   src=$root
-  if [[ $name == baseline || $version == scratch ]]; then src=$stage/$name; fi
+  if [[ $name == baseline || $version != working ]]; then src=$stage/$name; fi
   dst=$stage/$name/artifacts/peers
   (cd "$src" && dotnet publish benchmarks/peers/RillAot -c Release -r "$rid" -m:1 \
     -p:CppCompilerAndLinker=gcc -p:UseSharedCompilation=false -p:OptimizationPreference=Speed \

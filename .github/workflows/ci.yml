@@ -81,6 +81,8 @@ jobs:
           node --check scripts/leaf-profile.mjs
           gcc -std=gnu11 -Wall -Wextra -Werror -fsyntax-only benchmarks/peers/matched/sample.c
           node scripts/leaf-report.mjs benchmarks/results/ws-turn/profile
+          node scripts/leaf-report.mjs benchmarks/results/ws-turn/candidate
+          node scripts/receive-report.mjs benchmarks/results/ws-turn/paired
           node scripts/receive-report.mjs "$dir/paired"
           node scripts/receive-report.mjs "$dir/shared"
           node scripts/disjoint-report.mjs "$dir/split"
