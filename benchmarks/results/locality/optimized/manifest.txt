@@ -1,0 +1,19 @@
+rounds=3 optimized=1 cpus=0,1,2,3
+policy=SCHED_BATCH
+Linux 6.18.64 x86_64 GNU/Linux
+CPU CORE L1d:L1i:L2:L3
+  0    0 0:0:0:0
+  1    1 0:0:0:0
+  2    2 1:1:1:0
+  3    3 1:1:1:0
+  4    4 2:2:2:0
+400000 100000
+10.0.405
+artifacts/peers/aot/RillAot 1931176
+artifacts/peers/aot-speed/RillAot 2074440
+6c1dcd68d8f18f083123d61a6c14efe1a061b18517d6fb80cca242e223e04054  artifacts/peers/librill_wire.so
+1c4ccf6309bb3016615b2e0c2b30ee775a68fe25b95d380f42a7bfd11d033a32  artifacts/peers/aot/RillAot
+14c78ceec6e67a90301dc49b87b6f76bf093959f5f0e01f89dbe842b1a102067  artifacts/peers/aot-speed/RillAot
+6b7b7372803d5384252529b56a008e983bbaf17bc31e45573afb118a8c6bf873  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+5c282a8df35a50cdf5375739541868d2822bf9c03c4f334648e008206f2e500a  artifacts/peers/cpp-matched
+793ff6e6f0fd3e5402c19beaaeb64f935e5390678d8208b88f48109e63c11345  artifacts/peers/rust/release/tokio-matched

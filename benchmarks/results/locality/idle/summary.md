@@ -16,12 +16,12 @@ The split layout has two senders and two workers on disjoint CPUs, 32 slots per 
 
 ## Fixed arrival schedule
 
-| Configuration | Target k/s | Verified in 4 s, k/s | Range | Drain ms | Send p99 µs | Dispatch lag p99 ms | Scheduled p99 ms | Scheduled ≥500 µs | Server µs/update | Client µs/update | Steal % |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Shared, paired | 300 | 296.7 | 223.7–300.0 | 101.07 | 180 | 209.500 | 209.700 | 91.61% | 6.31 | 7.19 | 1.7 |
-| Shared, paired | 330 | 273.6 | 258.2–281.3 | 841.28 | 211 | 832.900 | 833.000 | 99.96% | 6.70 | 7.54 | 2.2 |
+| Configuration | Target k/s | Verified in 4 s, k/s | Range | Undispatched at 4 s | Unverified at 4 s | Drain ms | Send p99 µs | Dispatch lag p99 ms | Scheduled p99 ms | Scheduled ≥500 µs | Server µs/update | Client µs/update | Steal % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Shared, paired | 300 | 296.7 | 223.7–300.0 | 13363 | 13395 | 101.07 | 180 | 209.500 | 209.700 | 91.61% | 6.31 | 7.19 | 1.7 |
+| Shared, paired | 330 | 273.6 | 258.2–281.3 | 225578 | 225610 | 841.28 | 211 | 832.900 | 833.000 | 99.96% | 6.70 | 7.54 | 2.2 |
 
-Send p99 starts before encoding and ends after verification. Scheduled p99 starts at the intended send time. Drain and CPU include any catch-up.
+Unverified includes undispatched updates and outstanding replies. Send p99 starts before encoding and ends after verification. Scheduled p99 starts at the intended send time. Drain and CPU include any catch-up.
 
 Server RSS is the process snapshot at the end of each trial.
 

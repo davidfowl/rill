@@ -14,13 +14,13 @@ Each server shares one logical CPU with its sender. CPU totals sum the four proc
 
 ## Fixed arrival schedule
 
-| Configuration | Target k/s | Verified in 4 s, k/s | Range | Drain ms | Send p99 µs | Dispatch lag p99 ms | Scheduled p99 ms | Scheduled ≥500 µs | Server µs/update | Client µs/update | Steal % |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| match-aot | 330 | 307.7 | 257.4–327.3 | 346.28 | 197 | 344.000 | 344.100 | 100.00% | 6.07 | 6.81 | 3.1 |
-| match-tokio | 330 | 296.5 | 233.4–307.7 | 461.14 | 203 | 457.300 | 457.400 | 100.00% | 6.36 | 7.04 | 2.0 |
-| match-cpp | 330 | 313.2 | 303.5–314.1 | 257.93 | 164 | 291.000 | 291.100 | 99.82% | 6.01 | 6.70 | 1.3 |
+| Configuration | Target k/s | Verified in 4 s, k/s | Range | Undispatched at 4 s | Unverified at 4 s | Drain ms | Send p99 µs | Dispatch lag p99 ms | Scheduled p99 ms | Scheduled ≥500 µs | Server µs/update | Client µs/update | Steal % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| match-aot | 330 | 307.7 | 257.4–327.3 | 89232 | 89264 | 346.28 | 197 | 344.000 | 344.100 | 100.00% | 6.07 | 6.81 | 3.1 |
+| match-tokio | 330 | 296.5 | 233.4–307.7 | 134096 | 134128 | 461.14 | 203 | 457.300 | 457.400 | 100.00% | 6.36 | 7.04 | 2.0 |
+| match-cpp | 330 | 313.2 | 303.5–314.1 | 66992 | 67024 | 257.93 | 164 | 291.000 | 291.100 | 99.82% | 6.01 | 6.70 | 1.3 |
 
-Send p99 starts before encoding and ends after verification. Scheduled p99 starts at the intended send time. Drain and CPU include any catch-up.
+Unverified includes undispatched updates and outstanding replies. Send p99 starts before encoding and ends after verification. Scheduled p99 starts at the intended send time. Drain and CPU include any catch-up.
 
 Server RSS sums all four processes at the end of each trial. Shared mappings count separately for each process.
 

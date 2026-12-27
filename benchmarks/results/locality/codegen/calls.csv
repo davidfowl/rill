@@ -1,0 +1,7 @@
+profile,method,code_bytes,call_sites,protocol_checks
+aot,Loop,1730,37,3
+aot,Service,1720,21,2
+aot,OnRead,451,7,0
+aot-speed,Loop,1571,33,0
+aot-speed,Service,1759,17,0
+aot-speed,OnRead,494,10,0

@@ -8,6 +8,10 @@ dotnet publish "${args[@]}" -o artifacts/peers/aot
 dotnet publish "${args[@]}" --artifacts-path "$PWD/artifacts/small-host" -o artifacts/peers/aot-small \
   -p:OptimizationPreference=Size -p:IlcFoldIdenticalMethodBodies=true -p:StackTraceSupport=false \
   -p:DebuggerSupport=false -p:UseSystemResourceKeys=true
+if [[ ${MATCH_SPEED:-0} == 1 ]]; then
+  dotnet publish "${args[@]}" --artifacts-path "$PWD/artifacts/fast-host" -o artifacts/peers/aot-speed \
+    -p:OptimizationPreference=Speed
+fi
 if [[ ${MATCH_REUSE:-0} == 1 ]]; then
   dotnet publish "${args[@]}" --artifacts-path "$PWD/artifacts/reuse-host" -o artifacts/peers/aot-reuse \
     -p:DefineConstants=RILL_REUSE_OUTPUT

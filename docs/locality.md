@@ -2,7 +2,7 @@
 
 **The same server can clear 300K updates/s at saturation and miss a 300K/s arrival schedule.** The client can delay a send before starting its latency clock. In these runs the delay was much larger than the time between sending an update and verifying its reply.
 
-[Worker and client trials](../benchmarks/results/locality/idle/summary.md) · [Arrival measurement](pacing.md) · [Kernel costs](kernel.md)
+[Optimized comparison](#optimized-comparison-with-sixteen-slots-per-sender) · [Worker and client trials](../benchmarks/results/locality/idle/summary.md) · [Arrival measurement](pacing.md) · [Kernel costs](kernel.md)
 
 ## Should a worker poll again before sleeping?
 
@@ -97,14 +97,43 @@ Under batch scheduling Rill used a median **1.17 µs** of user CPU per update ve
 
 The wheel saved about 0.12 µs of median user CPU at both window sizes. Doubling the window halved voluntary server switches per thousand updates and increased p99. The wheel with sixteen slots met the throughput and send-to-verification latency thresholds in all three runs. It still missed the 4.5 µs CPU goal on the median. This is an unpaced, Rill-only sensitivity test. Keep the eight-slot results above for comparisons across runtimes.
 
+## What changed in the Native AOT code?
+
+The standard Linux x64 Native AOT build leaves a six-byte method that returns a constant indicating whether the server uses protocol callbacks. The matched worker loop has three direct calls to this getter and the connection service method has two. In a separate build with `OptimizationPreference=Speed`, [disassembly](../benchmarks/results/locality/codegen/calls.csv) showed no remaining calls to the getter in either method. The loop shrank from 1,730 to 1,571 bytes. Service grew from 1,720 to 1,759 bytes. These are static call sites. Some are reachable only on particular branches. Many other code generation decisions change with this flag.
+
+The [four alternating trials](../benchmarks/results/locality/codegen/summary.md) used the same client, compiled parser, batch scheduling, wheel deadlines and sixteen outstanding requests per sender. Both variants were built with .NET SDK 10.0.405. Here `aot` and `aot-speed` refer only to the build profile.
+
+| Native AOT | k updates/s | Send p99 µs | Server user µs/update | Total server µs/update | Sum RSS MiB |
+|---|---:|---:|---:|---:|---:|
+| Standard | 358.6 | 293 | 1.04 | 4.64 | 24.62 |
+| Speed | 367.5 | 295 | 0.93 | 4.47 | 25.29 |
+
+The speed build cleared 300K/s, 500 µs p99 and 4.5 µs CPU per update together in [three of four saturation runs](../benchmarks/results/locality/codegen/pressure.csv). The third used 4.73 µs. The throughput ranges overlap. The [executable](../benchmarks/results/locality/codegen/manifest.txt) grew by 143,264 bytes and the sum of four processes’ RSS increased by 0.67 MiB. This is an opt-in build for the benchmark host. It changes no application or package defaults.
+
+## Optimized comparison with sixteen slots per sender
+
+A [fresh three-way rotation](../benchmarks/results/locality/optimized/summary.md) tested the selected configuration. Every peer used the same four single-worker processes, four co-located client threads, sixteen outstanding slots per sender, OS batch policy and shared compiled protocol. Rill used the speed build and wheel. The Rust and C++ binaries were unchanged. This matrix uses 300K/s for scheduled arrivals, separate from the earlier 330K/s experiment on eight slots.
+
+| Runtime | Saturated k/s | Send p99 µs | Server µs/update | Client µs/update | Sum RSS MiB | Unverified at 4 s paced | Paced p99 from scheduled time |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Rill | 383.1 | 277 | 4.42 | 6.01 | 25.41 | 71 | 32.104 ms |
+| Tokio | 358.2 | 316 | 4.96 | 6.22 | 23.08 | 21,616 | 138.000 ms |
+| C++ epoll | 388.5 | 286 | 4.05 | 6.24 | 20.55 | 74 | 29.363 ms |
+
+**Rill exceeded 300K/s while using less than 4.5 µs server CPU per update and staying below 500 µs send-to-verification p99 in each of three saturation trials.** The highest CPU cost was 4.495 µs, near the resolution limit of process CPU sampling. Rill was ahead of Tokio in each saturation round. C++ had higher median throughput and used less server CPU and resident memory. The Rill and C++ throughput ranges overlap.
+
+At 300K scheduled arrivals/s, Rill verified a median 1,199,929 of 1,200,000 replies within four seconds. It finished all outstanding work. The send-to-verification p99 was 318 µs. However, 10.14% of replies missed 500 µs from the intended send time. Dispatch lag accounted for most of the tail. CPU per update was about 4.50 µs on the server and 8.82 µs on the spinning client. These results do not demonstrate spare client capacity. Guest steal also differed across peers, particularly on the [paced Tokio runs](../benchmarks/results/locality/optimized/pressure.csv).
+
+This comparison isolates a Linux loopback deployment. It has four separate servers, a controlled sender assignment and a shared CPU quota. It does not establish a win on a single server or a separate network host. The ordinary deployment and its memory comparison remain in the [README](../README.md#benchmarks).
+
 ## Reproduce on Linux
 
-Use the [matched dependencies](native.md#reproduce), .NET 10 Native AOT tools, Node.js and util-linux. Allow over 4,096 file descriptors. Replace the CPU lists with four allowed logical CPUs. Choose fresh results directories. Run one matrix at a time. `chrt` changes the policy only for the launched command and its descendants.
+Use the [matched dependencies](native.md#reproduce), .NET 10 Native AOT tools, GNU binutils, Node.js and util-linux. Allow over 4,096 file descriptors. Replace the CPU lists with four allowed logical CPUs. Choose fresh results directories. Run one matrix at a time. `chrt` changes the policy only for the launched command and its descendants.
 
 ```sh
 bash scripts/build-matched.sh
-bash scripts/build-aot.sh
-node tests/matched.mjs --aot
+MATCH_SPEED=1 bash scripts/build-aot.sh
+node tests/matched.mjs --aot --aot-speed
 node tests/shards.mjs
 base=artifacts/locality
 TWO_CPUS=0,2 RILL_SERVER_CPUS=1,3 RESULTS="$base/idle" bash scripts/compare-idle.sh
@@ -112,7 +141,10 @@ export FOUR_CPUS=0,1,2,3
 RESULTS="$base/shards" chrt --other 0 bash scripts/compare-shards.sh
 RESULTS="$base/batch" chrt --batch 0 bash scripts/compare-shards.sh
 SHARD_TIMERS=1 RESULTS="$base/timers" chrt --batch 0 bash scripts/compare-shards.sh
-for study in idle shards batch timers
+RESULTS="$base/codegen" chrt --batch 0 bash scripts/compare-codegen.sh
+node scripts/aot-calls.mjs > "$base/codegen/calls.csv"
+MATCH_PEERS=1 RESULTS="$base/optimized" chrt --batch 0 bash scripts/compare-codegen.sh
+for study in idle shards batch timers codegen optimized
 do
   node scripts/locality-report.mjs "$base/$study"
 done
