@@ -1,9 +1,6 @@
 name: WebSocket arrival schedules
 
 on:
-  push:
-    branches: [perf/ws-client-capacity]
-    paths: ['scripts/compare-arrivals.sh']
   workflow_dispatch:
     inputs:
       runner:
@@ -16,7 +13,7 @@ permissions:
 
 jobs:
   compare:
-    runs-on: ${{ inputs.runner || 'ubuntu-24.04-arm' }}
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4

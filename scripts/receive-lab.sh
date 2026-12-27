@@ -32,7 +32,9 @@ base=23095c30b8f69016d5724eebe095b8a7e2e285c0
 version=${RILL_RX_VERSION:-}
 if [[ $study == refresh ]]; then
   base=7df80dabf65ad2e0a3a84b9e9b7fb16cf845e892
-  version=working
+  # The old connection API predates direct array writes. Use the original
+  # timer study's matched protocol on both sides of this comparison.
+  version=archived
 elif [[ $study == turn ]]; then
   base=b2e0fb7aa9f977a123f205307a5bf3d766e3add4
   version=archived
@@ -45,8 +47,11 @@ fi
 case $version in
   working) revision=$(git rev-parse HEAD) ;;
   archived)
-    [[ $study == turn ]] || exit 1
-    revision=50f051f548985eafa6b03dadaa89e5eb55cfbc63 ;;
+    case $study in
+      refresh) revision=b218c3b581d467fa3c3e701da2f2f8584cad9606 ;;
+      turn) revision=50f051f548985eafa6b03dadaa89e5eb55cfbc63 ;;
+      *) exit 1 ;;
+    esac ;;
   scratch) revision=3b25bd18c31e10526d4fc0677e27caa284812a1e ;;
   *) echo "Expected RILL_RX_VERSION=working or scratch" >&2; exit 1 ;;
 esac

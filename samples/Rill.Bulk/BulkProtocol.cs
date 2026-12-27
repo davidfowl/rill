@@ -79,7 +79,7 @@ internal readonly struct BulkProtocol : IProtocol<BulkState>
         if (!Utf8Formatter.TryFormat(state.LineFeeds, reply.AsSpan(1), out int written))
             throw new InvalidOperationException();
         "\r\n"u8.CopyTo(reply.AsSpan(1 + written));
-        c.Write(reply.AsMemory(0, written + 3));
+        c.Write(reply, 0, written + 3);
     }
 
     public static void OnTimer(ref ConnectionContext c, ref BulkState state, int timerId) => c.Abort();

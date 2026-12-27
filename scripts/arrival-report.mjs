@@ -44,6 +44,8 @@ function report(files) {
         assert(t.verified_by_end===null && t.scheduled_p99_us===null,'saturation')
         continue
       }
+      if (mode==='fixed' || mode==='batch')
+        assert(t.most-t.least<=1,'uneven progress on fixed partitions')
       assert(t.updates===rate*4 && t.dispatch_by_end<=t.updates && t.verified_by_end>0 &&
         t.dispatch_by_end>=t.verified_by_end && t.dispatch_by_end-t.verified_by_end<=32 &&
         t.scheduled_p99_us>=Math.max(t.p99_us,t.dispatch_p99_us) &&

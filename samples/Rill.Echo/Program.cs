@@ -37,7 +37,7 @@ readonly struct LineEcho : IProtocol<LineState>
         if (state.Reply == null || state.Reply.Length < length) state.Reply = new byte[length];
         input[..length].CopyTo(state.Reply);
         c.Consume(length);
-        c.Write(state.Reply.AsMemory(0, length));
+        c.Write(state.Reply, 0, length);
         c.ScheduleAfter(Timeout, Idle);
     }
 

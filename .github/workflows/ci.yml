@@ -77,7 +77,7 @@ jobs:
       - name: Validate archived receive and CPU placement records
         run: |
           dir=benchmarks/results/receive
-          for file in scripts/{build-event-peers,build-wire,receive-lab,compare-disjoint,compare-http-source,compare-handshake,compare-refresh,compare-allocations,profile-turns}.sh; do bash -n "$file"; done
+          for file in scripts/{build-event-peers,build-wire,receive-lab,compare-disjoint,compare-http-source,compare-handshake,compare-refresh,compare-allocations,profile-turns,compare-arrivals,compare-write-range}.sh; do bash -n "$file"; done
           node --check scripts/leaf-profile.mjs
           gcc -std=gnu11 -Wall -Wextra -Werror -fsyntax-only benchmarks/peers/matched/sample.c
           node scripts/leaf-report.mjs benchmarks/results/ws-turn/profile
@@ -97,8 +97,13 @@ jobs:
           node scripts/refresh-report.mjs benchmarks/results/refresh/x64
           node scripts/refresh-report.mjs benchmarks/results/refresh/arm64
           for arch in x64 arm64; do
+            node scripts/arrival-report.mjs "benchmarks/results/arrivals/$arch"
+            node scripts/write-report.mjs "benchmarks/results/write-range/$arch"
+            node scripts/receive-report.mjs "benchmarks/results/write-range/tcp-$arch"
+          done
+          for file in benchmarks/results/worker-allocations/{x64,arm64}/allocations.csv benchmarks/results/write-range/workers-x64/allocations.csv; do
             awk -F, 'NR==1 {next} NF!=13 || $10!=0 || $11!=0 || $12<4096 || $13<4096 {exit 1} END {if (NR!=19) exit 1}' \
-              "benchmarks/results/worker-allocations/$arch/allocations.csv"
+              "$file"
           done
           for batch in initial repeat; do
             for os in linux macos windows; do

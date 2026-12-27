@@ -1,0 +1,28 @@
+revision=b4a0feab10444b76676ff82d6928f4d337f794c6 study=six client=0,1 server=2,3 rounds=3 warm=2 seconds=4 policy=SCHED_OTHER
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Vendor ID:                               ARM
+Model name:                              Neoverse-V3
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+10.0.405
+3.9.1
+88b06fbc180e7d0a6443049661f3844a2a136cf8ab41e11df2861e52943e0214  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+a46cdfbe4ef1e28a5a7737d117cff52379e83f44c522027d0d2c6949d263cdae  artifacts/peers/librill_wire.so
+73e51baaec46197cede3980367e230b2ac10722b6b6a129b469dbc056c43b0bd  artifacts/peers/aot-speed/RillAot
+rustc 1.100.1 (20ddd0171 2026-11-25)
+13.3.0
+openjdk version "21.0.13.1" 2026-11-17 LTS
+OpenJDK Runtime Environment Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS)
+OpenJDK 64-Bit Server VM Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS, mixed mode, sharing)
+3d239a47db1bc76c868588abd396b847d56bcf7f111220cec5f027f2b25f57b4  artifacts/peers/cpp-matched
+5b540fb992ad15c6e9e106befebfbfbc1ab3f55786656dec0da303ba452b4d81  artifacts/peers/rust/release/tokio-matched
+54ff02c58afed1e5e6f165555b0f5e5fab498b3f2ba6f45cbe1fbfc1084ceda6  artifacts/peers/uv-matched
+79585dd5367f76980eb54552420872e0b1e5fa844044eb40e2d1e01087ee0c8a  artifacts/peers/libnetty_wire.so
+137032dfe9dbbe78f60d56e7df5797992a49b5eaaa8d2e9640d5b687ccdb8457  artifacts/peers/netty/MatchedPeer$1.class
+4ae3292784157d148c00517e283a96e7d676617f3ed7e0cb333c2b83819bed0b  artifacts/peers/netty/MatchedPeer.class
+7983197c0cbe0002ab4ca0768d1a0564c56cef97e3eda61b7da0a5b88fac6941  benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll

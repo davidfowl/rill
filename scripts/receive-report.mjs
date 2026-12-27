@@ -21,11 +21,11 @@ function report(files) {
   }
   const rounds = Number(files['manifest.txt'].match(/rounds=(\d+)/)[1])
   const warm = Number(files['manifest.txt'].match(/warm=(\d+)/)[1])
-  const currentOrArchived = manifest.includes('version=working') ||
-    (manifest.includes('study=turn') && manifest.includes('version=archived'))
   const optimized = files['manifest.txt'].includes('build=optimized')
   const refresh = manifest.includes('study=refresh')
   const turn = manifest.includes('study=turn')
+  const currentOrArchived = manifest.includes('version=working') ||
+    ((refresh || turn) && manifest.includes('version=archived'))
   const write = manifest.includes('study=write')
   check(!optimized || (shared || refresh || turn || write) && currentOrArchived, 'optimized configuration')
   if (refresh || turn || write) check(optimized && !shared && rounds===4 && warm===2, 'paired comparison')
