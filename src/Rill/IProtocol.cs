@@ -92,10 +92,19 @@ public readonly ref struct ConnectionContext
     /// <summary>Replace any outstanding timer of the same ID on this connection.</summary>
     public void ScheduleAfter(TimeSpan delay, int timerId)
     {
-        if (delay < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(delay));
-        long delta = checked((long)(((Int128)delay.Ticks * Stopwatch.Frequency +
-            TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond));
+        long delta = DelayTicks(delay, Stopwatch.Frequency);
         ScheduleAt(checked(Stopwatch.GetTimestamp() + delta), timerId);
+    }
+
+    internal static long DelayTicks(TimeSpan delay, long frequency)
+    {
+        if (delay < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(delay));
+        // Exact scale factors for 100 ns and nanosecond clocks. Other
+        // frequencies round up so a short delay never becomes an early timer.
+        if (frequency == TimeSpan.TicksPerSecond) return delay.Ticks;
+        if (frequency == 1_000_000_000) return checked(delay.Ticks * 100);
+        return checked((long)(((Int128)delay.Ticks * frequency +
+            TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond));
     }
 
     /// <summary>Set a one-shot deadline in absolute Stopwatch timestamp units.</summary>

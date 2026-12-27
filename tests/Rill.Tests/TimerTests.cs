@@ -11,8 +11,36 @@ static class TimerTests
         if (!ok) throw new Exception(message);
     }
 
+    static void CheckDelayConversion()
+    {
+        const long ticksPerSecond = TimeSpan.TicksPerSecond;
+        foreach (long frequency in new[] { Frequency, ticksPerSecond, 1_000_000_000L, 3_579_545L, 24_000_000L })
+        {
+            foreach (long ticks in new[] { 0L, 1, 2, 7, ticksPerSecond - 1, ticksPerSecond, ticksPerSecond + 1,
+                30_000_000, long.MaxValue / 100, long.MaxValue / 100 + 1, long.MaxValue })
+            {
+                Int128 product = (Int128)ticks * frequency;
+                bool fits = product <= (Int128)long.MaxValue * ticksPerSecond;
+                try
+                {
+                    long delta = ConnectionContext.DelayTicks(TimeSpan.FromTicks(ticks), frequency);
+                    Int128 excess = (Int128)delta * ticksPerSecond - product;
+                    Require(fits && excess >= 0 && excess < ticksPerSecond, "Deadline rounded incorrectly");
+                }
+                catch (OverflowException) when (!fits) { }
+            }
+        }
+        try
+        {
+            ConnectionContext.DelayTicks(TimeSpan.FromTicks(-1), Frequency);
+            throw new Exception("Negative delay accepted");
+        }
+        catch (ArgumentOutOfRangeException e) when (e.ParamName == "delay") { }
+    }
+
     public static void Test()
     {
+        CheckDelayConversion();
         var heap = new Timers();
         var rng = new Random(42);
         var expected = new List<(int Due, int Id)>();
