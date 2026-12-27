@@ -7,6 +7,7 @@ app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
 out=artifacts/source
 if [[ -e $out ]]; then out=$(mktemp -d artifacts/source.XXXXXXXX); fi
 mkdir -p "$out"
+out=$(realpath "$out")
 echo "Data in $out"
 stage=$(mktemp -d "$PWD/artifacts/offset.XXXXXXXX")
 dir=$stage/artifacts/peers
@@ -51,7 +52,7 @@ for run in 1 2 3; do
         "$engine" http 4 4 2 "$run" 2>"$log") > "$out/row"; then cat "$log" >&2; exit 1; fi
     offset=
     if [[ $engine == match-aot-speed-wheel ]]; then
-      grep -q '^READY,1,' "$log"
+      grep -q '^READY,1,' "$log" || { cat "$log" >&2; exit 1; }
       grep -q '^RillAot GC=server ' "$log"
       offset=$(sed -n 's/^OFFSET,//p' "$log")
       [[ $offset =~ ^[0-9]+$ && ( $placement == original || $placement == "$offset" ) ]]
