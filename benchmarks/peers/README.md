@@ -1,5 +1,7 @@
 # Comparing runtime implementations
 
+For the same application logic on Rill, Tokio and C++ epoll, run the [matched trials](../../docs/matched.md). The independent implementations below are whole-server comparisons.
+
 These are optional Linux x64 benchmark servers for a trusted loopback client. They implement only the messages sent by [Rill.Benchmarks](../Rill.Benchmarks/Program.cs). Use them locally. The library and the normal test suite have no Rust, Java or libuv dependencies.
 
 See [native comparisons](../../docs/native.md) for the C++ epoll peer, Tokio idle deadlines and the optional Rill Native AOT host.

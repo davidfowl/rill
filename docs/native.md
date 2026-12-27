@@ -1,5 +1,7 @@
 # Rill, Tokio and a C++ epoll server
 
+For comparisons with the same compiled application code in all three servers, use the [matched trials](matched.md). The measurements below compare independent protocol implementations.
+
 The most effective memory change in these trials was to publish the Rill host with **Native AOT**. For repeated HTTP objects the largest speedup came from changing how bytes reached the socket. For stateful updates under saturation, Tokio still sustained more requests. The scheduling policy, amount of work per wakeup and representation of output all matter.
 
 ## Five rounds with the HTTP sample

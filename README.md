@@ -96,7 +96,7 @@ These medians come from four TCP loopback trials per workload on Linux x64. Rill
 
 Cache latency covers a full pipeline. The WebSocket test sends updates to 128 active sessions at a fixed rate and verifies state on all 1,024 connections. Its p99 measures time from the scheduled update to the verified reply. RSS covers the server process at the end of each trial.
 
-[Compare Rill and Tokio](benchmarks/results/paths/summary.md) · [Compare five runtimes](docs/benchmarks.md#runtime-comparison) · [Heap and timing wheel](docs/deadlines.md) · [Run the benchmarks](docs/benchmarks.md) · [Browse raw measurements](benchmarks/results/README.md)
+[Matched workload trials](docs/matched.md) · [Compare Rill and Tokio](benchmarks/results/paths/summary.md) · [Compare five runtimes](docs/benchmarks.md#runtime-comparison) · [Heap and timing wheel](docs/deadlines.md) · [Run the benchmarks](docs/benchmarks.md) · [Browse raw measurements](benchmarks/results/README.md)
 
 ## Correctness
 

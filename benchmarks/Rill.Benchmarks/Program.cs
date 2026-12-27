@@ -7,6 +7,7 @@ using Rill;
 using Lab;
 
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+if (args is ["pressure", ..]) { RefreshLab.Pressure(args); return; }
 if (args is ["rio"]) { WindowsRioLab.Run(); return; }
 if (args is ["storm"]) { StormLab.Run(); return; }
 if (args is ["refresh", var target, var clients, var period, var preheat, var iteration])
@@ -54,6 +55,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
         throw new NotSupportedException("A shared-payload trial requires Linux sendfile.");
     using IServerControl server = api switch
     {
+        "matched" => MatchedProtocol.Start(work, options),
         null or "session" => new Server(make, options),
         "protocol" or "timed" => Server.StartProtocol(() => (IProtocol)make(), options),
         "inline" or "inline-timed" => work switch

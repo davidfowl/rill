@@ -4,6 +4,7 @@ All runs used TCP loopback on Linux x64. Compare like trials within a study. The
 
 | Study | Data | How to repeat |
 |---|---|---|
+| Shared protocols, WebSocket load generator and scheduler controls | [Three servers](matched/summary.md) · [Policy controls](matched/policies/summary.md) | [Matched trials](../../docs/matched.md) |
 | Deadline refresh, bursts and memory | [Reset](deadlines/reset.csv) · [WebSockets](deadlines/refresh.csv) · [storm](deadlines/storm.csv) | [Timer study](../../docs/deadlines.md) |
 | Linux stress and diagnostics | [Minute runs](deadlines/profile/soak.csv) · [all profiles](deadlines/profile) | [CPU, stacks and syscalls](../../docs/load.md) |
 | Rill, Tokio and C++ epoll | [TCP](deadlines/native/network.csv) · [idle memory](deadlines/native/idle.csv) | [Native comparison](../../docs/native.md) |

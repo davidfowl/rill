@@ -1,6 +1,9 @@
 // A small Linux epoll server with one listener and one timer_set per thread.
 // Only the timer container is from Seastar. Benchmark wire formats only.
 #include "deadlines.hh"
+#ifdef MATCHED
+#include "../matched/wire.h"
+#endif
 #include <arpa/inet.h>
 #include <atomic>
 #include <cstring>
@@ -29,8 +32,13 @@ static int check(int n) {
 
 struct Client : Deadline {
     int fd;
-    bool upgraded = false, closing = false, writing = false;
+    bool closing = false, writing = false;
+#ifdef MATCHED
+    wire_state state{};
+#else
+    bool upgraded = false;
     uint64_t seq = 0, total = 0;
+#endif
     size_t used = 0, remaining = 0;
     const unsigned char* pending = nullptr;
     unsigned char input[512];
@@ -43,6 +51,18 @@ struct Client : Deadline {
 
     // Zero means incomplete. Positive results consume a complete request.
     int parse(Index& timers) {
+#ifdef MATCHED
+        auto* out = work == CACHE ? cache.get() : output;
+        wire_step(&state, work, input, used, out, fixture.data());
+        if (state.flags & WIRE_INVALID) return -1;
+        if (!state.consumed) return 0;
+        pending = (state.flags & WIRE_FILE) ? fixture.data() : out;
+        remaining = state.bytes;
+        closing = state.flags & WIRE_CLOSE;
+        if (idle_ms && (state.flags & WIRE_RESET))
+            refresh(timers, *this, Clock::now() + std::chrono::milliseconds(idle_ms));
+        return state.consumed;
+#else
         std::string_view data(reinterpret_cast<char*>(input), used);
         pending = output;
         if (work == CACHE) {
@@ -107,6 +127,7 @@ struct Client : Deadline {
         remaining = 18;
         if (idle_ms) refresh(timers, *this, Clock::now() + std::chrono::milliseconds(idle_ms));
         return 22;
+#endif
     }
 
     bool service(int ep, Index& timers) {

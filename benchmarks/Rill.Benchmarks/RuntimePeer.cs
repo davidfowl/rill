@@ -18,18 +18,41 @@ sealed class RuntimePeer : IEndpoint, IDisposable
     }
 
     internal int Pid => child.Id;
+    internal TimeSpan UserCpu => child.UserProcessorTime;
+
+    internal static bool Controlled(string name) => name is
+        "heap" or "wheel" or "match-rill" or "match-wheel" or "match-edge" or "match-oneshot" or "match-steal" or "match-adaptive";
+
     internal RuntimePeer(string name, string work, int workers, int idleMs = 0, int limit = 4096)
     {
+        bool matched = name.StartsWith("match-", StringComparison.Ordinal);
+        string policy = name switch
+        {
+            "match-steal" => "Steal",
+            "match-adaptive" => "Adaptive",
+            _ => "Balanced"
+        };
+        string epoll = name switch { "match-edge" => "Edge", "match-oneshot" => "OneShot", _ => "Level" };
+        if (matched)
+        {
+            if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+            name = name switch
+            {
+                "match-wheel" or "match-tokio" or "match-cpp" or "match-aot" => name[6..],
+                _ when Controlled(name) => "rill",
+                _ => throw new ArgumentException("Unknown matched peer")
+            };
+        }
         string[] command = name switch
         {
-            "heap" or "wheel" or "rill" => ["dotnet", typeof(RuntimePeer).Assembly.Location, "serve", work, "Balanced", workers.ToString(), "0"],
+            "heap" or "wheel" or "rill" => ["dotnet", typeof(RuntimePeer).Assembly.Location, "serve", work, policy, workers.ToString(), "0"],
             "bulk" or "shared" or "shared-bulk" when work == "http" =>
                 ["dotnet", typeof(RuntimePeer).Assembly.Location, "serve", work, "Balanced", workers.ToString(),
                     "0", name == "shared" ? "65536" : "524288"],
             "kestrel" => ["dotnet", "benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll", work, workers.ToString()],
-            "tokio" => [Assets + "/rust/release/rill-tokio-peer", work, workers.ToString(), Assets, idleMs.ToString()],
+            "tokio" => [Assets + "/rust/release/" + (matched ? "tokio-matched" : "rill-tokio-peer"), work, workers.ToString(), Assets, idleMs.ToString()],
             "aot" => [Assets + "/aot/RillAot", work, workers.ToString()],
-            "cpp" => [Assets + "/cpp-peer", work, workers.ToString(), Assets, idleMs.ToString()],
+            "cpp" => [Assets + (matched ? "/cpp-matched" : "/cpp-peer"), work, workers.ToString(), Assets, idleMs.ToString()],
             "tokio-shared" when work == "http" =>
                 [Assets + "/rust/release/rill-tokio-peer", work, workers.ToString(), Assets, "shared"],
             "netty" => ["java", "-cp", Assets + "/netty" + Path.PathSeparator + Assets + "/netty/*",
@@ -37,6 +60,16 @@ sealed class RuntimePeer : IEndpoint, IDisposable
             "libuv" => [Assets + "/uv-peer", work, workers.ToString(), Assets],
             _ => throw new ArgumentException(nameof(name))
         };
+        var binary = command[0];
+        // Apply before the server creates any threads. The launcher can
+        // independently restrict the client with taskset.
+        if (Environment.GetEnvironmentVariable("RILL_SERVER_CPUS") is { Length: > 0 } cpus)
+        {
+            if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+            if (cpus.Any(c => !char.IsAsciiDigit(c) && c != ',' && c != '-'))
+                throw new ArgumentException("Expected a taskset CPU list");
+            command = ["taskset", "-c", cpus, .. command];
+        }
         var start = new ProcessStartInfo(command[0])
         {
             UseShellExecute = false,
@@ -44,13 +77,14 @@ sealed class RuntimePeer : IEndpoint, IDisposable
             RedirectStandardOutput = true
         };
         foreach (var arg in command.AsSpan(1)) start.ArgumentList.Add(arg);
-        if (command[0] == "dotnet" || name == "aot") ServerRuntime.Configure(start);
+        if (binary == "dotnet" || name == "aot") ServerRuntime.Configure(start);
         start.Environment["RILL_TIMERS"] = name == "wheel" ? "HierarchicalWheel" : "Heap";
         start.Environment["RILL_LIMIT"] = limit.ToString();
         start.Environment["RILL_IDLE_MS"] = idleMs.ToString();
-        start.Environment["RILL_API"] = idleMs != 0 ? "inline-timed" : name is "shared" or "shared-bulk" ? "shared" : "inline";
+        if (matched) start.Environment["LD_LIBRARY_PATH"] = Path.GetFullPath(Assets);
+        start.Environment["RILL_API"] = matched ? "matched" : idleMs != 0 ? "inline-timed" : name is "shared" or "shared-bulk" ? "shared" : "inline";
         start.Environment["RILL_REQUIRE_SENDFILE"] = "1";
-        start.Environment.Remove("RILL_EPOLL");
+        start.Environment["RILL_EPOLL"] = epoll;
         start.Environment.Remove("RILL_RING");
         child = Process.Start(start)!;
         try

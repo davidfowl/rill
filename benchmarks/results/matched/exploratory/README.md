@@ -1,0 +1,7 @@
+# Early WebSocket diagnostics
+
+These short exploratory runs used **independent application implementations**, with two separate server workers unless marked otherwise. Keep them separate from the [matched trials](../../../../docs/matched.md). Each ID was local to its invocation. Repeated 1s are intentional. All used a three-second idle timeout.
+
+- [Generator](explore.csv) varies the number of senders, refill size and RNG batching. The second series keeps the combined window at 128 slots.
+- [CPU placement](placement.csv) uses taskset on this specific VM. The split rows assigned logical CPUs 0,2 to the client and 1,3 to the server. The separate rows used 0,1 and 2,3 respectively. The one-worker rows used ordinary OS placement. The ranking changed between placements. One sample per configuration cannot establish a preference.
+- [Poll retries](retry.csv) tested a temporary change to the Balanced worker loop. After productive turns emptied the queue, the loop did up to the indicated number of zero-timeout polls before resuming the usual blocking wait. It still checked admissions and timers on each iteration. The normal polling interval remained eight turns. No retry option shipped. The first linear control had 583 ms of cgroup throttling. The last two controls also varied substantially. Thirty-two retries produced millions of polls in four seconds with no consistent throughput or tail improvement. The client switch counts were omitted because the generator threads had exited before sampling.

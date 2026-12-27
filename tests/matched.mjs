@@ -1,0 +1,160 @@
+// Independent wire checks for the Linux benchmark peers. Run after build-matched.sh.
+import { strict as assert } from 'node:assert'
+import { spawn } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
+import { once } from 'node:events'
+import { readFileSync } from 'node:fs'
+import { createConnection } from 'node:net'
+import { resolve } from 'node:path'
+import { createInterface } from 'node:readline'
+import { setTimeout as delay } from 'node:timers/promises'
+
+const assets = resolve('artifacts/peers')
+const timeout = 1000
+const peers = ['rill', 'tokio', 'cpp']
+if (process.argv.includes('--aot')) peers.push('aot')
+
+async function serve(peer, work, test) {
+  const idle = work === 'ws' ? String(timeout) : '0'
+  const commands = {
+    rill: ['dotnet', 'benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll',
+      'serve', work, 'Balanced', '2', '0'],
+    aot: [assets+'/aot/RillAot', work, '2'],
+    tokio: [assets+'/rust/release/tokio-matched', work, '2', assets, idle],
+    cpp: [assets+'/cpp-matched', work, '2', assets, idle]
+  }
+  const [cmd, ...args] = commands[peer]
+  const env = { ...process.env, LD_LIBRARY_PATH: assets, DOTNET_gcServer: '1',
+    RILL_API: 'matched', RILL_IDLE_MS: idle }
+  const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'inherit'], env })
+  const exited = once(child, 'exit')
+  const watchdog = setTimeout(() => child.kill(), 20000)
+  try {
+    const lines = createInterface({ input: child.stdout })
+    const [text] = await Promise.race([once(lines, 'line'), exited.then(() => { throw Error('Early exit') })])
+    const port = Number(text)
+    assert.ok(port > 0)
+    await test(async action => {
+      const socket = createConnection({ host: '127.0.0.1', port })
+      socket.setNoDelay(true)
+      socket.setTimeout(5000, () => socket.destroy(Error('Stalled connection')))
+      try {
+        await once(socket, 'connect')
+        const chunks = socket[Symbol.asyncIterator]()
+        let pending = Buffer.alloc(0)
+        async function expect(bytes) {
+          const expected = Buffer.from(bytes)
+          while (pending.length < expected.length) {
+            const { done, value } = await chunks.next()
+            assert.equal(done, false, 'Unexpected EOF')
+            pending = pending.length ? Buffer.concat([pending, value]) : value
+          }
+          assert.ok(pending.subarray(0, expected.length).equals(expected), 'Unexpected response')
+          pending = pending.subarray(expected.length)
+        }
+        async function eof() {
+          assert.equal(pending.length, 0)
+          assert.equal((await chunks.next()).done, true, 'Expected EOF')
+        }
+        await action(data => socket.write(data), expect, eof)
+      } finally {
+        socket.destroy()
+      }
+    })
+  } finally {
+    child.stdin.end()
+    const [code] = await exited
+    clearTimeout(watchdog)
+    assert.equal(code, 0)
+  }
+  console.log(peer, work, 'passed')
+}
+
+function frame(sequence, delta) {
+  const data = Buffer.alloc(22)
+  data.set([0x82, 0x90])
+  data.set(randomBytes(4), 2)
+  data.writeBigInt64BE(sequence, 6)
+  data.writeBigInt64BE(delta, 14)
+  for (let i = 0; i < 16; i++) data[6+i] ^= data[2+(i%4)]
+  return data
+}
+
+function reply(sequence, total) {
+  const data = Buffer.alloc(18)
+  data.set([0x82, 16])
+  data.writeBigInt64BE(sequence, 2)
+  data.writeBigInt64BE(total, 10)
+  return data
+}
+
+async function upgrade(write, expect) {
+  const key = randomBytes(16).toString('base64')
+  const accept = createHash('sha1').update(key+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
+  write('GET /state HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n')
+  await delay(10)
+  write('Sec-WebSocket-Key: '+key+'\r\nSec-WebSocket-Version: 13\r\n\r\n')
+  await expect('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: '+accept+'\r\n\r\n')
+}
+
+for (const peer of peers) {
+  await serve(peer, 'http', async connect => {
+    await connect(async (write, expect) => {
+      write('GET /obj')
+      await delay(10)
+      write('ect HTTP/1.1\r\nHost: localhost\r\n\r\nGET /probe HTTP/1.1\r\nHost: localhost\r\n\r\n')
+      await expect(readFileSync(assets+'/http.bin'))
+      await expect('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok')
+    })
+  })
+  await serve(peer, 'redis', async connect => {
+    const keys = Array.from({length: 32}, (_, i) => ['000','999','042'][i%3])
+    const batch = keys.map(key => '*2\r\n$3\r\nGET\r\n$3\r\n'+key+'\r\n').join('')
+    const records = readFileSync(assets+'/redis.bin')
+    await connect(async (write, expect) => {
+      write(batch.slice(0, 317))
+      await delay(10)
+      write(batch.slice(317))
+      for (const key of keys) await expect(records.subarray(Number(key)*71, (Number(key)+1)*71))
+    })
+    await connect(async (write, _, eof) => {
+      write(batch.slice(0, 352).replace('000', 'a00'))
+      await eof()
+    })
+  })
+  await serve(peer, 'ws', async connect => {
+    await connect(async (write, expect, eof) => {
+      await upgrade(write, expect)
+      const first = frame(1n, -11n)
+      write(first.subarray(0, 8))
+      await delay(10)
+      write(Buffer.concat([first.subarray(8), frame(2n, 3n), Buffer.from([0x88, 0x80]), randomBytes(4)]))
+      await expect(reply(1n, -11n))
+      await expect(reply(2n, -8n))
+      await expect([0x88, 0])
+      await eof()
+    })
+    for (const bad of [frame(3n, -1n), frame(2n, 1n), Buffer.from([0x82, 16, 0, 0, 0, 0])]) {
+      await connect(async (write, expect, eof) => {
+        await upgrade(write, expect)
+        const max = (1n << 63n) - 1n
+        write(frame(1n, max))
+        await expect(reply(1n, max))
+        write(bad)
+        await eof()
+      })
+    }
+    await connect(async (write, expect, eof) => {
+      await upgrade(write, expect)
+      await delay(600)
+      const reset = performance.now()
+      write(frame(1n, 7n))
+      await expect(reply(1n, 7n))
+      await delay(600)
+      write(frame(2n, 1n).subarray(0, 12))
+      await eof()
+      const elapsed = performance.now() - reset
+      assert.ok(elapsed >= timeout - 2 && elapsed < timeout + 500, 'Complete frames alone must refresh idle time, got '+elapsed+' ms')
+    })
+  })
+}

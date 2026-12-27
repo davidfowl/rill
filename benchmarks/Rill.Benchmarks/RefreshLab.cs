@@ -1,26 +1,105 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
 using Lab;
 using Rill;
 using static System.Diagnostics.Stopwatch;
 
-// Persistent WebSockets. Two independent senders issue batches of 64,
-// then verify every response. One peer per 1,024 goes silent after warmup.
+// One outstanding update per socket. A sender owns a disjoint slice of
+// connections. Every timed send has a matching checked receive, including
+// the outstanding tail when the measurement window closes.
 static class RefreshLab
 {
-    internal static void Run(string engine, int clients, int seconds, int warm, int run)
+    const string Header = "engine,run,clients,seconds,updates,expired,updates_s,cpu_s,cpu_us_update,p50_us,p99_us,p999_us,max_us,miss_50ms,least,most,rss_before_MiB,rss_after_MiB,allocated_B,gen0";
+    const string Extra = ",workers,senders,window,refill,masks,client_cores,server_cores,client_us_update,turns,polls,blocked,throttled_ms,rate,scheduled_p99_us,dispatch_p99_us,idle_ms,ordering,server_voluntary,server_involuntary,client_voluntary,client_involuntary,client_user_s,server_user_s,arms,steals";
+    internal static void Pressure(string[] args)
     {
-        const int senders = 2, batch = 64, idleMs = 3000;
-        if (clients is < 1024 or > 1048576 || clients % 1024 != 0 || seconds < 4 || warm < 1)
+        if (args is [_, "header"]) { Console.WriteLine(Header + Extra); return; }
+        if (args.Length is not (11 or 12))
+            throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s]");
+        int N(int i) => int.Parse(args[i]);
+        Run(args[1], N(2), N(3), N(4), N(5), N(6), N(7), N(8), N(9), args[10], args.Length == 12 ? N(11) : 0, true);
+    }
+
+    // Sample outside the timed interval. Counts include all threads alive
+    // at both endpoints. Short-lived management threads may be missed.
+    readonly record struct Switches(long Voluntary, long Involuntary)
+    {
+        internal static Dictionary<string, Switches>? Capture(int pid)
+        {
+            if (!OperatingSystem.IsLinux()) return null;
+            var result = new Dictionary<string, Switches>();
+            foreach (var path in Directory.EnumerateDirectories($"/proc/{pid}/task"))
+            {
+                try
+                {
+                    long voluntary = 0, involuntary = 0;
+                    foreach (string line in File.ReadLines(path + "/status"))
+                    {
+                        if (line.StartsWith("voluntary_ctxt_switches:", StringComparison.Ordinal))
+                            voluntary = long.Parse(line.AsSpan(line.IndexOf(':') + 1));
+                        if (line.StartsWith("nonvoluntary_ctxt_switches:", StringComparison.Ordinal))
+                            involuntary = long.Parse(line.AsSpan(line.IndexOf(':') + 1));
+                    }
+                    result.Add(path, new(voluntary, involuntary));
+                }
+                catch (IOException) { } // Thread just exited.
+            }
+            return result;
+        }
+
+        internal static Switches? Delta(int pid, Dictionary<string, Switches>? start)
+        {
+            if (start == null) return null;
+            long voluntary = 0, involuntary = 0;
+            foreach (var (thread, end) in Capture(pid)!)
+                if (start.TryGetValue(thread, out var old))
+                {
+                    voluntary += end.Voluntary - old.Voluntary;
+                    involuntary += end.Involuntary - old.Involuntary;
+                }
+            return new(voluntary, involuntary);
+        }
+    }
+
+    static long? Throttled()
+    {
+        const string path = "/sys/fs/cgroup/cpu.stat";
+        if (!OperatingSystem.IsLinux() || !File.Exists(path)) return null;
+        foreach (var line in File.ReadLines(path))
+            if (line.StartsWith("throttled_usec ", StringComparison.Ordinal) && long.TryParse(line.AsSpan(15), out long n)) return n;
+        return null;
+    }
+
+    internal static void Run(string engine, int clients, int seconds, int warm, int run,
+        int workers = 2, int senders = 2, int window = 64, int refill = 64, string masks = "single",
+        int rate = 0, bool details = false)
+    {
+        int idleMs = details && Environment.GetEnvironmentVariable("RILL_WS_IDLE_MS") is { } idle ? int.Parse(idle) : 3000;
+        string ordering = details ? Environment.GetEnvironmentVariable("RILL_WS_ORDER") ?? "linear" : "linear";
+        if (idleMs is not (0 or 3000) || ordering is not ("linear" or "shuffle")) throw new ArgumentException();
+        bool timedIdle = idleMs != 0;
+        if (clients is < 1024 or > 1048576 || clients % 1024 != 0 || seconds < 4 || warm < 1 ||
+            senders is < 1 or > 128 || clients % senders != 0 || workers is < 1 or > 128 ||
+            window < 1 || window > clients / senders || refill < 1 || refill > window ||
+            masks is not ("single" or "buffer") || rate < 0 || (rate != 0 && rate < clients))
             throw new ArgumentOutOfRangeException();
-        bool managed = engine is "heap" or "wheel";
-        if (!managed && engine is not ("cpp" or "tokio")) throw new ArgumentException(nameof(engine));
-        using var server = new RuntimePeer(engine, "ws", 2, idleMs, clients);
+        bool managed = RuntimePeer.Controlled(engine);
+        if (!managed && engine is not ("cpp" or "tokio" or "aot" or "match-tokio" or "match-cpp" or "match-aot") &&
+            (timedIdle || engine is not ("libuv" or "kestrel" or "netty")))
+            throw new ArgumentException(nameof(engine));
+        using var client = Process.GetCurrentProcess();
+        using var server = new RuntimePeer(engine, "ws", workers, idleMs, clients);
         var peers = new List<Peer>(clients);
         var threads = new List<Thread>();
         using var ready = new CountdownEvent(senders);
         using var go = new ManualResetEventSlim();
+        using var finished = new CountdownEvent(senders);
+        using var sampled = new ManualResetEventSlim();
         var histogram = new Histogram();
+        var scheduled = new Histogram();
+        var dispatch = new Histogram();
         var counts = new int[clients];
-        long deadline = 0;
+        long startTime = 0, deadline = 0;
         Exception? failure = null;
         try
         {
@@ -32,63 +111,149 @@ static class RefreshLab
                 p.Update(i);
                 p.Verify();
             }
+            if (ordering == "shuffle")
+            {
+                var random = new Random(1776);
+                for (int i = peers.Count - 1; i > 0; i--)
+                {
+                    int j = random.Next(i + 1);
+                    (peers[i], peers[j]) = (peers[j], peers[i]);
+                }
+            }
             long until = GetTimestamp() + warm * Frequency;
             for (int i = 0; i < senders; i++)
             {
+                int lane = i;
                 int start = i * clients / senders;
+                int end = start + clients / senders;
                 var thread = new Thread(() =>
                 {
-                    bool signalled = false;
+                    bool signalled = false, completed = false;
                     try
                     {
                         var h = new Histogram();
-                        long[] timestamps = new long[batch];
+                        var due = rate == 0 ? null : new Histogram();
+                        var lag = rate == 0 ? null : new Histogram();
+                        var timestamps = new long[window];
+                        var targets = new long[window];
+                        var buffer = masks == "buffer" ? new byte[8192] : null;
+                        int maskPosition = 8192;
                         int offset = start;
-                        void Round(bool timed)
+
+                        void Drive(bool timed)
                         {
-                            for (int j = 0; j < batch; j++)
+                            int read = 0, write = 0, pending = 0;
+                            long ordinal = lane;
+                            long limit = (long)rate * seconds;
+                            long stop = timed ? deadline : until;
+                            bool paced = timed && rate > 0;
+                            while (true)
                             {
-                                int id = offset + j;
-                                if (timed && id % 1024 == 0) continue;
-                                timestamps[j] = GetTimestamp();
-                                peers[id].Update(id % 17 - 8);
+                                if (paced ? ordinal >= limit : GetTimestamp() >= stop) break;
+                                while (pending < window && (!paced || ordinal < limit))
+                                {
+                                    int id = offset;
+                                    if (++offset == end) offset = start;
+                                    // Keep the silent slots in the window to preserve batch boundaries.
+                                    if (!timed || !timedIdle || id % 1024 != 0)
+                                    {
+                                        if (paced)
+                                        {
+                                            long target = startTime + (long)(((Int128)ordinal * Frequency) / rate);
+                                            targets[write] = target;
+                                            while (GetTimestamp() < target) Thread.SpinWait(1);
+                                            ordinal += senders;
+                                        }
+                                        timestamps[write] = GetTimestamp();
+                                        if (paced) lag!.Add(timestamps[write] - targets[write]);
+                                        if (buffer == null) peers[id].Update(id % 17 - 8);
+                                        else
+                                        {
+                                            if (maskPosition == buffer.Length)
+                                            {
+                                                RandomNumberGenerator.Fill(buffer);
+                                                maskPosition = 0;
+                                            }
+                                            peers[id].Update(id % 17 - 8, buffer.AsSpan(maskPosition, 4));
+                                            maskPosition += 4;
+                                        }
+                                    }
+                                    if (++write == window) write = 0;
+                                    pending++;
+                                }
+                                Drain(Math.Min(refill, pending));
                             }
-                            for (int j = 0; j < batch; j++)
+                            Drain(pending);
+
+                            void Drain(int n)
                             {
-                                int id = offset + j;
-                                if (timed && id % 1024 == 0) continue;
-                                peers[id].Verify();
-                                if (timed) { h.Add(GetTimestamp() - timestamps[j]); counts[id]++; }
+                                for (int j = 0; j < n; j++)
+                                {
+                                    int id = offset - pending;
+                                    if (id < start) id += end - start;
+                                    if (!timed || !timedIdle || id % 1024 != 0)
+                                    {
+                                        peers[id].Verify();
+                                        if (timed)
+                                        {
+                                            long now = GetTimestamp();
+                                            h.Add(now - timestamps[read]);
+                                            if (paced) due!.Add(now - targets[read]);
+                                            counts[id]++;
+                                        }
+                                    }
+                                    if (++read == window) read = 0;
+                                    pending--;
+                                }
                             }
-                            offset += batch;
-                            if (offset == start + clients / senders) offset = start;
                         }
-                        do Round(false); while (GetTimestamp() < until);
+
+                        Drive(false);
                         ready.Signal();
                         signalled = true;
                         go.Wait();
-                        while (GetTimestamp() < deadline) Round(true);
-                        lock (histogram) histogram.Merge(h);
+                        if (Volatile.Read(ref failure) != null || deadline == 0) return;
+                        Drive(true);
+                        // Capture /proc before any generator exits. Histogram
+                        // merging happens after the last verified response.
+                        completed = true;
+                        finished.Signal();
+                        sampled.Wait();
+                        lock (histogram)
+                        {
+                            histogram.Merge(h);
+                            if (rate > 0) { scheduled.Merge(due!); dispatch.Merge(lag!); }
+                        }
                     }
                     catch (Exception ex) { Interlocked.CompareExchange(ref failure, ex, null); }
-                    finally { if (!signalled) ready.Signal(); }
-                });
+                    finally
+                    {
+                        if (!signalled) ready.Signal();
+                        if (!completed) finished.Signal();
+                    }
+                }) { Name = $"Generator {lane}" };
                 thread.Start();
                 threads.Add(thread);
             }
             ready.Wait();
             if (failure != null) throw failure;
-            var silent = new long[clients / 1024];
+            var silent = new long[timedIdle ? clients / 1024 : 0];
             for (int i = 0; i < silent.Length; i++)
             {
                 silent[i] = GetTimestamp();
                 peers[i * 1024].Update(0);
                 peers[i * 1024].Verify();
             }
-            if (managed) server.ManagedSample(); // prime control channel
+            if (managed) server.ManagedSample();
             var first = managed ? server.ManagedSample() : null;
+            var serverSwitches = details ? Switches.Capture(server.Pid) : null;
+            var clientSwitches = details ? Switches.Capture(client.Id) : null;
             var before = server.Sample();
-            long startTime = GetTimestamp();
+            var throttled = details ? Throttled() : null;
+            var clientStart = client.TotalProcessorTime;
+            var clientUser = client.UserProcessorTime;
+            var serverUser = server.UserCpu;
+            startTime = GetTimestamp();
             deadline = startTime + seconds * Frequency;
             go.Set();
             Console.Error.WriteLine($"MEASURE {server.Pid} {engine} {clients} {seconds}");
@@ -98,9 +263,18 @@ static class RefreshLab
                 if (Native.Read(peers[i * 1024].Fd, one) != 0 || GetElapsedTime(silent[i]).TotalMilliseconds < idleMs)
                     throw new IOException("Expected idle EOF after deadline");
             }
-            foreach (var thread in threads) thread.Join();
+            finished.Wait();
             double elapsed = GetElapsedTime(startTime).TotalSeconds;
+            client.Refresh();
+            double clientCpu = (client.TotalProcessorTime - clientStart).TotalSeconds;
             var after = server.Sample();
+            double clientUserSeconds = (client.UserProcessorTime - clientUser).TotalSeconds;
+            double serverUserSeconds = (server.UserCpu - serverUser).TotalSeconds;
+            double? throttledMs = details ? (Throttled() - throttled) / 1000.0 : null;
+            var serverDelta = Switches.Delta(server.Pid, serverSwitches);
+            var clientDelta = Switches.Delta(client.Id, clientSwitches);
+            sampled.Set();
+            foreach (var thread in threads) thread.Join();
             var last = managed ? server.ManagedSample() : null;
             if (failure != null) throw failure;
             long ops = histogram.Count;
@@ -113,22 +287,33 @@ static class RefreshLab
             int least = int.MaxValue;
             for (int i = 0; i < clients; i++)
             {
-                if (i % 1024 == 0) continue;
+                if (timedIdle && i % 1024 == 0) continue;
                 least = Math.Min(least, counts[i]);
                 peers[i].Update(1);
                 peers[i].Verify();
                 peers[i].Goodbye();
             }
             double cpu = (after.Cpu - before.Cpu) / 1e7;
-            if (least == 0 || ops != counts.Sum(v => (long)v) || cpu <= 0) throw new IOException("Incomplete workload");
-            Console.WriteLine(string.Join(",", engine, run, clients, elapsed, ops, silent.Length, ops / elapsed,
+            if (least <= 0 || ops != counts.Sum(v => (long)v) || cpu <= 0 || clientCpu <= 0 ||
+                (rate > 0 && (ops != (long)rate * seconds || scheduled.Count != ops || dispatch.Count != ops)))
+                throw new IOException("Incomplete workload");
+            string row = string.Join(",", engine, run, clients, elapsed, ops, silent.Length, ops / elapsed,
                 cpu, cpu * 1e6 / ops, histogram.P(500), histogram.P(990), histogram.P(999), histogram.Max,
                 histogram.Missed, least, counts.Max(), before.Rss / 1048576d, after.Rss / 1048576d,
-                last?.Alloc - first?.Alloc, last?.Gen0 - first?.Gen0));
+                last?.Alloc - first?.Alloc, last?.Gen0 - first?.Gen0);
+            if (details) row += "," + string.Join(",", workers, senders, window, refill, masks,
+                clientCpu / elapsed, cpu / elapsed, clientCpu * 1e6 / ops,
+                last?.Stats.Turns - first?.Stats.Turns, last?.Stats.Polls - first?.Stats.Polls,
+                last?.Stats.WouldBlock - first?.Stats.WouldBlock, throttledMs, rate,
+                rate > 0 ? scheduled.P(990) : null, rate > 0 ? dispatch.P(990) : null,
+                idleMs, ordering, serverDelta?.Voluntary, serverDelta?.Involuntary, clientDelta?.Voluntary, clientDelta?.Involuntary,
+                clientUserSeconds, serverUserSeconds, last?.Stats.Arms - first?.Stats.Arms, last?.Stats.Steals - first?.Stats.Steals);
+            Console.WriteLine(row);
         }
         finally
         {
             go.Set();
+            sampled.Set();
             foreach (var thread in threads) thread.Join();
             foreach (var p in peers) p.Dispose();
         }

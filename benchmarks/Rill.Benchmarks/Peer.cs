@@ -46,9 +46,16 @@ internal sealed class Peer(int port) : IDisposable
     }
     public void Update(long delta)
     {
+        Span<byte> mask = stackalloc byte[4];
+        RandomNumberGenerator.Fill(mask);
+        Update(delta, mask);
+    }
+    public void Update(long delta, ReadOnlySpan<byte> mask)
+    {
         Span<byte> frame = stackalloc byte[22];
         frame[0] = 0x82; frame[1] = 0x90;
-        RandomNumberGenerator.Fill(frame[2..6]);
+        if (mask.Length != 4) throw new ArgumentException(nameof(mask));
+        mask.CopyTo(frame[2..6]);
         WriteInt64BigEndian(frame[6..], ++sequence);
         WriteInt64BigEndian(frame[14..], delta);
         for (int i = 0; i < 16; i++) frame[6 + i] ^= frame[2 + (i & 3)];

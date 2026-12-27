@@ -56,3 +56,24 @@ jobs:
           curl --fail --location --retry 3 --output "$TLA_JAR" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
           echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $TLA_JAR" | sha256sum --check -
           bash scripts/check-model.sh
+
+  matched-peers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build Linux benchmark peers with the shared protocol
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-dev libfmt-dev libssl-dev
+          bash scripts/build-matched.sh
+      - name: Check fragmentation, pipelining, state, errors and expiry
+        run: node tests/matched.mjs

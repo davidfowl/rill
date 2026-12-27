@@ -9,6 +9,12 @@ var options = new Options
     MaxConnections = int.Parse(Environment.GetEnvironmentVariable("RILL_LIMIT") ?? "4096"),
     ConnectionTimers = Enum.Parse<TimerIndex>(Environment.GetEnvironmentVariable("RILL_TIMERS") ?? "Heap")
 };
+if (Environment.GetEnvironmentVariable("RILL_API") == "matched")
+{
+    using var peer = MatchedProtocol.Start(args[0], options);
+    Wait(peer);
+    return;
+}
 switch (args[0])
 {
     case "http": Serve<HttpProtocol, HttpState>(); break;
@@ -20,6 +26,12 @@ switch (args[0])
 void Serve<TProtocol, TState>() where TProtocol : struct, IProtocol<TState> where TState : struct
 {
     using var server = new Server<TProtocol, TState>(options);
+    Wait(server);
+}
+
+void Wait<TProtocol, TState>(Server<TProtocol, TState> server)
+    where TProtocol : struct, IProtocol<TState> where TState : struct
+{
     Console.WriteLine(server.Port);
     Console.ReadLine();
     if (server.Failure is { } ex) throw ex;
