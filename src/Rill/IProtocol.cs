@@ -63,16 +63,30 @@ public readonly ref struct ConnectionContext
         if (!TryWrite(data)) throw new InvalidOperationException("The connection is closing or has pending output.");
     }
 
+    /// <summary>Borrow an array range directly until OnWritable or OnClose.
+    /// The caller must keep the bytes unchanged throughout the borrow.</summary>
+    public void Write(byte[] buffer, int offset, int count)
+    {
+        ArgumentNullException.ThrowIfNull(buffer);
+        CheckRange(buffer.Length, offset, count);
+        slot.Pending.Set(buffer, offset, count);
+    }
+
     /// <summary>Submit a borrowed range of an immutable snapshot. The same
     /// output limits, turn budgets and OnWritable contract apply.</summary>
     public void WriteShared(SharedPayload payload, int offset, int count)
     {
         ArgumentNullException.ThrowIfNull(payload);
-        if ((uint)offset >= (uint)payload.Length) throw new ArgumentOutOfRangeException(nameof(offset));
-        if (count <= 0 || count > maxResponse || count > payload.Length - offset)
+        CheckRange(payload.Length, offset, count);
+        slot.Pending.Set(payload, offset, count);
+    }
+
+    void CheckRange(int length, int offset, int count)
+    {
+        if ((uint)offset >= (uint)length) throw new ArgumentOutOfRangeException(nameof(offset));
+        if (count <= 0 || count > maxResponse || count > length - offset)
             throw new ArgumentOutOfRangeException(nameof(count));
         if (!CanWrite) throw new InvalidOperationException("The connection is closing or has pending output.");
-        slot.Pending.Set(payload, offset, count);
     }
 
     public void PauseReads() => slot.Paused = true;

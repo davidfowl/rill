@@ -26,8 +26,9 @@ function report(files) {
   const optimized = files['manifest.txt'].includes('build=optimized')
   const refresh = manifest.includes('study=refresh')
   const turn = manifest.includes('study=turn')
-  check(!optimized || (shared || refresh || turn) && currentOrArchived, 'optimized configuration')
-  if (refresh || turn) check(optimized && !shared && rounds===4 && warm===2, 'paired comparison')
+  const write = manifest.includes('study=write')
+  check(!optimized || (shared || refresh || turn || write) && currentOrArchived, 'optimized configuration')
+  if (refresh || turn || write) check(optimized && !shared && rounds===4 && warm===2, 'paired comparison')
   const profiles = shared ? ['candidate','tokio','cpp','libuv','netty','kestrel'] : ['baseline','candidate','tokio','cpp']
   const names = {baseline:'Rill before', candidate:currentOrArchived?'Rill':'Rill scratch', tokio:'Tokio', cpp:'C++ epoll',
                  libuv:'libuv', netty:'Netty', kestrel:'Kestrel'}
@@ -96,6 +97,7 @@ function report(files) {
       'Four client and server pairs share four logical CPUs under SCHED_BATCH. Each pair is pinned to one CPU.'),
     '', 'Each server uses the same compiled application protocol. Rill uses speed-optimized Native AOT, Server GC, worker reply reuse, a timing wheel and readiness batching.'+
         (optimized?' Rill runs without diagnostic lifetime counters.':' Shutdown counters are enabled on Rill.'),'']
+  if (write) out.push('Both builds use the same runtime source. Rill before submits a ReadOnlyMemory slice. The candidate passes the array, offset and length directly.','')
   if (turn) out.push('Rill before uses the previous scheduler in the same source tree. Both versions enable FinishReadyBatch. The candidate keeps a new batch in the poll buffer when the run queue is empty.','')
   if (refresh) out.push('Rill before uses the previous relative deadline conversion in the same source tree. The HTTP and Redis runs provide controls without per-request idle resets.','')
   const row = (...cells)=>out.push('| '+cells.join(' | ')+' |')

@@ -105,11 +105,16 @@ internal struct PendingWrite
         }
         else if (MemoryMarshal.TryGetArray(memory, out var array))
         {
-            source = array.Array;
-            start = array.Offset;
-            Length = array.Count;
+            Set(array.Array!, array.Offset, array.Count);
         }
         else throw new ArgumentException("Unsupported byte memory.", nameof(memory));
+    }
+
+    internal void Set(byte[] bytes, int offset, int length)
+    {
+        source = bytes;
+        start = offset;
+        Length = length;
     }
 
     internal void Set(SharedPayload payload, int offset, int length)

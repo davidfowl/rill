@@ -105,12 +105,12 @@ internal readonly struct MatchedProtocol : IProtocol<MatchedState>
         if (s.Consumed == 0) return;
         c.Consume((int)s.Consumed);
         if ((s.Flags & Reset) != 0 && Idle > TimeSpan.Zero) c.ScheduleAfter(Idle, 1);
+        bool file = (s.Flags & FileReply) != 0;
+        int offset = 0;
 #if RILL_HTTP_LAYOUT
-        c.Write((s.Flags & FileReply) != 0 ? fixture.AsMemory(fileStart, (int)s.Bytes)
-            : state.Output.AsMemory(0, (int)s.Bytes));
-#else
-        c.Write(((s.Flags & FileReply) != 0 ? fixture : state.Output).AsMemory(0, (int)s.Bytes));
+        if (file) offset = fileStart;
 #endif
+        c.Write(file ? fixture : state.Output!, offset, (int)s.Bytes);
         if ((s.Flags & Close) != 0) c.Close();
     }
 

@@ -1,6 +1,9 @@
 name: Matched transport comparison
 
 on:
+  push:
+    branches: [perf/ws-client-capacity]
+    paths: ['scripts/compare-write-range.sh']
   workflow_dispatch:
     inputs:
       runner:
@@ -13,7 +16,7 @@ on:
         default: openssl
       layout:
         type: choice
-        options: [paired, shared, isolated, refresh, turn]
+        options: [paired, shared, isolated, refresh, turn, write]
         default: paired
 
 permissions:
@@ -21,11 +24,11 @@ permissions:
 
 jobs:
   matched:
-    runs-on: ${{ inputs.runner }}
+    runs-on: ${{ inputs.runner || 'ubuntu-24.04-arm' }}
     timeout-minutes: 30
     env:
-      LAYOUT: ${{ inputs.layout }}
-      MATCH_HANDSHAKE: ${{ inputs.handshake }}
+      LAYOUT: ${{ inputs.layout || 'write' }}
+      MATCH_HANDSHAKE: ${{ inputs.handshake || 'nettle' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,11 +54,16 @@ jobs:
           else
             bash scripts/build-matched.sh
           fi
+      - name: Isolate managed range submission
+        if: env.LAYOUT == 'write'
+        run: bash scripts/compare-write-range.sh
       - name: Compare on one runner
         run: bash scripts/receive-lab.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: receive
-          path: artifacts/receive/*
+          path: |
+            artifacts/receive/*
+            artifacts/write-range/*
           if-no-files-found: warn
