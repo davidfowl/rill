@@ -58,16 +58,45 @@ In [four alternating pairs](../benchmarks/results/locality/slots/pressure.csv), 
 
 The [idle sweep](../benchmarks/results/locality/resident/idle.csv) uses the same three server executables as the first comparison. It reads process RSS from Linux smaps after 500 ms at each connection count. With five-minute deadlines, Rill grew from 6.44 MiB at one connection to **8.07 MiB** at 4,096. Tokio grew from 4.29 to 10.80 MiB and C++ from 4.36 to 7.62 MiB. Rill grew by only 419 bytes/session but missed the 7 MiB budget. These totals include shared libraries and exclude kernel socket buffers.
 
+## Startup and reply buffer reuse
+
+The [original host](https://github.com/davidfowl/rill/commit/5c6ef0d69bc095bc6896b828622febd8d102d1f5) parsed CPU lists with LINQ and waited for each worker with a task and a timeout. [Startup now](../benchmarks/Rill.Benchmarks/ThreadPlacement.cs) parses the list into one array. A worker publishes its result with a volatile store. The control thread waits with a ten-second limit and propagates failures. The smaller code path reduced the speed-optimized executable by 182,608 bytes. Each worker still sets and reads back its own OS affinity before the listener port is printed.
+
+The [storage study](../benchmarks/results/locality/storage/summary.md) rotates three builds. Only the last one enables the existing [reply reuse experiment](../benchmarks/Rill.Benchmarks/MatchedProtocol.cs) with speed optimization. Once a write drains, the worker may retain the output array for another connection. A write that blocks keeps its own array. The two other builds reserve an array per connection. Every build runs the same parser, timer policy and scheduler.
+
+| Build | Idle RSS MiB at 4,096 | Active RSS MiB | k updates/s | CPU µs/update | Send p99 µs |
+|---|---:|---:|---:|---:|---:|
+| Original startup | 8.14 | 8.14 | 368.7 | 4.51 | 284 |
+| Smaller startup | 7.82 | 7.78 | 354.6 | 4.68 | 288 |
+| Smaller startup with reuse | 6.98 | 6.93 | 363.5 | 4.49 | 289 |
+
+These are medians of three fresh servers per build for [idle memory](../benchmarks/results/locality/storage/idle.csv) and three more for [saturation](../benchmarks/results/locality/storage/pressure.csv). The reuse profile stayed below 7 MiB in all three idle measurements. Its narrowest margin was 12 KiB. Server CPU per update ranged from 4.35 to 4.90 µs. The data supports the memory saving. The throughput ranges overlap.
+
+A separate [allocation check](../benchmarks/results/locality/storage/allocations.csv) on the JIT-compiled C# samples measured zero managed bytes on both warmed workers for 1,024 HTTP responses, 524,288 GETs and 65,536 WebSocket updates. Both positive controls registered 4,120 bytes. The counters exclude clients and admission. They do not measure the four-worker Native AOT peers.
+
+### Does the faster result repeat against the other servers?
+
+The [fresh three-runtime rotation](../benchmarks/results/locality/lean/summary.md) used the exact reuse binary above. Its SHA-256 digest matches the [storage study](../benchmarks/results/locality/storage/manifest.txt). All three runtimes still run the shared parser. Rill alone changes the output ownership policy in this optimized comparison. The original comparison at the top of this page keeps the output policy aligned.
+
+| Server | k updates/s (range) | Server CPU µs/update | Send p99 µs | Active RSS MiB | Scheduled p99 ms at 300K/s |
+|---|---:|---:|---:|---:|---:|
+| Rill with reuse | 312.8 (302.8–348.2) | 5.32 | 343 | 6.93 | 73.899 |
+| Tokio | 343.9 (342.3–367.3) | 5.00 | 296 | 10.70 | 27.402 |
+| C++ epoll | 321.8 (289.0–390.3) | 4.94 | 383 | 7.62 | 28.415 |
+
+Rill kept the smaller active RSS. It **did not repeat the CPU result**. At saturation kernel CPU increased from 3.64 µs/update in the storage rotation to 4.36 in this one. Client CPU also rose from 6.46 to 7.40. Rill trailed both peers on median throughput. In the fixed-rate runs 23.34% of updates took at least 500 µs from scheduled arrival. The [raw data](../benchmarks/results/locality/lean/pressure.csv) includes an 8.45% guest steal sample in the second C++ saturation trial. No trial was removed or adjusted.
+
 ## Reproduce on Linux
 
 Use the [matched build prerequisites](native.md#reproduce), .NET 10 Native AOT, util-linux, Node.js and a file descriptor limit above 4,096. Choose four allowed CPUs. Run the matrices sequentially. The affinity and protocol tests check both worker masks and wire behavior. The slot tests exercise worker counts from one to 128 and refill a page with skewed admissions.
 
 ```sh
 bash scripts/build-matched.sh
-MATCH_SPEED=1 MATCH_SLOTS=1 bash scripts/build-aot.sh
+MATCH_SPEED=1 MATCH_SLOTS=1 MATCH_STORAGE=1 bash scripts/build-aot.sh
 node tests/matched.mjs --aot-speed
-node tests/matched.mjs --placed --aot-speed
+node tests/matched.mjs --placed --aot-speed --aot-speed-reuse
 node tests/pacing.mjs
+DOTNET_gcServer=1 RILL_API=inline-timed dotnet benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll allocations 1
 dotnet build tests/Rill.Tests -c Release --artifacts-path artifacts/slot-check -p:DefineConstants=RILL_SLOT_STUDY
 RILL_GROUP_SLOTS=1 dotnet artifacts/slot-check/bin/Rill.Tests/release/Rill.Tests.dll
 
@@ -78,6 +107,10 @@ do
 done
 SINGLE=1 RESULTS=artifacts/single-idle chrt --batch 0 bash scripts/compare-resident.sh
 node scripts/footprint-report.mjs artifacts/single-idle placed
+RESULTS=artifacts/storage chrt --batch 0 bash scripts/compare-storage.sh
+STUDY=lean RESULTS=artifacts/lean chrt --batch 0 bash scripts/compare-single.sh
 ```
+
+The storage build needs the original commit in the local Git history. The commands above use the current startup path for the single, slots, arrivals and resident matrices. To reproduce those first four matrices with the original startup, use commit `5c6ef0d` and omit `MATCH_STORAGE=1`, `--aot-speed-reuse` and the last two commands.
 
 The [latency report](../scripts/locality-report.mjs) checks run coverage, client counts, expiry, request totals, CPU, outstanding work and timing bounds. The harness evolved between rotations. Each manifest records the measured client and server hashes. The server hashes match across the single-process, arrival and idle studies. The slot trial uses its own binary.

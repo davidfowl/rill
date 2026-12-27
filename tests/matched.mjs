@@ -14,6 +14,7 @@ const timeout = 1000
 const peers = ['rill', 'tokio', 'cpp']
 if (process.argv.includes('--aot')) peers.push('aot')
 if (process.argv.includes('--aot-reuse')) peers.push('aot-reuse')
+if (process.argv.includes('--aot-speed-reuse')) peers.push('aot-speed-reuse')
 if (process.argv.includes('--aot-speed')) peers.push('aot-speed')
 if (process.argv.includes('--aot-small')) peers.push('aot-small')
 
@@ -37,6 +38,7 @@ async function serve(peer, work, test) {
       'serve', work, 'Balanced', '2', '0'],
     aot: [assets+'/aot/RillAot', work, '2'],
     'aot-reuse': [assets+'/aot-reuse/RillAot', work, '2'],
+    'aot-speed-reuse': [assets+'/aot-speed-reuse/RillAot', work, '2'],
     'aot-speed': [assets+'/aot-speed/RillAot', work, '2'],
     'aot-small': [assets+'/aot-small/RillAot', work, '2'],
     tokio: [assets+'/rust/release/tokio-matched', work, '2', assets, idle],

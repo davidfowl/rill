@@ -1,0 +1,19 @@
+rounds=3 lean=1 cpus=0,1,2,3
+policy=SCHED_BATCH
+Linux 6.18.64 x86_64 GNU/Linux
+CPU CORE L1d:L1i:L2:L3
+  0    0 0:0:0:0
+  1    1 0:0:0:0
+  2    2 1:1:1:0
+  3    3 1:1:1:0
+  4    4 2:2:2:0
+400000 100000
+10.0.405
+rustc 1.90.0 (1159e78c4 2025-09-14)
+g++ (Debian 14.2.0-19) 14.2.0
+6c1dcd68d8f18f083123d61a6c14efe1a061b18517d6fb80cca242e223e04054  artifacts/peers/librill_wire.so
+febd949d646bacd725f5d614eba2aa9a2207e312ba635391ca87e426711b85c5  artifacts/peers/aot-speed-reuse/RillAot
+aafa0df92b5af4578e0224349a22736315612341a4091cdbb4700fb5804c21cf  artifacts/peers/cpp-matched
+87f37eed7c3f3441b1f8a41ba428197261a82281fe7167c28a1750b3b5b6fdcf  artifacts/peers/rust/release/tokio-matched
+7588a4beef7c48895acbda2959285476a6cbbfba1117e0d4917d5ae929a7eea4  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+24cb015ff2d41aa1a6dba497f49c9cf1a748794c76270933cb634565ee89aac6  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.dll

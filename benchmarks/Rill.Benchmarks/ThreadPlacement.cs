@@ -17,9 +17,16 @@ internal static unsafe class ThreadPlacement
     {
         if (Environment.GetEnvironmentVariable(variable) is not { } list) return null;
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
-        var cpus = list.Split(',').Select(int.Parse).ToArray();
-        if (cpus.Length != threads || cpus.Distinct().Count() != threads || cpus.Any(c => (uint)c >= 64 * Words))
-            throw new ArgumentException($"Expected one distinct Linux CPU per thread in {variable}");
+        var cpus = new int[threads];
+        int count = 0;
+        foreach (var range in list.AsSpan().Split(','))
+        {
+            if (count == threads || !int.TryParse(list.AsSpan()[range], out int cpu) ||
+                (uint)cpu >= 64 * Words || cpus.AsSpan(0, count).Contains(cpu))
+                throw new ArgumentException($"Expected one distinct Linux CPU per thread in {variable}");
+            cpus[count++] = cpu;
+        }
+        if (count != threads) throw new ArgumentException($"Expected {threads} CPUs in {variable}");
         return cpus;
     }
 
@@ -50,13 +57,19 @@ internal static unsafe class ThreadPlacement
         for (int index = 0; index < workers; index++)
         {
             int cpu = cpus[index];
-            var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            // Startup is synchronous. Publish the result directly to the
+            // control thread and keep task continuations out of the AOT host.
+            bool ready = false;
+            Exception? failure = null;
             schedule(0, () =>
             {
-                try { Pin(cpu); ready.SetResult(); }
-                catch (Exception ex) { ready.SetException(ex); }
+                try { Pin(cpu); }
+                catch (Exception ex) { failure = ex; }
+                Volatile.Write(ref ready, true);
             }, index);
-            ready.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+            if (!SpinWait.SpinUntil(() => Volatile.Read(ref ready), 10_000))
+                throw new TimeoutException("Worker placement");
+            if (failure != null) throw new InvalidOperationException("Worker placement failed", failure);
         }
     }
 }

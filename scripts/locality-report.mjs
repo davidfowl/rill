@@ -8,21 +8,29 @@ const read = file => readFileSync(join(root,file),'utf8').trim().split('\n')
 const manifest = read('manifest.txt')
 const first = manifest[0]
 const policy = manifest.find(line=>line.startsWith('policy='))?.slice(7) ?? 'inherited'
-const arrivals = first.includes(' arrivals=1 ')
-const single = arrivals || first.includes(' single=1 ')
-const slots = first.includes(' slots=1 ')
-const shards = !single && !slots && first.includes(' cpus=')
-const study = / (timers|codegen|optimized|single|slots|arrivals)=1 /.exec(first)?.[1] ?? (shards ? 'shards' : 'idle')
+const study = / (timers|codegen|optimized|single|slots|arrivals|storage|lean)=1 /.exec(first)?.[1]
+  ?? (first.includes(' cpus=') ? 'shards' : 'idle')
+const arrivals = study==='arrivals'
+const lean = study==='lean'
+const single = lean || arrivals || study==='single'
+const slots = study==='slots'
+const storage = study==='storage'
+const shards = ['shards','timers','codegen','optimized'].includes(study)
+const hosts = ['aot-speed-base','aot-speed','aot-speed-reuse']
 const [title,description,groups,window] = {
   idle: ['Worker wakeups and CPU placement',
     'The split layout has two senders and two workers on disjoint CPUs, 32 slots per sender. The shared layout pins four workers and four senders to the same four CPUs, eight slots per sender. Probes are extra zero-timeout polls allowed after work.',7,8],
   shards: ['Four independent single-worker WebSocket servers','Each sender has eight outstanding slots.',6,8],
   timers: ['Timer index and sender window','Window sizes are per sender. Both timer indexes use the same Native AOT binary.',4,null],
   codegen: ['Native AOT code generation','Each sender has sixteen slots. Both builds use the hierarchical wheel.',2,16],
+  storage: ['Native AOT startup and reply ownership',
+    'One listener, four worker and sender pairs, 16 outstanding slots per sender. All builds use speed optimization and wheel timers. The original startup is aot-speed-base. The other two use a lighter startup callback. Only aot-speed-reuse shares drained reply arrays. Launch policy is '+policy+'.',3,16],
   arrivals: ['Fixed and pooled WebSocket arrival schedules',
     'One listener, four worker and sender pairs, 16 outstanding slots per sender, one shared parser. Each sender cycles through its own sockets. Fixed assigns every fourth arrival to the same sender. Pooled assigns each arrival to the next available sender. Launch policy is '+policy+'.',6,16],
   slots: ['Connection slot placement',
     'Four worker and sender pairs share CPUs in one server process. Both settings use the same speed-optimized Native AOT binary, wheel timers and 16 outstanding slots per sender. Launch policy is '+policy+'.',2,16],
+  lean: ['Optimized WebSocket comparison with reply reuse',
+    'One listener and four pinned worker and sender pairs. All three runtimes execute the same compiled protocol. Rill uses speed-optimized Native AOT, a wheel and per-worker reuse of drained output buffers. Tokio and C++ keep a reply array per connection. Launch policy is '+policy+'.',6,16],
   single: ['Single-process WebSocket comparison',
     'Each server uses one listener and four pinned workers. Each worker shares a CPU with one sender. Rill uses speed-optimized Native AOT and the hierarchical wheel. All peers use the same compiled parser. Launch policy is '+policy+'.',6,16],
   optimized: ['WebSocket comparison with sixteen slots per sender',
@@ -51,9 +59,10 @@ const rows = lines.map(line=>{
   assert.ok(study==='timers' ? [8,16].includes(t.window) : t.window===(split ? 32 : window))
   assert.ok(Number.isSafeInteger(t.server_voluntary) && Number.isSafeInteger(t.client_involuntary))
   if (study==='codegen') assert.equal(t.engine,'match-aot-wheel')
+  if (storage) assert.ok(t.engine==='match-aot-speed-wheel' && hosts.includes(t.profile))
   if (slots) assert.ok(t.engine==='match-aot-wheel' && [0,1].includes(t.grouped))
   if (single) {
-    assert.equal(t.engine,t.profile==='aot-speed' ? 'match-aot-speed-wheel' : 'match-'+t.profile)
+    assert.equal(t.engine,t.profile===(lean ? 'aot-speed-reuse' : 'aot-speed') ? 'match-aot-speed-wheel' : 'match-'+t.profile)
     assert.ok(t.window===16 && !t.layout && t.ordering==='paired')
     if (t.rate) {
       const a=t.late_dispatch_s, b=t.late_after_dispatch_s
@@ -64,7 +73,7 @@ const rows = lines.map(line=>{
   }
   if (study==='optimized') assert.equal(t.engine,t.profile==='aot-speed' ? 'match-aot-wheel' : 'match-'+t.profile)
   assert.ok(Math.abs(1e6*t.cpu_s/t.updates-t.cpu_us_update)<0.001)
-  if (shards || single || slots) assert.ok(!t.layout && t.ordering==='paired')
+  if (study!=='idle') assert.ok(!t.layout && t.ordering==='paired')
   else assert.ok(t.engine==='match-rill' && t.polls>0 && t.turns>=t.updates)
   if (t.rate) {
     assert.ok((t.pacing==='fixed' || (arrivals && t.pacing==='pooled')) && t.updates===t.rate*4)
@@ -123,18 +132,45 @@ function summarize(label,filter,rate=0) {
     stat(t=>100*t.scheduled_miss_500us/t.updates)+'%',stat('cpu_us_update'),stat('client_us_update'),steal]))
   else out.push(row([label,...rates,stat('p99_us',0),stat('cpu_us_update'),
     stat(t=>1e6*t.server_user_s/t.updates),stat(t=>1e6*(t.cpu_s-t.server_user_s)/t.updates),stat('client_us_update'),stat('rss_after_MiB'),
-    (shards || single || slots) ? '—' : stat(t=>t.polls/t.updates),stat(t=>1000*t.server_voluntary/t.updates,0),stat(t=>1000*t.client_involuntary/t.updates,2),steal]))
+    (study!=='idle') ? '—' : stat(t=>t.polls/t.updates),stat(t=>1000*t.server_voluntary/t.updates,0),stat(t=>1000*t.client_involuntary/t.updates,2),steal]))
 }
 if (arrivals) {
   out.splice(out.indexOf('## Saturation')-1)
   for (const profile of ['aot-speed','tokio','cpp'])
     for (const pacing of ['fixed','pooled'])
       summarize(profile+' '+pacing,t=>t.profile===profile && t.pacing===pacing,300000)
+} else if (storage) {
+  const [head,...lines]=read('idle.csv')
+  const keys=head.split(',')
+  const idle=lines.map(line=>{
+    const values=line.split(',')
+    assert.equal(values.length,keys.length)
+    const t=Object.fromEntries(keys.map((key,i)=>[key,i ? Number(values[i]) : values[i]]))
+    assert.ok(hosts.includes(t.runtime) && t.workers===4 && t.idle_ms===300000)
+    assert.ok(t.rss_KiB>=t.pss_KiB && t.pss_KiB>0 && t.private_KiB>0)
+    return t
+  })
+  assert.equal(idle.length,9*rounds)
+  for (const profile of hosts) summarize(profile,t=>t.profile===profile)
+  out.push('','## Idle sessions with five-minute deadlines','',
+    '| Build | RSS at 1, MiB | At 1,024 | At 4,096 | Range at 4,096 | Below 7 MiB |',
+    '|---|---:|---:|---:|---:|---:|')
+  for (const host of hosts) {
+    const rss = [1,1024,4096].map(count=>{
+      const group=idle.filter(t=>t.runtime===host && t.connections===count)
+      assert.deepEqual(group.map(t=>t.run).sort((a,b)=>a-b),Array.from({length:rounds},(_,i)=>i+1))
+      return group.map(t=>t.rss_KiB/1024).sort((a,b)=>a-b)
+    })
+    const last=rss.at(-1)
+    out.push(row([host,...rss.map(a=>((a[Math.floor((rounds-1)/2)]+a[Math.floor(rounds/2)])/2).toFixed(2)),
+      last[0].toFixed(2)+'–'+last.at(-1).toFixed(2),last.filter(mb=>mb<7).length+'/'+rounds]))
+  }
+  out.push('','Each idle sweep uses another fresh server. Linux smaps measures all resident pages after 500 ms at each connection count. Every client verifies an update before measurement and a second one before close.')
 } else if (slots) {
   summarize('Admission order', t=>t.grouped===0)
   summarize('Grouped by home worker', t=>t.grouped===1)
 } else if (study==='optimized' || single) {
-  for (const profile of ['aot-speed','tokio','cpp'])
+  for (const profile of [lean ? 'aot-speed-reuse' : 'aot-speed','tokio','cpp'])
     for (const rate of [0,300000]) summarize(profile,t=>t.profile===profile,rate)
 } else if (study==='codegen') {
   for (const profile of ['aot','aot-speed']) summarize(profile,t=>t.profile===profile)

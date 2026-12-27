@@ -100,6 +100,8 @@ Rill used Balanced scheduling and Server GC. HTTP used ordinary writes with a 2 
 
 A [four-worker Linux experiment](docs/single-process.md) gave every server one listener and assigned each connection to a fixed worker. Rill reached **360K verified WebSocket updates/s** at saturation, Tokio 354K and C++ 392K. The ranges overlap. At 300K scheduled arrivals/s Rill’s median p99 was 311 µs from dispatch and 45.2 ms from the scheduled arrival. The client and server shared CPUs, and dispatch delay dominated the tail.
 
+In the [follow-up with reply reuse](docs/single-process.md#startup-and-reply-buffer-reuse), the four-worker Rill build used **6.98 MiB** with 4,096 idle deadlines. In a fresh rotation it reached 313K updates/s at 5.32 µs of server CPU per update, behind both peers on median throughput. The smaller footprint repeated. The CPU result varied between rotations.
+
 ### Memory
 
 Median server process RSS for the same three implementations, including shared libraries. The client runs separately. Kernel socket buffers are outside process RSS.

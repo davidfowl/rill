@@ -59,6 +59,7 @@ static class Tests
         TestSlots();
         TestReadiness();
         TestSenderOrder();
+        if (OperatingSystem.IsLinux()) TestPlacementList();
         if (OperatingSystem.IsLinux()) TestReadyBurst();
         TimerTests.Test();
         ProtocolTests.Run();
@@ -215,6 +216,25 @@ static class Tests
             connection.Consume(1);
             connection.Write(Ack);
         }
+    }
+
+    static void TestPlacementList()
+    {
+        const string variable = "RILL_TEST_CPU_LIST";
+        string? prior = Environment.GetEnvironmentVariable(variable);
+        try
+        {
+            Environment.SetEnvironmentVariable(variable, "65,0,1023");
+            Require(ThreadPlacement.Read(variable, 3)!.SequenceEqual(new[] { 65, 0, 1023 }), "CPU order");
+            foreach (var input in new[] { "0", "0,0", "0,1,2", "3,", ",4", "1,-1", "x,0", "0,1024" })
+            {
+                Environment.SetEnvironmentVariable(variable, input);
+                try { ThreadPlacement.Read(variable, 2); }
+                catch (ArgumentException) { continue; }
+                throw new IOException($"Invalid CPU assignment accepted {input}");
+            }
+        }
+        finally { Environment.SetEnvironmentVariable(variable, prior); }
     }
 
     static void TestSenderOrder()

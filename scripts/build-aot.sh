@@ -8,7 +8,7 @@ dotnet publish "${args[@]}" -o artifacts/peers/aot
 dotnet publish "${args[@]}" --artifacts-path "$PWD/artifacts/small-host" -o artifacts/peers/aot-small \
   -p:OptimizationPreference=Size -p:IlcFoldIdenticalMethodBodies=true -p:StackTraceSupport=false \
   -p:DebuggerSupport=false -p:UseSystemResourceKeys=true
-if [[ ${MATCH_SPEED:-0} == 1 ]]; then
+if [[ ${MATCH_SPEED:-0} == 1 || ${MATCH_STORAGE:-0} == 1 ]]; then
   dotnet publish "${args[@]}" --artifacts-path "$PWD/artifacts/fast-host" -o artifacts/peers/aot-speed \
     -p:OptimizationPreference=Speed
 fi
@@ -26,4 +26,14 @@ if [[ ${REFERENCE:-0} == 1 ]]; then
   git archive 87ad006b0e78fa81ad846c81a73229e75c8f4a6a Directory.Build.props global.json src samples benchmarks |
     tar -x -C "$ref"
   (cd "$ref" && dotnet publish "${args[@]}" -o "$root/artifacts/peers/aot-reference")
+fi
+
+if [[ ${MATCH_STORAGE:-0} == 1 ]]; then
+  dotnet publish "${args[@]}" --artifacts-path "$PWD/artifacts/fast-reuse" -o artifacts/peers/aot-speed-reuse \
+    -p:OptimizationPreference=Speed -p:DefineConstants=RILL_REUSE_OUTPUT
+  root=$PWD
+  ref=$(mktemp -d "$root/artifacts/speed-base.XXXXXXXX")
+  git archive 5c6ef0d69bc095bc6896b828622febd8d102d1f5 Directory.Build.props global.json src samples benchmarks |
+    tar -x -C "$ref"
+  (cd "$ref" && dotnet publish "${args[@]}" -o "$root/artifacts/peers/aot-speed-base" -p:OptimizationPreference=Speed)
 fi

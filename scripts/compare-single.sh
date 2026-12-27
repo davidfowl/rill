@@ -9,9 +9,10 @@ profiles=(aot-speed tokio cpp)
 rounds=${ROUNDS:-3}
 case "$study" in
   single)   modes=(unpaced fixed) ;;
+  lean)     modes=(unpaced fixed); profiles=(aot-speed-reuse tokio cpp) ;;
   arrivals) modes=(fixed pooled) ;;
   slots)    modes=(0 1); profiles=(aot-slots); rounds=${ROUNDS:-4} ;;
-  *) echo "Expected single, arrivals or slots" >&2; exit 1 ;;
+  *) echo "Expected single, arrivals, slots or lean" >&2; exit 1 ;;
 esac
 mkdir -p "$out"
 if [[ -e $out/manifest.txt ]]; then out=$(mktemp -d "$out/run.XXXXXXXX"); fi
@@ -30,6 +31,11 @@ if [[ $study == slots ]]; then
   mkdir -p "$cwd/artifacts/peers"
   ln -s "$PWD/artifacts/peers/aot-slots" "$cwd/artifacts/peers/aot"
   ln -s "$PWD/artifacts/peers/librill_wire.so" "$cwd/artifacts/peers/librill_wire.so"
+elif [[ $study == lean ]]; then
+  lean=$(mktemp -d "$PWD/artifacts/lean.XXXXXXXX")
+  mkdir -p "$lean/artifacts/peers"
+  ln -s "$PWD/artifacts/peers/aot-speed-reuse" "$lean/artifacts/peers/aot-speed"
+  ln -s "$PWD/artifacts/peers/librill_wire.so" "$lean/artifacts/peers/librill_wire.so"
 fi
 {
   echo "rounds=$rounds $study=1 cpus=$RILL_SERVER_CPUS"
@@ -43,7 +49,7 @@ fi
   else
     rustc --version
     g++ --version | head -1
-    sha256sum artifacts/peers/{librill_wire.so,aot-speed/RillAot,cpp-matched,rust/release/tokio-matched} "$app" "$(dirname "$app")/Rill.dll"
+    sha256sum artifacts/peers/librill_wire.so "artifacts/peers/${profiles[0]}/RillAot" artifacts/peers/{cpp-matched,rust/release/tokio-matched} "$app" "$(dirname "$app")/Rill.dll"
   fi
 } > "$out/manifest.txt"
 echo "$prefix,$(dotnet "$app" pressure header)" > "$out/pressure.csv"
@@ -55,7 +61,9 @@ for ((r=1;r<=rounds;r++)); do
       profile=${profiles[(r+i+j-1)%${#profiles[@]}]}
       label=$profile
       engine=match-$profile
-      if [[ $profile == aot-speed ]]; then engine=match-aot-speed-wheel; fi
+      dir=$cwd
+      if [[ $profile == aot-speed || $profile == aot-speed-reuse ]]; then engine=match-aot-speed-wheel; fi
+      if [[ $profile == aot-speed-reuse ]]; then dir=$lean; fi
       case "$mode" in
         0|1) label=$mode; engine=match-aot-wheel; export RILL_GROUP_SLOTS="$mode"; args=(0) ;;
         unpaced) args=(0) ;;
@@ -63,7 +71,7 @@ for ((r=1;r<=rounds;r++)); do
         pooled) args=(300000 pooled) ;;
       esac
       echo "$r $profile $mode" >&2
-      (cd "$cwd" && taskset -c "$RILL_WS_SENDER_CPUS" dotnet "$app" pressure \
+      (cd "$dir" && taskset -c "$RILL_WS_SENDER_CPUS" dotnet "$app" pressure \
         "$engine" 4096 4 2 "$r" 4 4 16 1 buffer "${args[@]}") | sed "s/^/$label,/" >> "$out/pressure.csv"
     done
   done
