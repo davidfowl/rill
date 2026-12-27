@@ -2,9 +2,6 @@ name: Native poller diagnostics
 
 on:
   workflow_dispatch:
-  push:
-    branches: [research/pollers]
-    paths: ['benchmarks/Rill.Benchmarks/PollerStudy*.cs']
 
 permissions:
   contents: read
@@ -24,14 +21,24 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Time native waits on established loopback connections
         shell: bash
         run: |
+          set -euo pipefail
           if [[ $RUNNER_OS == macOS ]]; then ulimit -Sn 4096; fi
           dotnet build benchmarks/Rill.Benchmarks -c Release
           mkdir -p artifacts/native
           echo "revision=$(git rev-parse HEAD) sdk=$(dotnet --version) tiering=off" | tee artifacts/native/results.txt
           DOTNET_TieredCompilation=0 dotnet benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll poller-study | tee -a artifacts/native/results.txt
+          # Strip CR from Windows stdout to make the records portable.
+          tr -d '\r' < artifacts/native/results.txt > artifacts/native/normalized.txt
+          head -n 2 artifacts/native/normalized.txt > artifacts/native/manifest.txt
+          tail -n +3 artifacts/native/normalized.txt > artifacts/native/samples.csv
+          node scripts/poller-report.mjs artifacts/native
+          cat artifacts/native/summary.md
       - uses: actions/upload-artifact@v4
         if: always()
         with:

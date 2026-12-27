@@ -1,0 +1,2 @@
+revision=63b6822316ffcf897ade6cd3aeaa2d354ab10e99 sdk=10.0.405 tiering=off
+machine=macos arch=Arm64 cpus=3 frequency=1000000000 runtime=.NET 10.0.16 os=macOS 26.7.3

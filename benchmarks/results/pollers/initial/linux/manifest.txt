@@ -1,0 +1,2 @@
+revision=63b6822316ffcf897ade6cd3aeaa2d354ab10e99 sdk=10.0.405 tiering=off
+machine=linux arch=X64 cpus=4 frequency=1000000000 runtime=.NET 10.0.16 os=Ubuntu 26.04.1 LTS

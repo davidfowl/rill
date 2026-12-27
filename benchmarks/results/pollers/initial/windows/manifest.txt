@@ -1,0 +1,2 @@
+revision=63b6822316ffcf897ade6cd3aeaa2d354ab10e99 sdk=10.0.405 tiering=off
+machine=windows arch=X64 cpus=4 frequency=10000000 runtime=.NET 10.0.16 os=Microsoft Windows 10.0.26100
