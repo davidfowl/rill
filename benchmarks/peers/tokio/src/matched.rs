@@ -124,10 +124,12 @@ fn main() -> io::Result<()> {
     assert_eq!(data.len(), size);
     let ms = args[4].parse().unwrap();
     #[cfg(target_os = "linux")]
-    if work == 2 {
-        if let Ok(cpus) = env::var("RILL_WS_WORKER_CPUS") {
-            return placement::run(&cpus, args[2].parse().unwrap(), work, data, ms);
-        }
+    if let Ok(cpus) = env::var(if work == 2 {
+        "RILL_WS_WORKER_CPUS"
+    } else {
+        "RILL_NET_CPUS"
+    }) {
+        return placement::run(&cpus, args[2].parse().unwrap(), work, data, ms);
     }
     let rt = Builder::new_multi_thread()
         .worker_threads(args[2].parse().unwrap())

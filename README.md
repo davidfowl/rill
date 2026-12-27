@@ -98,6 +98,8 @@ The [matched comparison](benchmarks/results/footprint/speed/summary.md) runs the
 
 Rill used Balanced scheduling and Server GC. HTTP used ordinary writes with a 2 MiB base quantum. The WebSocket workload kept up to 64 updates in flight and checked four idle expirations. The two client threads used nearly two cores, so these rates describe the client and server together.
 
+With [four pinned workers and local clients](docs/network-placement.md), Rill delivered **81.59 Gbit/s for HTTP and 6.50M GET/s for Redis** under normal Linux scheduling. All six trials exceeded 80 Gbit/s or 4M GET/s respectively. C++ led HTTP under that policy. The three Redis medians were within 1% of one another. Linux batch scheduling increased Rill’s HTTP rate to 86.91 Gbit/s but the slowest client completed only 55.5% as many downloads as the fastest.
+
 A [four-worker Linux experiment](docs/single-process.md) gave every server one listener and assigned each connection to a fixed worker. Rill reached **360K verified WebSocket updates/s** at saturation, Tokio 354K and C++ 392K. The ranges overlap. At 300K scheduled arrivals/s Rill’s median p99 was 311 µs from dispatch and 45.2 ms from the scheduled arrival. The client and server shared CPUs, and dispatch delay dominated the tail.
 
 In the [follow-up with reply reuse](docs/single-process.md#startup-and-reply-buffer-reuse), the four-worker Rill build used **6.98 MiB** with 4,096 idle deadlines. In a fresh rotation it reached 313K updates/s at 5.32 µs of server CPU per update, behind both peers on median throughput. The smaller footprint repeated. The CPU result varied between rotations.

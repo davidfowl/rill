@@ -1,6 +1,6 @@
 // Independent wire checks for the Linux benchmark peers. Run after build-matched.sh.
 import { strict as assert } from 'node:assert'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { readFileSync, readdirSync } from 'node:fs'
@@ -28,7 +28,7 @@ if (placed) {
     return Array.from({length:b-a+1},(_,i)=>i+a)
   })
   assert.ok(cpus.length >= 2, 'Placement tests require two allowed CPUs')
-  process.env.RILL_WS_WORKER_CPUS = cpus.slice(0,2).join(',')
+  process.env.RILL_NET_CPUS = process.env.RILL_WS_WORKER_CPUS = cpus.slice(0,2).join(',')
 }
 
 async function serve(peer, work, test) {
@@ -55,14 +55,15 @@ async function serve(peer, work, test) {
     const [text] = await Promise.race([once(lines, 'line'), exited.then(() => { throw Error('Early exit') })])
     const port = Number(text)
     assert.ok(port > 0)
-    if (work === 'ws' && env.RILL_WS_WORKER_CPUS) {
+    const pinned = work === 'ws' ? env.RILL_WS_WORKER_CPUS : env.RILL_NET_CPUS
+    if (pinned) {
       const path = '/proc/'+child.pid+'/task'
       const masks = new Set()
       for (const tid of readdirSync(path)) {
         try { masks.add(affinity(path+'/'+tid)) }
         catch (e) { if (e.code !== 'ENOENT' && e.code !== 'ESRCH') throw e }
       }
-      for (const cpu of env.RILL_WS_WORKER_CPUS.split(','))
+      for (const cpu of pinned.split(','))
         assert.ok(masks.has(cpu), peer+' has no thread pinned to CPU '+cpu)
     }
     await test(async action => {
@@ -197,4 +198,27 @@ for (const peer of peers) {
       assert.ok(elapsed >= timeout - 2 && elapsed < timeout + 500, 'Complete frames alone must refresh idle time, got '+elapsed+' ms')
     })
   })
+}
+
+// In the placed CI job verify the real client and both CPU clocks too.
+if (placed) {
+  const app = 'benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll'
+  const network = (...args) => execFileSync('dotnet',[app,'network',...args], {
+    encoding:'utf8',timeout:30000,env:{...process.env,RILL_GC:'server'}
+  }).trim().split(',')
+  const keys = network('header')
+  for (const work of ['http','redis']) {
+    const fields = network('match-rill',work,'2','1','1','1')
+    assert.equal(fields.length,keys.length)
+    const t = Object.fromEntries(keys.map((key,i)=>[key,fields[i]]))
+    assert.equal(t.layout,'paired')
+    assert.equal(t.work,work)
+    assert.equal(+t.clients,work==='http'?8:24)
+    assert.ok(+t.operations>0 && +t.operations%(work==='http'?1:16)===0)
+    assert.ok(+t.slowest_client_ops>0 && +t.slowest_client_ops * +t.clients<=+t.operations)
+    assert.ok(+t.fastest_client_ops * +t.clients>=+t.operations)
+    assert.ok(+t.cpu_s>0 && +t.client_cpu_s>0 && +t.server_user_s<=+t.cpu_s && +t.client_user_s<=+t.client_cpu_s)
+    assert.ok(Math.abs(+t.ops_s * +t.seconds - +t.operations)<0.001)
+    console.log('Verified '+work+' progress and paired CPU counters')
+  }
 }

@@ -25,9 +25,10 @@ if (args is ["deadlines", var indexName, var entries, var passes, var pass])
     return;
 }
 if (args is ["fixtures", var output]) { RuntimePeer.Fixtures(output); return; }
-if (args is ["runtime", var engine, var workload, var count, var durationText, var warmup, var run])
+if (args is ["network", "header"]) { Console.WriteLine(NetworkProbe.Header); return; }
+if (args is ["runtime" or "network", var engine, var workload, var count, var durationText, var warmup, var run])
 {
-    RuntimePeer.Measure(engine, workload, int.Parse(count), int.Parse(durationText), int.Parse(warmup), int.Parse(run));
+    RuntimePeer.Measure(engine, workload, int.Parse(count), int.Parse(durationText), int.Parse(warmup), int.Parse(run), args[0] == "network");
     return;
 }
 if (args is ["serve", var work, var policy, var num, var port, ..] && args.Length <= 6)
@@ -78,7 +79,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
             () => new SharedHttpState(shared!)),
         _ => throw new ArgumentException("Unknown RILL_API mode")
     };
-    if (api == "matched" && work == "ws") ThreadPlacement.Workers(server.ScheduleAt, options.Workers);
+    if (api == "matched") ThreadPlacement.Workers(server.ScheduleAt, options.Workers, work);
     Console.WriteLine(server.Port);
     while (Console.ReadLine() is string command)
     {
@@ -274,7 +275,7 @@ static class Load
         return (Encoding.ASCII.GetBytes(req.ToString()), result.ToArray());
     }
     public static Result Saturated(IEndpoint remote, string work, int seconds, int warmup = 1,
-        Histogram? probeDue = null, Histogram? probeService = null, int bulkClients = 8)
+        Histogram? probeDue = null, Histogram? probeService = null, int bulkClients = 8, NetworkProbe? measure = null)
     {
         if (bulkClients is < 1 or > 128) throw new ArgumentOutOfRangeException(nameof(bulkClients));
         bool bulk = work == "http";
@@ -300,6 +301,7 @@ static class Load
                     bool signaled = false;
                     try
                     {
+                        measure?.Pin(id);
                         bool probe = id >= clients;
                         var (req, answer) = probe
                             ? ("GET /probe HTTP/1.1\r\nHost: localhost\r\n\r\n"u8.ToArray(), Objects.Probe)
@@ -353,6 +355,7 @@ static class Load
             }
             ready.Wait();
             remote.Sample(); // prime the control channel
+            measure?.Start();
             var before = remote.Sample();
             start = GetTimestamp();
             end = start + Frequency * seconds;
@@ -360,6 +363,7 @@ static class Load
             done.Wait();
             double elapsed = GetElapsedTime(start).TotalSeconds;
             var after = remote.Sample();
+            measure?.Stop();
             if (failure != null) throw failure;
             var merged = new Histogram();
             foreach (var h in hist) merged.Merge(h);

@@ -12,7 +12,7 @@ var options = new Options
 if (Environment.GetEnvironmentVariable("RILL_API") == "matched")
 {
     using var peer = MatchedProtocol.Start(args[0], options);
-    if (args[0] == "ws") ThreadPlacement.Workers(peer.ScheduleAt, options.Workers);
+    ThreadPlacement.Workers(peer.ScheduleAt, options.Workers, args[0]);
     Wait(peer);
     return;
 }

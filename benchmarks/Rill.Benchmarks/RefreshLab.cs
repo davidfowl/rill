@@ -63,7 +63,7 @@ static class RefreshLab
         }
     }
 
-    static long? Throttled()
+    internal static long? Throttled()
     {
         const string path = "/sys/fs/cgroup/cpu.stat";
         if (!OperatingSystem.IsLinux() || !File.Exists(path)) return null;
@@ -74,7 +74,7 @@ static class RefreshLab
 
     // The guest-wide steal counter includes all vCPUs, regardless of taskset.
     // Only report the fraction of guest ticks. No correction to measured rates.
-    static (long Total, long Stolen)? GuestCpu()
+    internal static (long Total, long Stolen)? GuestCpu()
     {
         if (!OperatingSystem.IsLinux()) return null;
         string? line;

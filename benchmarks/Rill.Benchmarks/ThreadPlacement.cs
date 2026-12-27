@@ -50,9 +50,9 @@ internal static unsafe class ThreadPlacement
             if (mask[i] != (i == cpu / 64 ? bit : 0)) throw new IOException("Unexpected CPU assignment");
     }
 
-    internal static void Workers(Func<long, Action, int, TimerToken> schedule, int workers)
+    internal static void Workers(Func<long, Action, int, TimerToken> schedule, int workers, string work)
     {
-        var cpus = Read("RILL_WS_WORKER_CPUS", workers);
+        var cpus = Read(work == "ws" ? "RILL_WS_WORKER_CPUS" : "RILL_NET_CPUS", workers);
         if (cpus == null) return;
         for (int index = 0; index < workers; index++)
         {

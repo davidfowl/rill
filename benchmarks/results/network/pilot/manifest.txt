@@ -1,0 +1,17 @@
+Linux 6.18.64 x86_64 GNU/Linux
+CPU CORE L1d:L1i:L2:L3
+  0    0 0:0:0:0
+  1    1 0:0:0:0
+  2    2 1:1:1:0
+  3    3 1:1:1:0
+  4    4 2:2:2:0
+400000 100000
+Client and server share CPUs 0,1,2,3, four workers and Server GC
+27d3a6ac402fd1fee7ad5beacd4b85c8700f457f
+6c1dcd68d8f18f083123d61a6c14efe1a061b18517d6fb80cca242e223e04054  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+02f8765687fa0cb1bb549e690cafa6679f177b8bd0866d9aa6d9931640ce962f  artifacts/peers/aot-speed/RillAot
+aafa0df92b5af4578e0224349a22736315612341a4091cdbb4700fb5804c21cf  artifacts/peers/cpp-matched
+87f37eed7c3f3441b1f8a41ba428197261a82281fe7167c28a1750b3b5b6fdcf  artifacts/peers/rust/release/tokio-matched
+7588a4beef7c48895acbda2959285476a6cbbfba1117e0d4917d5ae929a7eea4  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll

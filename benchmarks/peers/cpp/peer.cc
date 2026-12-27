@@ -250,7 +250,7 @@ int main(int argc, char** argv) {
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     const char* cpus = nullptr;
 #ifdef MATCHED
-    if (work == WS) cpus = std::getenv("RILL_WS_WORKER_CPUS");
+    cpus = std::getenv(work == WS ? "RILL_WS_WORKER_CPUS" : "RILL_NET_CPUS");
 #endif
     std::vector<std::thread> loops;
     for (int i = 0; i < workers; ++i) {

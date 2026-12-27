@@ -141,9 +141,12 @@ sealed class RuntimePeer : IEndpoint, IDisposable
         finally { child.Dispose(); }
     }
 
-    public static void Measure(string name, string work, int workers, int seconds, int warm, int run)
+    public static void Measure(string name, string work, int workers, int seconds, int warm, int run, bool network = false)
     {
         if (seconds < 1 || warm < 1 || workers < 1 || run < 1) throw new ArgumentOutOfRangeException();
+        if (network && (work is not ("http" or "redis") ||
+            name is not ("match-aot" or "match-aot-speed-wheel" or "match-rill" or "match-cpp" or "match-tokio")))
+            throw new ArgumentException("The network comparison requires matched HTTP or Redis servers");
         bool resident = work is "resident" or "resident-timed";
         int idleMs = work == "resident-timed" ? 300000 : 0;
         if (resident && name is not ("aot" or "aot-small" or "aot-reuse" or "aot-reference" or "match-aot" or "match-aot-small" or "match-aot-reuse"
@@ -171,14 +174,16 @@ sealed class RuntimePeer : IEndpoint, IDisposable
             Idle(peer, name, workers, run, resident, idleMs);
             return;
         }
-        var r = work == "ws" ? Load.State(peer, seconds, warm) : Load.Saturated(peer, work, seconds, warm);
+        using var meter = network ? new NetworkProbe(peer, workers) : null;
+        var r = work == "ws" ? Load.State(peer, seconds, warm) : Load.Saturated(peer, work, seconds, warm, measure: meter);
         var h = r.Latency;
         long ops = h.Count * r.Batch;
         double rate = ops / r.Seconds, cpu = (r.After.Cpu - r.Before.Cpu) / 1e7;
         if (r.Least < 1 || cpu <= 0 || r.After.Rss <= 0) throw new IOException("Missing CPU, RSS or samples");
-        Console.WriteLine(string.Join(",", name, run, work, workers, r.Clients, warm, r.Seconds, ops,
+        string row = string.Join(",", name, run, work, workers, r.Clients, warm, r.Seconds, ops,
             rate, rate * r.BodyBytes * 8e-9, cpu, cpu / r.Seconds, cpu * 1e6 / ops, h.P(500), h.P(990),
-            h.P(999), h.Max, h.Missed, r.Before.Rss / MiB, r.After.Rss / MiB, r.After.High / MiB, r.Least, r.Most));
+            h.P(999), h.Max, h.Missed, r.Before.Rss / MiB, r.After.Rss / MiB, r.After.High / MiB, r.Least, r.Most);
+        Console.WriteLine(row + meter?.Columns(r.Seconds, ops));
     }
 
     static void Idle(RuntimePeer peer, string name, int workers, int run, bool resident, int idleMs)
