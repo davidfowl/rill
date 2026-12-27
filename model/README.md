@@ -10,7 +10,7 @@ Use Java 21 and the [TLA+ tools jar from v1.7.4](https://github.com/tlaplus/tlap
 TLA_JAR="$HOME/tools/tla2tools.jar" bash scripts/check-model.sh
 ```
 
-The script runs TLC on [one-shot with stealing](Steal.cfg) and [persistent level readiness](Level.cfg). Logs and a deliberately incorrect copy of the specification are written under `artifacts/tlc`. Both configurations must pass, and the broken variant must violate `TimerSafety`. The script also checks the proposed [TX lifetime](TxLease.tla) and its own negative control.
+The script runs TLC on [one-shot with stealing](Steal.cfg) and [persistent level readiness](Level.cfg). Logs and a deliberately incorrect copy of the specification are written under `artifacts/tlc`. Both configurations must pass, and the broken variant must violate `TimerSafety`. The script also checks the proposed [TX lifetime](TxLease.tla), the [receive handoff](InputLease.tla) and a separate negative control for each.
 
 | Configuration | States generated | Distinct states | Depth | Safety and progress |
 |---|---:|---:|---:|---|
@@ -59,3 +59,11 @@ The bounds are two slots, one distinguished timer, two lifetimes per slot, one h
 `LeaseSafety` checks that neither a pending block nor a held block is free, that its generation remains unchanged while held and that live IDs are unique per stream. `RetiredReturns` checks eventual recycling under weak fairness of release and reclamation with finite work. The negative control sets `UnsafeReuse` to true. TLC finds four states consisting of initialization, fill, complete acceptance and recycling with an outstanding kernel reference.
 
 This model assumes a trusted decoder supplies releases for the correct live tickets. It omits the native ABI, malformed or lost notifications, quarantine, packet delivery and unsafe aliases. It does not establish that a kernel or NIC avoided a copy. The proposal still needs tests for those boundaries.
+
+## Who owns a partial frame?
+
+[InputLease](InputLease.tla) checks a proposed receive optimization. A worker can parse a complete frame in its own scratch array. If a callback leaves unread bytes, the worker must give the array to the connection before publishing it. For example, the [bulk parser](../samples/Rill.Bulk/BulkProtocol.cs) can receive the first byte of a trailer on one worker and the second byte on another.
+
+Two workers can take turns on either of two connections. Four buffers can move between the pool, workers and connections. A tag on each unread buffer records which stream wrote it. A turn can receive bytes, consume them, grow the buffer, publish the connection or drop it. `InputSafety` requires exclusive ownership and checks that each unread stream can still find its own data. The negative control leaves a published array on the worker. A single receive followed by publication suffices to break the invariant.
+
+This is a bounded safety check. It assumes exclusive turns and an atomic publication boundary. It abstracts byte offsets, compaction, array sizes and native reads. The [fragmentation tests](../tests/Rill.Tests/BulkTests.cs) check parsing at byte boundaries.

@@ -38,3 +38,17 @@ if java -XX:+UseParallelGC -Xmx768m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup 
 fi
 grep -F 'Invariant LeaseSafety is violated' "$out/negative/recycle.log"
 echo "Negative control detected reuse with a live kernel reference"
+
+# A partial input must move to its connection before the worker picks up
+# another stream. Leaving the same array in both locations must fail.
+java -XX:+UseParallelGC -Xmx768m -cp "$TLA_JAR" tlc2.TLC -workers 2 -cleanup \
+  -metadir "$out/InputLease" -config model/InputLease.cfg model/InputLease.tla | tee "$out/InputLease.log"
+sed 's/UnsafeRetain = FALSE/UnsafeRetain = TRUE/' model/InputLease.cfg > "$out/negative/InputLease.cfg"
+if java -XX:+UseParallelGC -Xmx768m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup \
+    -metadir "$out/negative/input" -config "$out/negative/InputLease.cfg" model/InputLease.tla \
+    > "$out/negative/retain.log" 2>&1; then
+  echo "The deliberately broken receive handoff passed unexpectedly" >&2
+  exit 1
+fi
+grep -F 'Invariant InputSafety is violated' "$out/negative/retain.log"
+echo "Negative control detected a worker retaining a published array"
