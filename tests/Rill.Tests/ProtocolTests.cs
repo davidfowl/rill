@@ -202,13 +202,19 @@ static class ProtocolTests
 
     public static void Run()
     {
+        WheelTests.Run();
         TimerHeap();
         RandomDeadlines();
+        foreach (var index in Enum.GetValues<TimerIndex>()) Exercise(index);
+    }
+
+    static void Exercise(TimerIndex index)
+    {
         foreach (var mode in Enum.GetValues<Scheduling>())
             foreach (var poll in mode == Scheduling.Balanced && OperatingSystem.IsLinux()
                 ? Enum.GetValues<EpollMode>() : new[] { EpollMode.OneShot })
             {
-                var options = new Options { Workers = 2, Policy = mode, BalancedPoll = poll, MaxConnections = 1 };
+                var options = new Options { ConnectionTimers = index, Workers = 2, Policy = mode, BalancedPoll = poll, MaxConnections = 1 };
                 var sessions = new List<Script>();
                 using var server = Server.StartProtocol(() =>
                 {
@@ -230,10 +236,10 @@ static class ProtocolTests
                 Check(sessions.Select(x => x.Id).Distinct().Count() == 4, "Reused lifetime ID");
                 Check(sessions.All(x => x.Fired == 2 && x.Closed == 1 && x.Writable == 3), "Lifecycle");
                 Check(server.Failure == null && server.Stats.Faults == 0, "Script failure");
-                Console.WriteLine($"Protocol {mode}/{poll} passed open, writable, timers, pause, yield, FIN and reuse");
+                Console.WriteLine($"Protocol {index} {mode}/{poll} passed open, writable, timers, pause, yield, FIN and reuse");
             }
 
-        using (var server = Server.StartProtocol(() => new TimedEcho(), new() { Workers = 2, Policy = Scheduling.Steal }))
+        using (var server = Server.StartProtocol(() => new TimedEcho(), new() { ConnectionTimers = index, Workers = 2, Policy = Scheduling.Steal }))
         {
             var peers = new List<Peer>();
             try
@@ -253,6 +259,7 @@ static class ProtocolTests
             {
                 Workers = 2,
                 Policy = mode,
+                ConnectionTimers = index,
                 MaxResponseBytes = 8 * 1024 * 1024
             });
             using var peer = new Peer(server.Port);
@@ -268,7 +275,7 @@ static class ProtocolTests
             var f = new Fault(next++);
             faults.Add(f);
             return f;
-        }, new() { MaxResponseBytes = 8, Workers = 1 });
+        }, new() { ConnectionTimers = index, MaxResponseBytes = 8, Workers = 1 });
         for (int i = 0; i < 6; i++)
         {
             using var p = new Peer(isolated.Port);

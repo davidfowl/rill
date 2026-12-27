@@ -20,22 +20,24 @@ public readonly struct TimerToken
     public bool Cancel() => owner?.Cancel(index, sequence) ?? false;
 }
 
-// One indexed heap per event loop. Only changes to the heap take the lock.
+// One deadline index per event loop. The worker reads the next wake without a lock.
 // Heap elements are indices, so moving an entry never invalidates its token.
-internal sealed class Timers
+internal sealed partial class Timers
 {
     struct Entry
     {
-        internal Action? Invoke;
         internal long Due, Sequence;
-        internal int Position;
         // Tag zero denotes a standalone worker callback. Bound entries are linked
         // from the connection using one-based indices, including after expiry.
         internal long Tag;
-        internal int TimerId, Next;
+        internal int Position, TimerId, Next, Previous;
     }
 
+    internal static int EntryBytes => System.Runtime.CompilerServices.Unsafe.SizeOf<Entry>();
+    // Connection timers contain only value types. Avoid a delegate reference
+    // and GC scanning in every slot on servers with no standalone callbacks.
     Entry[] slots = [];
+    Action?[] callbacks = [];
     int[] heap = [];
     readonly object gate = new();
     int count, free = -1;
@@ -46,14 +48,37 @@ internal sealed class Timers
     readonly Poller? poll;
     readonly Thread? worker;
 
-    internal Timers() { }
-    internal Timers(Poller poll, Thread worker)
+    readonly Wheel? wheel;
+    // Without theft the home thread owns every bound timer. Keep external
+    // callbacks on a separate index so Add cannot resize slots during an
+    // owner-only extension. Shutdown joins the owner before clearing storage.
+    readonly Timers? standalone;
+    bool preferStandalone;
+
+    internal Timers(TimerIndex index = TimerIndex.Heap, long start = 0, bool deferExtensions = true, bool ownerOnly = false)
+    {
+        if (index == TimerIndex.HierarchicalWheel)
+        {
+            wheel = new Wheel(start, deferExtensions);
+            if (ownerOnly) standalone = new Timers();
+        }
+    }
+
+    internal Timers(Poller poll, Thread worker, TimerIndex index, bool ownerOnly)
+        : this(index, Stopwatch.GetTimestamp(), ownerOnly: ownerOnly)
     {
         this.poll = poll;
         this.worker = worker;
     }
 
-    internal long Next => Volatile.Read(ref earliest);
+    internal long Next
+    {
+        get
+        {
+            long local = Volatile.Read(ref earliest);
+            return standalone == null ? local : Math.Min(local, Volatile.Read(ref standalone.earliest));
+        }
+    }
 
     bool Earlier(int lhs, int rhs)
     {
@@ -91,7 +116,6 @@ internal sealed class Timers
             }
         }
         Place(at, id);
-        Volatile.Write(ref earliest, slots[heap[0]].Due);
     }
 
     int Rent()
@@ -119,10 +143,26 @@ internal sealed class Timers
     internal void Schedule(ref int head, long tag, long due, int timerId)
     {
         if (due < 0 || due == long.MaxValue) throw new ArgumentOutOfRangeException(nameof(due));
+        // The common one-ID idle refresh changes no links or wake time.
+        if (standalone != null && head != 0 && wheel!.DeferExtensions)
+        {
+            ref var current = ref slots[head - 1];
+            if (current.TimerId == timerId && current.Position < -1 && due >= current.Due)
+            {
+                current.Due = due;
+                current.Sequence = checked(++sequence);
+                return;
+            }
+        }
+        ScheduleLocked(ref head, tag, due, timerId);
+    }
+
+    void ScheduleLocked(ref int head, long tag, long due, int timerId)
+    {
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(stopped, this);
-            bool earlier = due < earliest;
+            long before = earliest;
             int link = head;
             while (link != 0 && slots[link - 1].TimerId != timerId) link = slots[link - 1].Next;
             int id;
@@ -134,12 +174,25 @@ internal sealed class Timers
             }
             else id = link - 1;
             ref var entry = ref slots[id];
+            long previousDue = entry.Due;
             entry.Due = due;
             entry.Sequence = checked(++sequence);
             int position = entry.Position;
-            if (position < 0) position = count++;
-            Rebalance(position, id);
-            if (earlier && Thread.CurrentThread != worker) poll?.Wake();
+            if (wheel == null)
+            {
+                Rebalance(position < 0 ? count++ : position, id);
+            }
+            else
+            {
+                // A wheel bucket is a lower bound on the true deadline. A
+                // refresh that only extends it can leave the links untouched.
+                if (position < -1 && due >= previousDue && wheel.DeferExtensions) return;
+                if (position < -1) wheel.Unlink(slots, id);
+                else if (position >= 0) Unheap(id);
+                Index(id);
+            }
+            PublishNext();
+            if (earliest < before && Thread.CurrentThread != worker) poll?.Wake();
         }
     }
 
@@ -188,7 +241,7 @@ internal sealed class Timers
             while (link != 0)
             {
                 int id = link - 1;
-                if (slots[id].Position < 0 && (best < 0 || Earlier(id, best)))
+                if (slots[id].Position == -1 && (best < 0 || Earlier(id, best)))
                 {
                     best = id;
                     bestLink = ref link;
@@ -205,6 +258,7 @@ internal sealed class Timers
 
     internal TimerToken Add(long due, Action callback, Poller? wake)
     {
+        if (standalone != null) return standalone.Add(due, callback, wake);
         ArgumentNullException.ThrowIfNull(callback);
         if (due < 0 || due == long.MaxValue) throw new ArgumentOutOfRangeException(nameof(due));
         lock (gate)
@@ -212,10 +266,13 @@ internal sealed class Timers
             ObjectDisposedException.ThrowIf(stopped, this);
             int id = Rent();
             long order = checked(++sequence);
-            slots[id] = new Entry { Due = due, Sequence = order, Invoke = callback };
+            if (id >= callbacks.Length) Array.Resize(ref callbacks, slots.Length);
+            callbacks[id] = callback;
+            slots[id] = new Entry { Due = due, Sequence = order };
             bool earlier = due < earliest;
             count++;
             Rebalance(count - 1, id);
+            PublishNext();
             // Also serializes with Stop so the wake descriptor cannot be disposed here.
             if (earlier && wake != null)
             {
@@ -231,14 +288,16 @@ internal sealed class Timers
         int pos = slots[id].Position;
         int replacement = heap[--count];
         if (pos != count) Rebalance(pos, replacement);
-        else if (count == 0) Volatile.Write(ref earliest, long.MaxValue);
         slots[id].Position = -1;
     }
 
     void Remove(int id)
     {
-        if (slots[id].Position >= 0) Unheap(id);
-        slots[id].Invoke = null;
+        int position = slots[id].Position;
+        if (position >= 0) Unheap(id);
+        else if (position < -1) wheel!.Unlink(slots, id);
+        if (position != -1) PublishNext();
+        if (slots[id].Tag == 0) callbacks[id] = null;
         slots[id].Position = free;
         free = id;
     }
@@ -247,7 +306,7 @@ internal sealed class Timers
     {
         lock (gate)
         {
-            if (stopped || slots[id].Invoke == null || slots[id].Sequence != order) return false;
+            if (stopped || callbacks[id] == null || slots[id].Sequence != order) return false;
             Remove(id);
             return true;
         }
@@ -257,18 +316,36 @@ internal sealed class Timers
 
     internal Action? TakeDue(long now, out long tag)
     {
+        int budget = int.MaxValue;
+        return TakeDue(now, out tag, ref budget);
+    }
+
+    internal Action? TakeDue(long now, out long tag, ref int promotions)
+    {
         tag = 0;
+        if (standalone != null)
+        {
+            long other = standalone.Next;
+            // Alternate ties so a stream of immediate callbacks cannot
+            // monopolize the shared dispatch budget.
+            if (other == earliest) preferStandalone = !preferStandalone;
+            if (other < earliest || (other == earliest && preferStandalone))
+                return standalone.TakeDue(now);
+        }
         lock (gate)
         {
-            if (count == 0 || earliest > now) return null;
+            if (earliest == long.MaxValue || earliest > now) return null;
+            if (wheel != null && !Advance(now, ref promotions)) return null;
+            if (count == 0 || HeapNext > now) return null;
             int id = heap[0];
             tag = slots[id].Tag;
             if (tag != 0)
             {
                 Unheap(id);
+                PublishNext();
                 return null;
             }
-            var callback = slots[id].Invoke;
+            var callback = callbacks[id];
             Remove(id);
             return callback;
         }
@@ -286,10 +363,12 @@ internal sealed class Timers
 
     internal void Stop()
     {
+        standalone?.Stop();
         lock (gate)
         {
             stopped = true;
             slots = [];
+            callbacks = [];
             heap = [];
             count = 0;
             Volatile.Write(ref earliest, long.MaxValue);

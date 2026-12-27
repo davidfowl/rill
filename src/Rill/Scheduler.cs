@@ -37,7 +37,7 @@ public sealed partial class Server<TProtocol, TState>
             canSteal = config.Policy == Scheduling.Steal;
             adaptive = canSteal || config.Policy == Scheduling.Adaptive;
             Thread = new Thread(Loop) { IsBackground = true, Name = $"Rill {index}" };
-            Timers = new Timers(Poll, Thread);
+            Timers = new Timers(Poll, Thread, config.ConnectionTimers, ownerOnly: !canSteal);
         }
 
         // Open on a worker even if the client is waiting for a greeting.
@@ -149,10 +149,11 @@ public sealed partial class Server<TProtocol, TState>
 
         void RunTimers()
         {
+            int promotions = 64;
             // Cap bursts, including zero-delay self-rescheduling, so I/O still progresses.
             for (int i = 0; i < 16 && !server.stopping; i++)
             {
-                var callback = Timers.TakeDue(Stopwatch.GetTimestamp(), out long tag);
+                var callback = Timers.TakeDue(Stopwatch.GetTimestamp(), out long tag, ref promotions);
                 if (tag != 0) { Notify(tag, true); continue; }
                 if (callback == null) return;
                 try { callback(); }

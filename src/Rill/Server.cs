@@ -14,6 +14,7 @@ public sealed record Options
     public int MaxInputBytes { get; init; } = 65536;
     public int MaxResponseBytes { get; init; } = 4 * 1024 * 1024;
     public int Quantum { get; init; } = 65536;
+    public TimerIndex ConnectionTimers { get; init; } = TimerIndex.Heap;
     public Scheduling Policy { get; init; } = Scheduling.Balanced;
 }
 
@@ -53,7 +54,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         config = options ?? new();
         if (config.Workers is < 1 or > 128 || config.MaxConnections < 1 || config.MaxInputBytes is < 1 or > 67108864 ||
             config.MaxResponseBytes < 1 || config.Port is < 0 or > 65535 ||
-            config.Quantum is < 1024 or > 16777216 || !Enum.IsDefined(config.Policy))
+            config.Quantum is < 1024 or > 16777216 || !Enum.IsDefined(config.Policy) || !Enum.IsDefined(config.ConnectionTimers))
             throw new ArgumentOutOfRangeException(nameof(options));
         if (Protocols && config.UseIoUring)
             throw new NotSupportedException("Connection protocols require a poller with synchronous disarm.");

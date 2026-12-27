@@ -23,7 +23,7 @@ public sealed partial class Server<TProtocol, TState>
                     return c.Paused ? Outcome.Paused : Outcome.Read;
             }
             // The ready bit keeps a timer refresh on the normal read path from
-            // needing a second heap lock. Limit callbacks before trying I/O.
+            // needing a second timer lock. Limit callbacks before trying I/O.
             for (int i = 0; i < 8 && c.TimerReady && !c.Closing && !c.Yielding; i++)
             {
                 if (c.TimerHead == 0 || !home.Timers.TryClaim(ref c.TimerHead, out int timerId))
