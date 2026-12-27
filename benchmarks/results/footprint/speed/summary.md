@@ -28,3 +28,14 @@ Medians of 4 runs per configuration. Ranges span all runs. Each p99 is the media
 | match-aot-small | 53.87 | 297.36 | 5.31 | 2.44 | 0.715 | 1522 | 5.69 | 5.99 | 6.90 |
 | match-tokio | 56.13 | 289.52 | 4.54 | 2.38 | 0.760 | 820 | 4.13 | 5.63 | 10.13 |
 | match-cpp | 54.10 | 303.85 | 5.29 | 2.79 | 0.615 | 1136 | 4.33 | 5.15 | 7.57 |
+
+## Server memory under load
+
+| Server | HTTP MiB | Redis MiB | WebSocket MiB |
+|---|---:|---:|---:|
+| match-aot | 6.02 | 5.08 | 7.51 |
+| match-aot-small | 5.77 | 4.86 | 7.27 |
+| match-tokio | 4.24 | 3.40 | 10.64 |
+| match-cpp | 4.55 | 3.66 | 7.58 |
+
+Median whole-process RSS at the end of each timed run. The samples include native libraries and exclude the separate client and kernel socket buffers. The WebSocket trial starts with 4,096 sockets and expires four.

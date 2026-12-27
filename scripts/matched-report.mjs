@@ -116,4 +116,18 @@ for (const study of studies.split(' ')) {
     out.push('')
   }
 }
+// Use the last process snapshot of each active workload. The idle sweep
+// measures a different process, with and without deadlines in footprint-report.
+if (['network','policies'].every(study=>studies.split(' ').includes(study))) {
+  const net = csv('network'), ws = csv('policies')
+  table('Server memory under load', ['Server','HTTP MiB','Redis MiB','WebSocket MiB'])
+  for (const peer of peers) {
+    const http = group(net,peer,t=>t.work==='http')
+    const redis = group(net,peer,t=>t.work==='redis')
+    const state = group(ws,peer,()=>true)
+    assert.ok([...http.rows,...redis.rows].every(r=>r.rss_end_MiB>0) && state.rows.every(r=>r.rss_after_MiB>0))
+    row(peer,http.median('rss_end_MiB'),redis.median('rss_end_MiB'),state.median('rss_after_MiB'))
+  }
+  out.push('', 'Median whole-process RSS at the end of each timed run. The samples include native libraries and exclude the separate client and kernel socket buffers. The WebSocket trial starts with 4,096 sockets and expires four.','')
+}
 writeFileSync(join(dir,'summary.md'), out.join('\n'))

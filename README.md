@@ -2,7 +2,7 @@
 
 **Rill is an experimental TCP runtime for .NET 10.** Build a server by writing a protocol and choosing how its connections share a fixed set of worker threads. Rill handles nonblocking socket I/O, buffering and timers on Linux, macOS and Windows.
 
-[Try it](#try-it) · [Protocol API](docs/protocol.md) · [Architecture](docs/architecture.md) · [Benchmarks](#benchmarks) · [TLA+ model](model/README.md)
+[Try it](#try-it) · [Protocol API](docs/protocol.md) · [Architecture](docs/architecture.md) · [Benchmarks](#benchmarks) · [Memory](#memory) · [TLA+ model](model/README.md)
 
 ## Why build Rill?
 
@@ -85,7 +85,7 @@ The [protocol contract](docs/protocol.md) covers pause, resume, yield, close, ab
 
 ## Benchmarks
 
-The [matched comparison](benchmarks/results/footprint/speed/summary.md) runs the **same compiled protocol code** on Rill, Tokio and C++ epoll. Each server uses two workers. A separate load generator verifies every reply. The numbers below are medians of four fresh-process runs per configuration on Linux x64 TCP loopback. Client and server share a four-CPU quota.
+The [matched comparison](benchmarks/results/footprint/speed/summary.md) runs the **same compiled protocol code** on Rill, Tokio and C++ epoll. Each server uses two workers. A separate load generator verifies every reply. The throughput and latency figures are medians of four fresh-process runs per configuration on Linux x64 TCP loopback. Client and server share a four-CPU quota.
 
 | Workload | Rill · Native AOT | Tokio | C++ epoll |
 |---|---:|---:|---:|
@@ -97,9 +97,23 @@ The [matched comparison](benchmarks/results/footprint/speed/summary.md) runs the
 
 Rill used Balanced scheduling and Server GC. HTTP used ordinary writes with a 2 MiB base quantum. The WebSocket workload kept up to 64 updates in flight and checked four idle expirations. The two client threads used nearly two cores, so these rates describe the client and server together.
 
+### Memory
+
+Median server process RSS for the same three implementations, including shared libraries. The client runs separately. Kernel socket buffers are outside process RSS.
+
+| Workload | Rill · Native AOT | Tokio | C++ epoll |
+|---|---:|---:|---:|
+| HTTP · 8 active connections | 6.02 MiB | 4.24 MiB | 4.55 MiB |
+| Redis · 24 active connections | 5.08 MiB | 3.40 MiB | 3.66 MiB |
+| WebSocket · 4,092 active after 4 expirations | 7.51 MiB | 10.64 MiB | 7.58 MiB |
+| WebSocket · 4,096 idle, no timers | 7.11 MiB | 10.14 MiB | 7.57 MiB |
+| WebSocket · 4,096 idle, one timer each | 7.51 MiB | 10.67 MiB | 7.57 MiB |
+
+[Active RSS](benchmarks/results/footprint/speed/summary.md#server-memory-under-load) was sampled at the end of each of the four throughput trials. The [idle sweep](benchmarks/results/footprint/summary.md) used three fresh processes per setting, five-minute deadlines when enabled and no forced collection. The matched WebSocket application reserves a 160-byte output buffer per connection in each runtime.
+
 ### C# sample measurements
 
-The [WebSocket sample](samples/Rill.WebSockets/WebSocketProtocol.cs) uses its own C# parser and reply storage. With 4,096 idle sessions the standard Native AOT host used **6.46 MiB** of process RSS, or **6.86 MiB** with a five-minute timer on every connection. In a separate JIT test with Server GC, the two workers allocated **zero managed bytes** during the measured HTTP, Redis and WebSocket requests. This excludes connection setup and client allocations.
+The [WebSocket sample](samples/Rill.WebSockets/WebSocketProtocol.cs) uses its own C# parser and reuses a worker’s reply buffer after the write drains. With 4,096 idle sessions the standard Native AOT host used **6.46 MiB** of process RSS, or **6.86 MiB** with a five-minute timer on every connection. In a separate JIT test with Server GC, the two workers allocated **zero managed bytes** during the measured HTTP, Redis and WebSocket requests. This excludes connection setup and client allocations.
 
 [Reproduce the comparison](docs/footprint.md#reproduce-on-linux) · [Sample results](benchmarks/results/footprint/outputs/summary.md) · [Scheduler experiments](docs/matched.md) · [Earlier five-runtime study](docs/benchmarks.md#runtime-comparison) · [Heap and timing wheel](docs/deadlines.md) · [All measurements](benchmarks/results/README.md)
 
