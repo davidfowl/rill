@@ -17,13 +17,18 @@ function rows(file) {
 }
 const trials = rows('pressure.csv')
 const calls = rows('calls.csv')
-const engines = ['match-rill','match-limit','match-batch']
+const clientOnly = read('manifest.txt')[0].includes('client_only=1')
+const engines = clientOnly ? ['match-aot','match-tokio','match-cpp'] : ['match-rill','match-limit','match-batch']
 assert.equal(trials.length, engines.length*rounds)
-const out = ['# Diagnostic call costs', '',
+const out = clientOnly ? ['# Client socket costs by server', '',
+  'Medians of '+rounds+' trials in µs per verified update. Only the generator uses call probes. Process totals cover all threads.','',
+  '| Server | k updates/s | Server CPU | Server kernel CPU | Client CPU | Client kernel CPU | Client send CPU | Client receive CPU |',
+  '|---|---:|---:|---:|---:|---:|---:|---:|'] : ['# Diagnostic call costs', '',
   'Median of '+rounds+' runs. Estimates are µs per verified update, summed across the indicated threads. Poll includes calls with and without a timeout. The acceptor and control threads are excluded.','',
   '| Mode | k updates/s | Server CPU, all threads | Server kernel CPU | Worker send CPU | Worker receive CPU | Worker poll CPU | Sender send CPU | Sender receive CPU |',
   '|---|---:|---:|---:|---:|---:|---:|---:|---:|']
-const wall = ['','## Elapsed time including waits','',
+const wall = clientOnly ? ['','## Client elapsed time including waits','',
+  '| Server | Send | Receive |','|---|---:|---:|'] : ['','## Elapsed time including waits','',
   '| Mode | Worker send | Worker receive | Worker poll | Sender send | Sender receive |',
   '|---|---:|---:|---:|---:|---:|']
 const raw = ['engine,run,scope,operation,samples,estimated_cpu_us_update,estimated_elapsed_us_update']
@@ -32,11 +37,16 @@ for (const engine of engines) {
   assert.deepEqual(runs.map(t=>+t.run),Array.from({length:rounds},(_,i)=>i+1))
   const costs = runs.map(t=>{
     assert.ok(+t.updates > 0 && +t.expired === 4 && +t.least > 0)
+    if (clientOnly) {
+      assert.ok(+t.workers===2 && +t.senders===2 && +t.window===32 && +t.refill===1 && +t.clients===4096)
+      assert.ok(t.completions==='fifo' && +t.read_probes===0 && t.ordering==='shuffle' && +t.idle_ms===3000)
+    }
     const data = calls.filter(x=>x.engine===engine && x.run===t.run &&
       (/^Rill \d+$/.test(x.thread) || /^Generator \d+$/.test(x.thread)))
-    assert.equal(new Set(data.map(x=>x.thread)).size,+t.workers + +t.senders)
+    assert.equal(new Set(data.map(x=>x.thread)).size,(clientOnly ? 0 : +t.workers) + +t.senders)
     const cost = (scope,op)=>{
       const selected = data.filter(x=>x.side===scope && x.operation.startsWith(op))
+      if (clientOnly) assert.equal(new Set(selected.map(s=>s.thread)).size,+t.senders)
       const n = selected.reduce((s,x)=>s+Number(x.samples),0)
       assert.ok(n>0)
       const estimate = field => selected.reduce((sum,x)=>{
@@ -49,6 +59,7 @@ for (const engine of engines) {
       raw.push([engine,t.run,scope,op,n,cpu,elapsed].join(','))
       return {cpu,elapsed}
     }
+    if (clientOnly) return [cost('client','Send'),cost('client','Receive')]
     return [cost('server','Send'),cost('server','Receive'),cost('server','Poll'),cost('client','Send'),cost('client','Receive')]
   })
   const median = values => {
@@ -57,7 +68,9 @@ for (const engine of engines) {
   }
   const cols = f => costs[0].map((_,i)=>median(costs.map(row=>row[i][f])))
   out.push('| '+[engine,median(runs.map(t=>t.updates_s/1000)),median(runs.map(t=>+t.cpu_us_update)),
-    median(runs.map(t=>(t.cpu_s-t.server_user_s)*1e6/t.updates)),...cols('cpu')].join(' | ')+' |')
+    median(runs.map(t=>(t.cpu_s-t.server_user_s)*1e6/t.updates)),
+    ...clientOnly ? [median(runs.map(t=>+t.client_us_update)),median(runs.map(t=>t.client_us_update-t.client_user_s*1e6/t.updates))] : [],
+    ...cols('cpu')].join(' | ')+' |')
   wall.push('| '+[engine,...cols('elapsed')].join(' | ')+' |')
 }
 writeFileSync(join(dir,'costs.csv'),raw.join('\n')+'\n')

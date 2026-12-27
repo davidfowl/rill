@@ -1,0 +1,10 @@
+studies=policies network rounds=4 peers=match-aot match-aot-small match-tokio match-cpp
+Linux 6.18.64 x86_64 GNU/Linux
+10.0.405
+rustc 1.90.0 (1159e78c4 2025-09-14)
+14.2.0
+6c1dcd68d8f18f083123d61a6c14efe1a061b18517d6fb80cca242e223e04054  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+pid 87691's current affinity list: 0-4
+400000 100000

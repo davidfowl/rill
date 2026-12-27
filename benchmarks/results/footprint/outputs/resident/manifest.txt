@@ -1,0 +1,9 @@
+rounds=3 peers=aot-reference aot aot-small
+Linux 6.18.64 x86_64 GNU/Linux
+10.0.405
+artifacts/peers/aot/RillAot 1931176
+artifacts/peers/aot-small/RillAot 1734408
+6d6a636d12d3baec6bf970e44e22b856e017db13a370d4b2dea84c103795ed22  artifacts/peers/aot/RillAot
+e7883c9d955311dd26e1c1e9baa94092e8aaaaa78298f834f87a0308c3386790  artifacts/peers/aot-small/RillAot
+6c1dcd68d8f18f083123d61a6c14efe1a061b18517d6fb80cca242e223e04054  artifacts/peers/librill_wire.so
+38043f44367c4fde13caca4314d87a609cd5bf12936d2cc48eb0137087a8e6c5  artifacts/peers/aot-reference/RillAot

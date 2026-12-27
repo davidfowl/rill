@@ -7,6 +7,8 @@ using Rill;
 using Lab;
 
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+if (args is ["allocations", "header"]) { Console.WriteLine(AllocationLab.Header); return; }
+if (args is ["allocations", var allocRun]) { AllocationLab.Run(int.Parse(allocRun)); return; }
 if (args is ["resident", "header"]) { Console.WriteLine(ResidentMemory.Header); return; }
 if (args is ["pressure", ..]) { RefreshLab.Pressure(args); return; }
 if (args is ["rio"]) { WindowsRioLab.Run(); return; }

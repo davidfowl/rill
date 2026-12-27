@@ -11,6 +11,7 @@ export RILL_GC=server
 app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
 rounds=${ROUNDS:-3}
 names=(aot aot-small match-aot match-aot-small match-tokio match-cpp)
+if [[ ${SAMPLE_ONLY:-0} == 1 ]]; then names=(aot aot-small); fi
 if [[ ${REFERENCE:-0} == 1 ]]; then names=(aot-reference "${names[@]}"); fi
 {
   echo "rounds=$rounds peers=${names[*]}"

@@ -57,6 +57,23 @@ With [two workers](../benchmarks/results/readiness/calls2/summary.md), the defau
 
 The baseline client's receive path consumed about 2.87 µs of CPU per update and 13.86 µs of elapsed time summed across senders. The difference includes waiting for the server. Operation costs include user code within the boundary, so do not add the process kernel column to them. Independent medians and sampling error prevent exact reconstruction of the total.
 
+## Does the client change send cost?
+
+Yes, even with the same server binary. The [reader experiment](../benchmarks/results/footprint/summary.md) changes just the client’s first read of the next FIFO reply. The baseline blocks. In the other trials it tries up to 8 or 64 Linux `recv(MSG_DONTWAIT)` calls before falling back to a blocking read. A short read always finishes through the normal path. All modes verify the sequence and total of every reply and observe four idle disconnects.
+
+| Server workers | Client probe limit | k updates/s | Server kernel µs/update | Worker send µs/update | Client cores | Voluntary client switches per 1,000 | Empty reads/update |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0 | 90.9 | 7.57 | 5.73 | 1.17 | 198 | 0 |
+| 1 | 64 | 132.3 | 5.82 | 4.50 | 1.47 | 123 | 12.64 |
+| 2 | 0 | 190.9 | 5.12 | 4.12 | 1.80 | 4 | 0 |
+| 2 | 64 | 220.8 | 4.68 | 3.72 | 1.91 | 1 | 0.12 |
+
+Three runs per setting used the separate call timing build with 4,096 sockets, 72 outstanding slots and two sender threads. Each measurement lasted six seconds after a two-second warm-up. The [one-worker calls](../benchmarks/results/footprint/wakes/calls.csv) and [two-worker calls](../benchmarks/results/footprint/wakes2/calls.csv) use the same per-thread clock correction as above.
+
+With one worker, client voluntary switches fell as server send costs fell. Changes to arrival spacing, ACK handling, CPU placement and the cost of waking readers can all contribute. A voluntary switch can occur for other reasons and a blocking read can return immediately. Use scheduler tracepoints and kernel stacks to separate those contributions. With two workers the throughput ranges overlap and the client already uses most of two CPUs. This experiment does not establish headroom at 300K/s. Keep the blocking client as the comparison control.
+
+[Reproduction commands](footprint.md#reproduce-on-linux) include the reader controls. Use separate, uninstrumented runs to compare throughput.
+
 ## Reproduce on Linux
 
 Install the [matched dependencies](native.md#reproduce), Node.js 24, taskset, procps, coreutils and strace. Use a host with adequate file descriptor limits. The [recorded CPU topology](../benchmarks/results/readiness/manifest.txt) has five visible CPUs and four CPUs of quota. Choose appropriate disjoint CPU lists for another machine. The extra client CPU still shares the quota.

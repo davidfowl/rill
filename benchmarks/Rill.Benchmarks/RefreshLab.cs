@@ -92,7 +92,7 @@ static class RefreshLab
             masks is not ("single" or "buffer") || rate < 0 || (rate != 0 && rate < clients))
             throw new ArgumentOutOfRangeException();
         bool managed = RuntimePeer.Controlled(engine);
-        if (!managed && engine is not ("cpp" or "tokio" or "aot" or "match-tokio" or "match-cpp" or "match-aot" or "match-aot-small" or "aot-small") &&
+        if (!managed && engine is not ("cpp" or "tokio" or "aot" or "match-tokio" or "match-cpp" or "match-aot" or "match-aot-small" or "aot-small" or "aot-reference") &&
             (timedIdle || engine is not ("libuv" or "kestrel" or "netty")))
             throw new ArgumentException(nameof(engine));
         using var client = Process.GetCurrentProcess();

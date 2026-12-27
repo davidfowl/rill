@@ -16,7 +16,8 @@ function csv(dir,file) {
       Number.isFinite(+fields[i]) ? +fields[i] : fields[i]]))
   })
 }
-const out = ['# WebSocket resident memory and client wakeups', '']
+const samples = process.argv[3] === 'samples'
+const out = [samples ? '# WebSocket output storage and sample allocations' : '# WebSocket resident memory and client wakeups', '']
 function table(title, columns) {
   out.push('## '+title, '', '| '+columns.join(' | ')+' |', '|---|'+'---:|'.repeat(columns.length-1))
 }
@@ -53,7 +54,46 @@ for (const deadline of [0,300000]) {
   }
   out.push('')
 }
-for (const workers of [1,2]) {
+if (samples) {
+  const trials = csv('.','pressure')
+  assert.deepEqual(peers,['aot-reference','aot','aot-small'])
+  assert.equal(trials.length,peers.length*count)
+  for (const t of trials) {
+    assert.ok(t.workers===2 && t.clients===4096 && t.expired===4 && t.least>0 && t.updates>=4092*t.least)
+    assert.ok(t.senders===2 && t.window===32 && t.refill===1 && t.ordering==='shuffle' && t.completions==='fifo')
+    assert.ok(t.idle_ms===3000 && t.rate===0 && t.masks==='buffer' && t.read_probes===0)
+    assert.ok(Math.abs(t.updates_s*t.seconds-t.updates)<0.001)
+  }
+  table('C# WebSocket sample with a three-second idle deadline',
+    ['Server','k updates/s','Range','p99 µs','Server µs/update','Kernel µs/update','Client µs/update','Client cores'])
+  for (const name of peers) {
+    const median = group(trials.filter(t=>t.engine===name),+count)
+    const k = t=>t.updates_s/1000
+    row(name,median(k,1),median(k,1,true),median(t=>t.p99_us,0),median(t=>t.cpu_us_update),
+      median(t=>1e6*(t.cpu_s-t.server_user_s)/t.updates),median(t=>t.client_us_update),median(t=>t.client_cores))
+  }
+  out.push('', 'Medians over '+count+' fresh processes per build. All data replies and four expirations verified per trial.', '')
+  const alloc = csv('.','allocations')
+  assert.equal(alloc.length,3*count)
+  table('JIT with Server GC and timed sample protocols',
+    ['Work','Verified operations','Total worker 0 bytes','Total worker 1 bytes','Positive control bytes per worker'])
+  for (const work of ['http','redis','ws']) {
+    const rows = alloc.filter(t=>t.work===work)
+    group(rows,+count)
+    const controls = []
+    for (const t of rows) {
+      assert.ok(t.clients===8 && t.workers===2 && t.rounds>0 && t.operations===t.clients*t.rounds*(work==='redis'?16:1))
+      assert.equal(t.written_B,t.operations*({http:1048660,redis:71,ws:18})[work])
+      assert.equal(t.read_B,t.operations*({http:41,redis:22,ws:22})[work])
+      assert.ok([t.worker0_B,t.worker1_B,t.control0_B,t.control1_B].every(b=>Number.isSafeInteger(b) && b>=0))
+      assert.ok(t.control0_B>=4096 && t.control1_B>=4096)
+      controls.push(t.control0_B,t.control1_B)
+    }
+    const total = key => rows.reduce((sum,t)=>sum+t[key],0)
+    row(work,total('operations'),total('worker0_B'),total('worker1_B'),Math.min(...controls)+'–'+Math.max(...controls))
+  }
+  out.push('', 'Totals across '+count+' trials per workload. Control allocations occurred before each measured window. Setup, the load generator, native memory and other threads are excluded.', '')
+} else for (const workers of [1,2]) {
   const dir = workers===1 ? 'wakes' : 'wakes2'
   const [,rounds,n] = /^rounds=(\d+) workers=(\d+) /.exec(read(dir,'manifest.txt')[0])
   assert.equal(+n,workers)
