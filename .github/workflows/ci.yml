@@ -77,7 +77,10 @@ jobs:
       - name: Validate archived receive and CPU placement records
         run: |
           dir=benchmarks/results/receive
-          for file in scripts/{build-event-peers,build-wire,receive-lab,compare-disjoint,compare-http-source,compare-handshake,compare-refresh,compare-allocations}.sh; do bash -n "$file"; done
+          for file in scripts/{build-event-peers,build-wire,receive-lab,compare-disjoint,compare-http-source,compare-handshake,compare-refresh,compare-allocations,profile-turns}.sh; do bash -n "$file"; done
+          node --check scripts/leaf-profile.mjs
+          gcc -std=gnu11 -Wall -Wextra -Werror -fsyntax-only benchmarks/peers/matched/sample.c
+          node scripts/leaf-report.mjs benchmarks/results/ws-turn/profile
           node scripts/receive-report.mjs "$dir/paired"
           node scripts/receive-report.mjs "$dir/shared"
           node scripts/disjoint-report.mjs "$dir/split"

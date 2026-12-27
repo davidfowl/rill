@@ -18,9 +18,11 @@
 
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "signal handler requires lock-free atomics");
 struct sample {
-    uint64_t ns;
-    uintptr_t pc;
+    _Atomic uint64_t ns;
+    _Atomic uintptr_t pc;
 };
+_Static_assert(ATOMIC_LONG_LOCK_FREE == 2 && ATOMIC_POINTER_LOCK_FREE == 2,
+               "signal handler requires lock-free sample storage");
 enum { capacity = 65536 };
 static struct sample records[capacity];
 static _Atomic unsigned count;
@@ -35,13 +37,15 @@ static void record(int signal_number, siginfo_t *info, void *ctx) {
     unsigned n = atomic_fetch_add_explicit(&count, 1, memory_order_relaxed);
     if (n < capacity && clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
 #if defined(__x86_64__)
-        records[n].pc = u->uc_mcontext.gregs[REG_RIP];
+        uintptr_t pc = u->uc_mcontext.gregs[REG_RIP];
 #elif defined(__aarch64__)
-        records[n].pc = u->uc_mcontext.pc;
+        uintptr_t pc = u->uc_mcontext.pc;
 #else
 #error Unsupported profiling architecture
 #endif
-        records[n].ns = (uint64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+        uint64_t ns = (uint64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+        atomic_store_explicit(&records[n].pc, pc, memory_order_relaxed);
+        atomic_store_explicit(&records[n].ns, ns, memory_order_release);
     }
     errno = saved;
 }
@@ -73,15 +77,17 @@ __attribute__((destructor)) static void end(void) {
     if (!n || n > capacity) abort();
     for (unsigned i = 0; i < n; ++i) {
         Dl_info details;
-        uintptr_t pc = records[i].pc;
-        if (!records[i].ns || !dladdr((void*)pc, &details)) {
-            fprintf(stderr, "PC %" PRIu64 " unknown 0 unknown\n", records[i].ns);
+        uint64_t ns = atomic_load_explicit(&records[i].ns, memory_order_acquire);
+        if (!ns) abort(); // Reject a partial record at shutdown.
+        uintptr_t pc = atomic_load_explicit(&records[i].pc, memory_order_relaxed);
+        if (!dladdr((void*)pc, &details)) {
+            fprintf(stderr, "PC %" PRIu64 " unknown 0 unknown\n", ns);
             continue;
         }
         const Elf64_Ehdr *elf = details.dli_fbase;
         uintptr_t offset = elf->e_type == ET_DYN ? pc - (uintptr_t)elf : pc;
         const char *slash = strrchr(details.dli_fname, '/');
-        fprintf(stderr, "PC %" PRIu64 " %s %" PRIxPTR " %s\n", records[i].ns,
+        fprintf(stderr, "PC %" PRIu64 " %s %" PRIxPTR " %s\n", ns,
                 slash ? slash + 1 : details.dli_fname, offset, details.dli_sname ? details.dli_sname : "unknown");
     }
 }

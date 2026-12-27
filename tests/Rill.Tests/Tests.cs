@@ -209,15 +209,29 @@ static class Tests
         Console.WriteLine("Stale readiness rejected across slot and page reuse");
     }
 
-    readonly record struct BurstState(Action OnBurst);
+    readonly record struct BurstState(Action OnBurst, Action? OnExpiry);
 
     readonly struct ByteReply : IProtocol<BurstState>
     {
         static readonly byte[] Ack = [1];
         public static void OnRead(ref ConnectionContext connection, ref BurstState state, ReadOnlySpan<byte> input)
         {
-            if (input[0] == 2) state.OnBurst();
+            bool burst = input[0] == 2;
+            if (burst) state.OnBurst();
             connection.Consume(1);
+            if (burst && state.OnExpiry != null)
+            {
+                connection.ScheduleAt(0, 77);
+                connection.Yield();
+                return;
+            }
+            connection.Write(Ack);
+        }
+
+        public static void OnTimer(ref ConnectionContext connection, ref BurstState state, int timerId)
+        {
+            Require(timerId == 77, "Unexpected burst deadline");
+            state.OnExpiry!();
             connection.Write(Ack);
         }
     }
@@ -289,11 +303,18 @@ static class Tests
     // acknowledges one byte per connection before and after the burst.
     static void TestReadyBurst()
     {
-        foreach (var (batch, finish) in new[] { (64, false), (8, false), (64, true) })
+        foreach (var (batch, finish, defer) in new[] { (64, false, false), (8, false, false), (64, true, false), (64, true, true) })
         {
             using var waiting = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
-            int received = 0, observed = 0;
+            int received = 0, observed = 0, expired = 0, beforeExpiry = 0;
+            long initialEvents = 0, firstBatch = 0;
+            // A yield puts the connection behind the entire returned batch.
+            // Its deadline must coalesce with that continuation.
+            Action? onExpiry = defer ? () =>
+            {
+                if (Interlocked.Increment(ref expired) == 1) Volatile.Write(ref beforeExpiry, received);
+            } : null;
             Action onBurst = () => throw new InvalidOperationException("Unexpected admission");
             using var server = new Server<ByteReply, BurstState>(new()
             {
@@ -301,19 +322,23 @@ static class Tests
                 IdleProbes = finish ? 16 : 4,
 #endif
                 Workers = 1, Policy = Scheduling.Balanced, PollBatch = batch, FinishReadyBatch = finish
-            }, createState: () => new(onBurst));
+            }, createState: () => new(onBurst, onExpiry));
             // A longer wait between epoll calls must not defer timer checks.
             // Arm from inside the first burst callback with more sockets ready.
+            var control = (IServerControl)server;
             onBurst = () =>
             {
                 if (++received == 1)
+                {
+                    firstBatch = control.Readiness.Events - initialEvents;
                     server.ScheduleAt(0, () => Volatile.Write(ref observed, received));
+                }
             };
-            var control = (IServerControl)server;
             var clients = new List<Peer>();
             try
             {
-                for (int i = 0; i < 96; i++)
+                int size = defer ? 24 : 96;
+                for (int i = 0; i < size; i++)
                 {
                     var client = new Peer(server.Port);
                     clients.Add(client);
@@ -327,17 +352,24 @@ static class Tests
                 });
                 Require(waiting.Wait(5000), "Worker did not pause");
                 var before = control.Readiness;
+                initialEvents = before.Events;
                 foreach (var client in clients) client.Send([2]);
                 release.Set();
                 foreach (var client in clients) client.Expect([1]);
                 Require(Volatile.Read(ref observed) == 1, "Worker timer was delayed by a readiness batch");
+                if (defer)
+                {
+                    Require(firstBatch > 1 && Volatile.Read(ref beforeExpiry) >= firstBatch,
+                        "Yield overtook a ready socket");
+                    Require(Volatile.Read(ref expired) == size, "Lost or duplicate burst deadline");
+                }
                 var after = control.Readiness;
                 long repeats = after.Repeats - before.Repeats;
                 Require(after.Events - before.Events == clients.Count + repeats, "Lost readiness");
                 Require(batch == 64 && !finish ? repeats > 0 : repeats == 0, "Unexpected repeated readiness");
                 foreach (var client in clients) { client.Send([1]); client.Expect([1]); }
                 Require(server.Failure == null && server.Stats.Faults == 0, "Burst corrupted worker state");
-                Console.WriteLine($"LT burst batch={batch} finish={finish} repeats={repeats}");
+                Console.WriteLine($"LT burst batch={batch} finish={finish} defer={defer} repeats={repeats}");
             }
             finally
             {

@@ -43,4 +43,5 @@ jobs:
             artifacts/turns/manifest.txt
             artifacts/turns/pressure.csv
             artifacts/turns/leaves.csv
+            artifacts/turns/summary.md
           if-no-files-found: warn

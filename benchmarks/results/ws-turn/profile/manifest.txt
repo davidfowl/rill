@@ -1,0 +1,18 @@
+revision=08d4f602a7bd6f58a9154e0beb15f55a9f756020 mode=diagnostic cpu=ITIMER_VIRTUAL cpus=0,1,2,3 policy=SCHED_BATCH warm=3 seconds=8 periods_us=1379,2131
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Vendor ID:                               ARM
+Model name:                              Neoverse-N2
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+10.0.405
+13.3.0
+3.9.1
+a93af78e1eb67d42ded3a37327bed86bf43a60ed6a60b20c84a168cc05b3c073  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+3d239a47db1bc76c868588abd396b847d56bcf7f111220cec5f027f2b25f57b4  cpp-matched
+20433b498dca699a3ae3014751dc3b4f6cf817f1a2a81e08c620c543b03624c3  librill_wire.so
+da3afdbde5ce76f76a7206e780f03667d0f18dbb0afbb24ea17aa6aed504f1df  aot-speed/RillAot

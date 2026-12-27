@@ -25,6 +25,7 @@ dotnet publish benchmarks/peers/RillAot -c Release -r "$rid" -m:1 \
   --artifacts-path "$stage/build" -o "$dir/aot-speed"
 cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:4])))')}
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]] || exit 1
+[[ $(tr ',' '\n' <<< "$cpus" | sort -u | wc -l) == 4 ]] || exit 1
 export RILL_GC=server RILL_GC_REPORT=1 RILL_AOT_FINISH_BATCH=1
 export RILL_WS_IDLE_MS=3000 RILL_WS_ORDER=paired RILL_WS_COMPLETIONS=fifo
 export RILL_SERVER_CPUS=$cpus RILL_WS_WORKER_CPUS=$cpus RILL_WS_SENDER_CPUS=$cpus
@@ -65,3 +66,5 @@ for run in 1 2; do
   done
 done
 cat "$out/leaves.csv"
+node scripts/leaf-report.mjs "$out"
+cat "$out/summary.md"
