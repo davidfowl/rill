@@ -8,14 +8,15 @@ const read = file => readFileSync(join(root,file),'utf8').trim().split('\n')
 const manifest = read('manifest.txt')
 const first = manifest[0]
 const policy = manifest.find(line=>line.startsWith('policy='))?.slice(7) ?? 'inherited'
-const study = / (timers|codegen|optimized|single|slots|arrivals|storage|lean|dispatch)=1 /.exec(first)?.[1]
+const study = / (timers|codegen|optimized|single|slots|arrivals|storage|lean|dispatch|dispatch-paced)=1 /.exec(first)?.[1]
   ?? (first.includes(' cpus=') ? 'shards' : 'idle')
 const arrivals = study==='arrivals'
 const lean = study==='lean'
-const single = lean || arrivals || study==='single'
+const dispatchPaced = study==='dispatch-paced'
+const single = dispatchPaced || lean || arrivals || study==='single'
 const slots = study==='slots'
-const dispatch = study==='dispatch'
-const configurations=['default','home','finish','both','tokio','cpp']
+const dispatch = study==='dispatch' || dispatchPaced
+const configurations=dispatchPaced ? ['default','finish','tokio','cpp'] : ['default','home','finish','both','tokio','cpp']
 const storage = study==='storage'
 const shards = ['shards','timers','codegen','optimized'].includes(study)
 const hosts = ['aot-speed-base','aot-speed','aot-speed-reuse']
@@ -29,6 +30,8 @@ const [title,description,groups,window] = {
     'One listener, four worker and sender pairs, 16 outstanding slots per sender. All builds use speed optimization and wheel timers. The original startup is aot-speed-base. The other two use a lighter startup callback. Only aot-speed-reuse shares drained reply arrays. Launch policy is '+policy+'.',3,16],
   arrivals: ['Fixed and pooled WebSocket arrival schedules',
     'One listener, four worker and sender pairs, 16 outstanding slots per sender, one shared parser. Each sender cycles through its own sockets. Fixed assigns every fourth arrival to the same sender. Pooled assigns each arrival to the next available sender. Launch policy is '+policy+'.',6,16],
+  'dispatch-paced': ['WebSocket polling at 300K scheduled arrivals per second',
+    'Four pinned sender and worker pairs, one listener and the same compiled protocol. Each sender keeps up to 16 outstanding requests. Both Rill rows use the same speed-optimized Native AOT build with wheel timers and reuse of drained replies. Finish allows one turn per event before checking epoll again, with a minimum of eight turns. Launch policy is '+policy+'.',4,16],
   dispatch: ['WebSocket event loop and connection placement',
     'Four pinned sender and worker pairs, 16 outstanding slots per sender. All servers use one listener and the same compiled protocol. The four Rill variants share one speed-optimized Native AOT executable with reply reuse and wheel timers. Home groups slots by worker. Finish gives the returned level-triggered batch a turn before polling again. Launch policy is '+policy+'.',6,16],
   slots: ['Connection slot placement',
@@ -65,12 +68,12 @@ const rows = lines.map(line=>{
   if (study==='codegen') assert.equal(t.engine,'match-aot-wheel')
   if (storage) assert.ok(t.engine==='match-aot-speed-wheel' && hosts.includes(t.profile))
   if (dispatch) {
-    assert.ok(configurations.includes(t.profile) && t.rate===0 && t.window===16)
+    assert.ok(configurations.includes(t.profile) && t.rate===(dispatchPaced ? 300000 : 0) && t.window===16)
     assert.equal(t.engine,['tokio','cpp'].includes(t.profile) ? 'match-'+t.profile : 'match-aot-speed-wheel')
   }
   if (slots) assert.ok(t.engine==='match-aot-wheel' && [0,1].includes(t.grouped))
   if (single) {
-    assert.equal(t.engine,t.profile===(lean ? 'aot-speed-reuse' : 'aot-speed') ? 'match-aot-speed-wheel' : 'match-'+t.profile)
+    if (!dispatchPaced) assert.equal(t.engine,t.profile===(lean ? 'aot-speed-reuse' : 'aot-speed') ? 'match-aot-speed-wheel' : 'match-'+t.profile)
     assert.ok(t.window===16 && !t.layout && t.ordering==='paired')
     if (t.rate) {
       const a=t.late_dispatch_s, b=t.late_after_dispatch_s
@@ -177,23 +180,25 @@ if (arrivals) {
 } else if (dispatch) {
   const [head,...data]=read('lifetime.csv')
   assert.equal(head,'profile,run,finish,turns,polls,events,repeats')
-  assert.equal(data.length,4*rounds)
+  const measured=configurations.slice(0,-2)
+  assert.equal(data.length,measured.length*rounds)
   const counters=new Map()
   for (const line of data) {
     const [name,run,finish,turns,polls,events,repeats]=line.split(',')
-    assert.ok(configurations.slice(0,4).includes(name))
+    assert.ok(measured.includes(name))
     assert.equal(+finish,Number(['finish','both'].includes(name)))
     assert.ok([turns,polls,events,repeats].every(n=>Number.isSafeInteger(+n) && +n>=0))
     assert.ok(+turns>0 && +polls>0 && +events>0 && +events>=+repeats)
     counters.set(name+'-'+run,{turns:+turns,polls:+polls,events:+events,repeats:+repeats})
   }
-  assert.equal(counters.size,4*rounds)
-  for (const name of configurations) summarize(name,t=>t.profile===name)
+  assert.equal(counters.size,measured.length*rounds)
+  if (dispatchPaced) out.splice(out.indexOf('## Saturation')-1)
+  for (const name of configurations) summarize(name,t=>t.profile===name,dispatchPaced ? 300000 : 0)
   out.push('','## Rill readiness counters over the whole process lifetime','',
-    'The counters include admission, warm-up, verification and shutdown. Timed throughput above excludes those phases. Repeats count readiness notifications that found the connection already queued.','',
+    'The counters include admission, warm-up, verification and shutdown. Timed results exclude those phases. Repeats count readiness notifications that found the connection already queued.','',
     '| Configuration | Turns | Polls per 1,000 turns | Events per poll | Repeats | Repeats / events |',
     '|---|---:|---:|---:|---:|---:|')
-  for (const name of configurations.slice(0,4)) {
+  for (const name of measured) {
     const group=rows.filter(t=>t.profile===name).map(t=>{
       const c=counters.get(name+'-'+t.run)
       assert.ok(c && c.turns>=t.updates)

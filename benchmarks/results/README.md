@@ -4,6 +4,7 @@ All runs used TCP loopback on Linux x64. Compare like trials within a study. The
 
 | Study | Data | How to repeat |
 |---|---|---|
+| WebSocket epoll interval and slot placement | [Saturation](locality/dispatch/summary.md) · [Fixed arrivals](locality/dispatch-paced/summary.md) · [Lifetime counters](locality/dispatch/lifetime.csv) | [Poll interval study](../../docs/dispatch.md) |
 | WebSocket dispatch delays and client CPU | [Full comparison](senders/summary.md) · [Thread timings](senders/phases.csv) · [Pilots](senders/pilots/README.md) | [Arrival groups and Linux scheduling](../../docs/senders.md) |
 | HTTP and Redis with four pinned workers | [Throughput, CPU, latency, RSS and fairness](network/paired/summary.md) · [All trials](network/paired/network.csv) · [Pilot](network/pilot/network.csv) | [Worker and client placement](../../docs/network-placement.md) |
 | WebSocket startup and drained reply reuse | [Controlled builds](locality/storage/summary.md) · [Optimized peers](locality/lean/summary.md) | [Storage and performance](../../docs/single-process.md#startup-and-reply-buffer-reuse) |

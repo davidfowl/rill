@@ -6,6 +6,8 @@ Rill sustained **360K verified updates/s** at saturation on a Linux loopback hos
 
 The [client timing study](senders.md) isolates how much CPU goes into waiting for the next arrival. It also measures how long workers wait for CPU time after becoming runnable.
 
+The [readiness experiment](dispatch.md) measures how the time between epoll calls and the layout of connection slots interact under saturation.
+
 ## Controlling socket ownership
 
 The [earlier deployment](locality.md#optimized-comparison-with-sixteen-slots-per-sender) used four independent server processes. Here a single listener assigns accepted sockets round-robin to four event loops. Each server runs the same [compiled WebSocket implementation](../benchmarks/peers/matched/wire.c). All three use TCP_NODELAY, a per-connection 160-byte reply array and a three-second deadline refreshed on complete frames. Each has its own I/O loop, buffer ownership and timer index.

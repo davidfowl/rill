@@ -100,9 +100,9 @@ Rill used Balanced scheduling and Server GC. HTTP used ordinary writes with a 2 
 
 With [four pinned workers and local clients](docs/network-placement.md), Rill delivered **81.59 Gbit/s for HTTP and 6.50M GET/s for Redis** under normal Linux scheduling. All six trials exceeded 80 Gbit/s or 4M GET/s respectively. C++ led HTTP under that policy. The three Redis medians were within 1% of one another. Linux batch scheduling increased Rill’s HTTP rate to 86.91 Gbit/s but the slowest client completed only 55.5% as many downloads as the fastest.
 
-A [four-worker Linux experiment](docs/single-process.md) gave every server one listener and assigned each connection to a fixed worker. Rill reached **360K verified WebSocket updates/s** at saturation, Tokio 354K and C++ 392K. The ranges overlap. At 300K scheduled arrivals/s Rill’s median p99 was 311 µs from dispatch and 45.2 ms from the scheduled arrival. The client and server shared CPUs, and dispatch delay dominated the tail.
+In a [six-round Linux saturation test](docs/dispatch.md), four workers with `FinishReadyBatch = true` and reply reuse delivered **378.2K verified WebSocket updates/s** at 4.23 µs server CPU per update. The default poll interval delivered 371.4K, Tokio 355.2K and C++ epoll 381.6K. The ranges overlap. The client and server shared CPUs under Linux batch scheduling. [Earlier rotations](docs/single-process.md) include a run where Rill trailed both peers.
 
-In the [follow-up with reply reuse](docs/single-process.md#startup-and-reply-buffer-reuse), the four-worker Rill build used **6.98 MiB** with 4,096 idle deadlines. In a fresh rotation it reached 313K updates/s at 5.32 µs of server CPU per update, behind both peers on median throughput. The smaller footprint repeated. The CPU result varied between rotations.
+Latency depends on where the clock starts. At 300K scheduled arrivals/s the [client experiment](docs/senders.md) measured 151 µs p99 from dispatch and 18.35 ms from scheduled arrival with a sleeping, grouped sender and the default poll interval. The [fixed arrival comparison](docs/dispatch.md#fixed-arrivals) checks both intervals for each server.
 
 ### Memory
 
@@ -118,7 +118,7 @@ Median server process RSS for the same three implementations, including shared l
 
 [Active RSS](benchmarks/results/footprint/speed/summary.md#server-memory-under-load) was sampled at the end of each of the four throughput trials. The [idle sweep](benchmarks/results/footprint/summary.md) used three fresh processes per setting, five-minute deadlines when enabled and no forced collection. The matched WebSocket application reserves a 160-byte output buffer per connection in each runtime.
 
-In a [separate Rill experiment](docs/footprint.md#reusing-output-in-the-shared-protocol), reusing drained buffers reduced RSS from **7.51 to 6.67 MiB** with 4,096 idle connections and a deadline on each. The table above keeps the same buffer policy across all three servers.
+The [four-worker host with reply reuse](docs/single-process.md#startup-and-reply-buffer-reuse) used **6.98 MiB** with 4,096 idle sessions and one deadline each. In a [separate Rill experiment](docs/footprint.md#reusing-output-in-the-shared-protocol), reusing drained buffers reduced RSS from **7.51 to 6.67 MiB** with 4,096 idle connections and a deadline on each. The table above keeps the same buffer policy across all three servers.
 
 ### C# sample measurements
 

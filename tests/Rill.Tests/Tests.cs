@@ -209,11 +209,14 @@ static class Tests
         Console.WriteLine("Stale readiness rejected across slot and page reuse");
     }
 
-    readonly struct ByteReply : IProtocol<byte>
+    readonly record struct BurstState(Action OnBurst);
+
+    readonly struct ByteReply : IProtocol<BurstState>
     {
         static readonly byte[] Ack = [1];
-        public static void OnRead(ref ConnectionContext connection, ref byte state, ReadOnlySpan<byte> input)
+        public static void OnRead(ref ConnectionContext connection, ref BurstState state, ReadOnlySpan<byte> input)
         {
+            if (input[0] == 2) state.OnBurst();
             connection.Consume(1);
             connection.Write(Ack);
         }
@@ -290,13 +293,22 @@ static class Tests
         {
             using var waiting = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
-            using var server = new Server<ByteReply, byte>(new()
+            int received = 0, observed = 0;
+            Action onBurst = () => throw new InvalidOperationException("Unexpected admission");
+            using var server = new Server<ByteReply, BurstState>(new()
             {
 #if RILL_IDLE_PROBES
                 IdleProbes = finish ? 16 : 4,
 #endif
-                Workers = 1, PollBatch = batch, FinishReadyBatch = finish
-            });
+                Workers = 1, Policy = Scheduling.Balanced, PollBatch = batch, FinishReadyBatch = finish
+            }, createState: () => new(onBurst));
+            // A longer wait between epoll calls must not defer timer checks.
+            // Arm from inside the first burst callback with more sockets ready.
+            onBurst = () =>
+            {
+                if (++received == 1)
+                    server.ScheduleAt(0, () => Volatile.Write(ref observed, received));
+            };
             var control = (IServerControl)server;
             var clients = new List<Peer>();
             try
@@ -315,9 +327,10 @@ static class Tests
                 });
                 Require(waiting.Wait(5000), "Worker did not pause");
                 var before = control.Readiness;
-                foreach (var client in clients) client.Send([1]);
+                foreach (var client in clients) client.Send([2]);
                 release.Set();
                 foreach (var client in clients) client.Expect([1]);
+                Require(Volatile.Read(ref observed) == 1, "Worker timer was delayed by a readiness batch");
                 var after = control.Readiness;
                 long repeats = after.Repeats - before.Repeats;
                 Require(after.Events - before.Events == clients.Count + repeats, "Lost readiness");

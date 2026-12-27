@@ -12,8 +12,9 @@ case "$study" in
   lean)     modes=(unpaced fixed); profiles=(aot-speed-reuse tokio cpp) ;;
   arrivals) modes=(fixed pooled) ;;
   slots)    modes=(0 1); profiles=(aot-slots); rounds=${ROUNDS:-4} ;;
-  dispatch) modes=(unpaced); profiles=(default home finish both tokio cpp); rounds=${ROUNDS:-6} ;;
-  *) echo "Expected single, arrivals, slots, dispatch or lean" >&2; exit 1 ;;
+  dispatch) modes=(unpaced); profiles=(default home finish both tokio cpp); order=(0 1 5 2 4 3); rounds=${ROUNDS:-6} ;;
+  dispatch-paced) modes=(fixed); profiles=(default finish tokio cpp); order=(0 1 3 2); rounds=${ROUNDS:-4} ;;
+  *) echo "Expected single, arrivals, slots, dispatch, dispatch-paced or lean" >&2; exit 1 ;;
 esac
 mkdir -p "$out"
 if [[ -e $out/manifest.txt ]]; then out=$(mktemp -d "$out/run.XXXXXXXX"); fi
@@ -33,9 +34,9 @@ if [[ $study == slots ]]; then
   mkdir -p "$cwd/artifacts/peers"
   ln -s "$PWD/artifacts/peers/aot-slots" "$cwd/artifacts/peers/aot"
   ln -s "$PWD/artifacts/peers/librill_wire.so" "$cwd/artifacts/peers/librill_wire.so"
-elif [[ $study == dispatch || $study == lean ]]; then
+elif [[ $study == dispatch* || $study == lean ]]; then
   variant=aot-speed-reuse
-  if [[ $study == dispatch ]]; then
+  if [[ $study == dispatch* ]]; then
     variant=aot-dispatch
     echo 'profile,run,finish,turns,polls,events,repeats' > "$out/lifetime.csv"
   fi
@@ -66,18 +67,17 @@ for ((r=1;r<=rounds;r++)); do
     mode=${modes[(r+j-1)%${#modes[@]}]}
     for ((i=0;i<${#profiles[@]};i++)); do
       profile=${profiles[(r+i+j-1)%${#profiles[@]}]}
-      if [[ $study == dispatch ]]; then
-        # Balanced six-row order. Each profile precedes every other one
-        # exactly once within a complete six-round rotation.
-        order=(0 1 5 2 4 3)
-        profile=${profiles[(r-1+order[i])%6]}
+      if [[ $study == dispatch* ]]; then
+        # Each profile precedes every other one exactly once within
+        # rounds over one complete rotation.
+        profile=${profiles[(r-1+order[i])%${#profiles[@]}]}
       fi
       label=$profile
       engine=match-$profile
       dir=$cwd
       if [[ $profile == aot-speed || $profile == aot-speed-reuse ]]; then engine=match-aot-speed-wheel; fi
       if [[ $profile == aot-speed-reuse ]]; then dir=$lean; fi
-      if [[ $study == dispatch ]]; then
+      if [[ $study == dispatch* ]]; then
         unset RILL_AOT_FINISH_BATCH RILL_GROUP_SLOTS
         if [[ $profile != tokio && $profile != cpp ]]; then
           dir=$lean

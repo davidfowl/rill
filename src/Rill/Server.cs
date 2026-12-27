@@ -9,7 +9,6 @@ public sealed record Options
 #if RILL_IDLE_PROBES
     internal int IdleProbes { get; init; }
 #endif
-    internal bool FinishReadyBatch { get; init; }
     internal bool PreciseTimers { get; init; } = true;
     public int Port { get; init; }
     public bool UseIoUring { get; init; }
@@ -21,6 +20,12 @@ public sealed record Options
     public int Quantum { get; init; } = 65536;
     public TimerIndex ConnectionTimers { get; init; } = TimerIndex.Heap;
     public Scheduling Policy { get; init; } = Scheduling.Balanced;
+
+    /// <summary>On Linux Balanced level-triggered epoll, allow one turn per returned
+    /// event before polling again, with a minimum interval of eight turns. An empty
+    /// queue still polls immediately. Timers are checked every turn. Defaults to
+    /// false (eight turns). Other pollers and scheduling policies ignore this hint.</summary>
+    public bool FinishReadyBatch { get; init; }
 }
 
 public readonly record struct Statistics(long Accepted, long Rejected, int Active, long Faults,

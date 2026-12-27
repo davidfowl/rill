@@ -14,6 +14,23 @@ The design question is **who remembers unfinished work when a worker yields?** T
 
 Rill uses level-triggered epoll for Linux Balanced by default. Steal and the other policies retain one-shot registrations. For all three Balanced variants, the listener is one-shot. Balanced allows up to 64 input handler calls per turn, up to 256 KiB of reads plus writes at low depth, 64 KiB at depth eight or above, and checks for new readiness every eight turns or on an empty queue. The byte limits assume the default quantum. [Measured results and reproduction](benchmarks.md).
 
+## When to poll again
+
+On Linux, a large level-triggered batch can report the same socket several times before the socket reaches the front of the queue. Rill suppresses duplicate queue entries. Receiving and checking each duplicate still costs CPU. For workloads with many ready sockets and short turns, try the following setting.
+
+```csharp
+var options = new Options
+{
+    Workers = 4,
+    Policy = Scheduling.Balanced,
+    FinishReadyBatch = true
+};
+```
+
+After a poll returns *n* events, the worker allows up to `Math.Max(8, n)` turns before checking for new readiness again. A batch holds at most 64 events. The queue stays FIFO. A turn can yield, block on output or need more input. The interval gives the queue more time to advance without requiring a complete frame or response from every socket. An empty queue polls immediately. Timer and admission checks still occur between turns.
+
+The default remains eight turns. A longer interval can delay discovery of a new socket event while other work runs, especially with large writes or expensive callbacks. The hint applies only to Balanced level-triggered epoll. Windows, macOS and one-shot or edge-triggered pollers keep their existing intervals. See the [scheduler experiment](dispatch.md) and [96-socket test](../tests/Rill.Tests/Tests.cs).
+
 ## Behaviors checked against other implementations
 
 ### A partial read can use up the only edge
