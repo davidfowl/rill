@@ -1,8 +1,6 @@
 name: Matched transport comparison
 
 on:
-  push:
-    branches: [perf/ws-arrival-sweep]
   workflow_dispatch:
     inputs:
       runner:
@@ -23,15 +21,11 @@ permissions:
 
 jobs:
   matched:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest","ubuntu-24.04-arm"]' || format('["{0}"]', inputs.runner)) }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     env:
-      LAYOUT: ${{ inputs.layout || 'isolated' }}
-      MATCH_HANDSHAKE: ${{ inputs.handshake || 'nettle' }}
+      LAYOUT: ${{ inputs.layout }}
+      MATCH_HANDSHAKE: ${{ inputs.handshake }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -65,7 +59,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: receive-${{ matrix.runner }}
+          name: receive
           path: |
             artifacts/receive/*
             artifacts/write-range/*

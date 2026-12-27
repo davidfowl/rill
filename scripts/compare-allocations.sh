@@ -2,6 +2,17 @@
 # Linux Native AOT. Match the optimized reply policy and timer settings.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+case ${1:-standard} in
+  standard) protocols=(sample matched) ;;
+  workloads)
+    # In this probe both ends of the 4,096 connections live in one process.
+    if [[ $(ulimit -n) != unlimited ]] && (( $(ulimit -n) < 8400 )); then
+      echo 'Workload counts need at least 8,400 available descriptors' >&2
+      exit 1
+    fi
+    protocols=(workloads) ;;
+  *) echo "Expected standard or workloads" >&2; exit 1 ;;
+esac
 out=artifacts/worker-allocations
 if [[ -e $out ]]; then out=$(mktemp -d artifacts/worker-allocations.XXXXXXXX); fi
 mkdir -p "$out"
@@ -28,9 +39,9 @@ export RILL_API=inline-timed RILL_IDLE_MS=3000 LD_LIBRARY_PATH=$PWD/artifacts/pe
 } | tee "$out/manifest.txt"
 echo "protocol,$("$exe" header)" | tee "$out/allocations.csv"
 for r in 1 2 3; do
-  for protocol in sample matched; do
+  for protocol in "${protocols[@]}"; do
     "$exe" "$protocol" "$r" | sed "s/^/$protocol,/" | tee -a "$out/allocations.csv"
   done
 done
 # Keep nonzero readings and fail only after collecting every valid interval.
-awk -F, 'NR==1 {next} NF!=13 || $10!=0 || $11!=0 || $12<4096 || $13<4096 {bad=1} END {exit (NR!=19 || bad)}' "$out/allocations.csv"
+awk -F, -v n="$((1+9*${#protocols[@]}))" 'NR==1 {next} NF!=13 || $10!=0 || $11!=0 || $12<4096 || $13<4096 {bad=1} END {exit (NR!=n || bad)}' "$out/allocations.csv"

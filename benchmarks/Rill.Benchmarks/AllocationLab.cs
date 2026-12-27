@@ -17,7 +17,7 @@ static class AllocationLab
         Measure<WebSocketProtocol, RealtimeState>("ws", run, 8192);
     }
 
-    internal static void RunMatched(int run)
+    internal static void RunMatched(int run, bool workloadCounts = false)
     {
         if (run < 1 || !GCSettings.IsServerGC || Environment.GetEnvironmentVariable("RILL_IDLE_MS") != "3000")
             throw new ArgumentException("Expected Server GC, a 3000 ms idle deadline and a positive run number");
@@ -31,15 +31,19 @@ static class AllocationLab
         // MatchedProtocol selects one fixture at a time. Dispose each
         // server and join its workers before switching workloads.
         Measure("http", run, 128, MatchedProtocol.Start("http", options));
-        Measure("redis", run, 4096, MatchedProtocol.Start("redis", options));
-        Measure("ws", run, 8192, MatchedProtocol.Start("ws", options));
+        int redis = workloadCounts ? 24 : 8;
+        int sockets = workloadCounts ? 4096 : 8;
+        Measure("redis", run, 4096, MatchedProtocol.Start("redis", options with { MaxConnections = redis }), redis);
+        // Keep every socket active for the allocation interval. Expiry and
+        // teardown are measured separately in the transport comparison.
+        Measure("ws", run, workloadCounts ? 128 : 8192,
+            MatchedProtocol.Start("ws", options with { MaxConnections = sockets }), sockets);
     }
 
     static void Measure<TProtocol, TState>(string work, int run, int rounds,
-        Server<TProtocol, TState>? instance = null)
+        Server<TProtocol, TState>? instance = null, int count = 8)
         where TProtocol : struct, IProtocol<TState> where TState : struct
     {
-        const int count = 8;
         using var server = instance ?? new Server<TProtocol, TState>(new() { Workers = 2, MaxConnections = count });
         var peers = new List<Peer>(count);
         var requests = new (byte[] Request, byte[] Reply)[count];
