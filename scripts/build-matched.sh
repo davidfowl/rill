@@ -19,3 +19,4 @@ cargo rustc --locked --release --manifest-path benchmarks/peers/tokio/Cargo.toml
 dotnet build Rill.slnx -c Release -m:1 -p:UseSharedCompilation=false
 dotnet benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll fixtures "$out"
 sha256sum "$out/librill_wire.so"
+if [[ ${MATCH_SHARED:-0} == 1 ]]; then bash scripts/build-event-peers.sh matched; fi

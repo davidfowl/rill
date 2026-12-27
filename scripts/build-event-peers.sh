@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Linux x64 Netty and libuv controls. Build the shared parser first for matched mode.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+src=benchmarks/peers
+out=artifacts/peers
+mkdir -p "$out/netty"
+version=4.1.127.Final
+base=https://repo.maven.apache.org/maven2/io/netty
+cp_entries=()
+while read -r digest jar; do
+  module=${jar%-$version*}
+  path="$out/netty/$jar"
+  if [[ ! -f "$path" ]]; then
+    curl --fail --silent --show-error --location "$base/$module/$version/$jar" --output "$path"
+  fi
+  echo "$digest  $path" | sha256sum --check -
+  cp_entries+=("$path")
+done < "$src/netty/SHA256SUMS"
+compiler=(javac --release 21)
+if [[ -n ${ECJ_JAR:-} ]]; then compiler=(java -jar "$ECJ_JAR" -21 -proc:none); fi
+classpath=$(IFS=:; echo "${cp_entries[*]}")
+if [[ -n ${UV_SOURCE:-} ]]; then
+  uv=(-I"$UV_SOURCE/include" "$UV_SOURCE/libuv.a" -lpthread -ldl -lrt -lm)
+else
+  read -ra uv <<< "$(pkg-config --cflags --libs libuv)"
+fi
+
+case $1 in
+  plain)
+    "${compiler[@]}" -cp "$classpath" -d "$out/netty" "$src/netty/NettyPeer.java"
+    cc -O3 -Wall -Wextra "$src/libuv/peer.c" "${uv[@]}" -lcrypto -o "$out/uv-peer"
+    ;;
+  matched)
+    jdk=${JNI_HOME:-${JAVA_HOME:-}}
+    if [[ -z $jdk ]]; then jdk=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")"); fi
+    "${compiler[@]}" -cp "$classpath" -d "$out/netty" "$src/netty/MatchedPeer.java"
+    cc -O3 -std=gnu11 -Wall -Wextra -Werror -fPIC -shared -I"$jdk/include" -I"$jdk/include/linux" \
+      "$src/netty/wire_jni.c" -L"$out" -lrill_wire -o "$out/libnetty_wire.so"
+    cc -O3 -std=gnu11 -Wall -Wextra -Werror -DMATCHED "$src/libuv/peer.c" "${uv[@]}" \
+      -L"$out" -lrill_wire -o "$out/uv-matched"
+    ;;
+  *) exit 2 ;;
+esac

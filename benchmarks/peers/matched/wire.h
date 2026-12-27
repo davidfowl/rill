@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 
-// One benchmark-only ABI for all three servers. No ownership transfers.
+// One benchmark-only ABI for the matched servers. No ownership transfers.
 enum { WIRE_HTTP, WIRE_REDIS, WIRE_WS };
 enum { WIRE_INVALID = 1, WIRE_FILE = 2, WIRE_RESET = 4, WIRE_CLOSE = 8 };
 typedef struct {

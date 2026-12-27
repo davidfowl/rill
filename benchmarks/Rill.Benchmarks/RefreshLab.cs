@@ -165,7 +165,7 @@ static class RefreshLab
         if (ThreadPlacement.Read("RILL_WS_WORKER_CPUS", workers) != null &&
             (shards || !engine.StartsWith("match-", StringComparison.Ordinal)))
             throw new ArgumentException("Worker pinning requires one matched WebSocket server");
-        if (!managed && engine is not ("cpp" or "tokio" or "aot" or "match-tokio" or "match-cpp" or "match-aot" or "match-aot-wheel" or "match-aot-speed-wheel" or "match-aot-small" or "match-aot-reuse" or "aot-small" or "aot-reference") &&
+        if (!managed && !RuntimePeer.SharedOnly(engine) && engine is not ("cpp" or "tokio" or "aot" or "match-tokio" or "match-cpp" or "match-aot" or "match-aot-wheel" or "match-aot-speed-wheel" or "match-aot-small" or "match-aot-reuse" or "aot-small" or "aot-reference") &&
             (timedIdle || engine is not ("libuv" or "kestrel" or "netty")))
             throw new ArgumentException(nameof(engine));
         var replicas = shards ? ThreadPlacement.Read("RILL_WS_REPLICA_CPUS", workers) : null;

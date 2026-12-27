@@ -24,6 +24,8 @@ sealed class RuntimePeer : IEndpoint, IDisposable
         "heap" or "wheel" or "match-rill" or "match-wheel" or "match-edge" or "match-oneshot" or "match-steal" or "match-adaptive"
         or "match-limit" or "match-batch";
 
+    internal static bool SharedOnly(string name) => name is "match-netty" or "match-kestrel" or "match-libuv";
+
     internal RuntimePeer(string name, string work, int workers, int idleMs = 0, int limit = 4096, int? cpu = null)
     {
         bool matched = name.StartsWith("match-", StringComparison.Ordinal);
@@ -39,8 +41,12 @@ sealed class RuntimePeer : IEndpoint, IDisposable
         if (matched)
         {
             if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+            if (SharedOnly(name) && (Environment.GetEnvironmentVariable("RILL_WS_WORKER_CPUS") != null ||
+                Environment.GetEnvironmentVariable("RILL_NET_CPUS") != null || cpu.HasValue))
+                throw new ArgumentException("This peer requires a shared CPU mask without thread pinning");
             name = name switch
             {
+                _ when SharedOnly(name) => name[6..],
                 "match-wheel" or "match-tokio" or "match-cpp" or "match-aot" or "match-aot-small" or "match-aot-reuse" => name[6..],
                 "match-aot-wheel" => "aot",
                 "match-aot-speed-wheel" => "aot-speed",
@@ -54,12 +60,17 @@ sealed class RuntimePeer : IEndpoint, IDisposable
             "bulk" or "shared" or "shared-bulk" when work == "http" =>
                 ["dotnet", typeof(RuntimePeer).Assembly.Location, "serve", work, "Balanced", workers.ToString(),
                     "0", name == "shared" ? "65536" : "524288"],
+            "kestrel" when matched => ["dotnet", "benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll", work,
+                workers.ToString(), Assets, idleMs.ToString()],
             "kestrel" => ["dotnet", "benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll", work, workers.ToString()],
             "tokio" => [Assets + "/rust/release/" + (matched ? "tokio-matched" : "rill-tokio-peer"), work, workers.ToString(), Assets, idleMs.ToString()],
             "aot" or "aot-speed" or "aot-small" or "aot-reuse" or "aot-reference" => [Assets + "/" + name + "/RillAot", work, workers.ToString()],
             "cpp" => [Assets + (matched ? "/cpp-matched" : "/cpp-peer"), work, workers.ToString(), Assets, idleMs.ToString()],
             "tokio-shared" when work == "http" =>
                 [Assets + "/rust/release/rill-tokio-peer", work, workers.ToString(), Assets, "shared"],
+            "netty" when matched => ["java", "-cp", Assets + "/netty" + Path.PathSeparator + Assets + "/netty/*",
+                        "MatchedPeer", work, workers.ToString(), Assets, idleMs.ToString()],
+            "libuv" when matched => [Assets + "/uv-matched", work, workers.ToString(), Assets, idleMs.ToString()],
             "netty" => ["java", "-cp", Assets + "/netty" + Path.PathSeparator + Assets + "/netty/*",
                         "NettyPeer", work, workers.ToString(), Assets],
             "libuv" => [Assets + "/uv-peer", work, workers.ToString(), Assets],
@@ -145,11 +156,11 @@ sealed class RuntimePeer : IEndpoint, IDisposable
     {
         if (seconds < 1 || warm < 1 || workers < 1 || run < 1) throw new ArgumentOutOfRangeException();
         if (network && (work is not ("http" or "redis") ||
-            name is not ("match-aot" or "match-aot-speed-wheel" or "match-rill" or "match-cpp" or "match-tokio")))
+            (!SharedOnly(name) && name is not ("match-aot" or "match-aot-speed-wheel" or "match-rill" or "match-cpp" or "match-tokio"))))
             throw new ArgumentException("The network comparison requires matched HTTP or Redis servers");
         bool resident = work is "resident" or "resident-timed";
         int idleMs = work == "resident-timed" ? 300000 : 0;
-        if (resident && name is not ("aot" or "aot-small" or "aot-reuse" or "aot-reference" or "match-aot" or "match-aot-small" or "match-aot-reuse"
+        if (resident && !SharedOnly(name) && name is not ("aot" or "aot-small" or "aot-reuse" or "aot-reference" or "match-aot" or "match-aot-small" or "match-aot-reuse"
             or "match-aot-speed-wheel" or "match-rill" or "match-tokio" or "match-cpp" or "heap" or "wheel"))
             throw new ArgumentException("This memory control requires a peer with idle deadline support");
         using var peer = new RuntimePeer(name, resident || work == "idle" ? "ws" : work == "mixed" ? "http" : work,

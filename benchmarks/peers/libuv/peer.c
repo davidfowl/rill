@@ -13,6 +13,10 @@
 #include <string.h>
 #include <unistd.h>
 #include <uv.h>
+#ifdef MATCHED
+#include "../matched/wire.h"
+static uint64_t timeout_ms;
+#endif
 
 enum { HTTP, CACHE, WS };
 static int work;
@@ -23,8 +27,15 @@ typedef struct client {
     uv_tcp_t tcp;
     uv_write_t write;
     struct client *next;
-    int fd, upgraded, closing;
+    int fd, closing;
+#ifdef MATCHED
+    wire_state wire;
+    uv_timer_t *timer;
+    uint64_t due;
+#else
+    int upgraded;
     uint64_t seq, total;
+#endif
     size_t used;
     unsigned char input[512], output[];
 } client;
@@ -42,7 +53,13 @@ static void check(int code) {
 }
 
 static void release(uv_handle_t *h) { free(h); }
-static void finish(client *c) { uv_close((uv_handle_t *)&c->tcp, release); }
+static void finish(client *c) {
+    if (uv_is_closing((uv_handle_t *)&c->tcp)) return;
+#ifdef MATCHED
+    if (c->timer) uv_close((uv_handle_t *)c->timer, release);
+#endif
+    uv_close((uv_handle_t *)&c->tcp, release);
+}
 static void process(client *c, int stopped);
 
 static void alloc_cb(uv_handle_t *h, size_t suggested, uv_buf_t *b) {
@@ -61,10 +78,41 @@ static void read_cb(uv_stream_t *s, ssize_t n, const uv_buf_t *b) {
 
 static void sent(uv_write_t *w, int status) {
     client *c = (client *)w->handle;
+    // An idle deadline can close TCP with a write still outstanding.
+    if (uv_is_closing((uv_handle_t *)&c->tcp)) return;
     if (status < 0 || c->closing) { finish(c); return; }
     process(c, 1);
 }
 
+#ifdef MATCHED
+static void expire(uv_timer_t *timer) {
+    client *c = timer->data;
+    uint64_t now = uv_hrtime();
+    if (now >= c->due) { finish(c); return; }
+    check(uv_timer_start(timer, expire, (c->due - now + 999999) / 1000000, 0));
+}
+
+static int encode(client *c, size_t *consumed, unsigned char **out) {
+    wire_state *s = &c->wire;
+    wire_step(s, work, c->input, c->used, c->output, records);
+    if (s->flags & WIRE_INVALID) return -1;
+    if ((s->flags & WIRE_RESET) && timeout_ms) {
+        // Update the logical deadline and recheck on the previous wake.
+        c->due = uv_hrtime() + timeout_ms * 1000000;
+        if (!c->timer) {
+            c->timer = malloc(sizeof *c->timer);
+            if (!c->timer) return -1;
+            check(uv_timer_init(c->tcp.loop, c->timer));
+            c->timer->data = c;
+            check(uv_timer_start(c->timer, expire, timeout_ms, 0));
+        }
+    }
+    c->closing = (s->flags & WIRE_CLOSE) != 0;
+    *out = (s->flags & WIRE_FILE) ? records : c->output;
+    *consumed = s->consumed;
+    return s->bytes;
+}
+#else
 static int encode(client *c, size_t *consumed, unsigned char **out) {
     unsigned char *in = c->input, *p = c->output;
     size_t n = c->used;
@@ -127,6 +175,8 @@ static int encode(client *c, size_t *consumed, unsigned char **out) {
     return 18;
 }
 
+#endif
+
 static void process(client *c, int stopped) {
     uv_stream_t *s = (uv_stream_t *)&c->tcp;
     while (c->used) {
@@ -174,7 +224,12 @@ static void *event_loop(void *arg) {
 }
 
 int main(int argc, char **argv) {
+#ifdef MATCHED
+    if (argc != 5 || atoi(argv[2]) < 1 || atoi(argv[4]) < 0) return 1;
+    timeout_ms = atoi(argv[4]);
+#else
     if (argc != 4 || atoi(argv[2]) < 1) return 1;
+#endif
     signal(SIGPIPE, SIG_IGN);
     int count = atoi(argv[2]);
     work = !strcmp(argv[1], "http") ? HTTP : !strcmp(argv[1], "redis") ? CACHE : WS;

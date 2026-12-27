@@ -12,6 +12,10 @@ import { setTimeout as delay } from 'node:timers/promises'
 const assets = resolve('artifacts/peers')
 const timeout = 1000
 const peers = ['rill', 'tokio', 'cpp']
+if (process.argv.includes('--shared')) {
+  assert.ok(!process.argv.includes('--placed'), 'These peers use a shared CPU mask')
+  peers.push('libuv', 'netty', 'kestrel')
+}
 if (process.argv.includes('--aot')) peers.push('aot')
 if (process.argv.includes('--aot-reuse')) peers.push('aot-reuse')
 if (process.argv.includes('--aot-speed-reuse')) peers.push('aot-speed-reuse')
@@ -43,6 +47,9 @@ async function serve(peer, work, test) {
     'aot-dispatch': [assets+'/aot-dispatch/RillAot', work, '2'],
     'aot-speed': [assets+'/aot-speed/RillAot', work, '2'],
     'aot-small': [assets+'/aot-small/RillAot', work, '2'],
+    libuv: [assets+'/uv-matched', work, '2', assets, idle],
+    netty: ['java', '-cp', assets+'/netty:'+assets+'/netty/*', 'MatchedPeer', work, '2', assets, idle],
+    kestrel: ['dotnet', 'benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll', work, '2', assets, idle],
     tokio: [assets+'/rust/release/tokio-matched', work, '2', assets, idle],
     cpp: [assets+'/cpp-matched', work, '2', assets, idle]
   }
@@ -222,5 +229,27 @@ if (placed) {
     assert.ok(+t.cpu_s>0 && +t.client_cpu_s>0 && +t.server_user_s<=+t.cpu_s && +t.client_user_s<=+t.client_cpu_s)
     assert.ok(Math.abs(+t.ops_s * +t.seconds - +t.operations)<0.001)
     console.log('Verified '+work+' progress and paired CPU counters')
+  }
+}
+
+// Exercise the process launcher separately. Keep verified TCP round trips
+// and silent deadline expiry in this check, without asserting a speed on CI.
+if (process.argv.includes('--shared')) {
+  const app = 'benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll'
+  const pressure = (...args) => execFileSync('dotnet',[app,'pressure',...args], {
+    encoding:'utf8', timeout:45000,
+    env:{...process.env,RILL_GC:'server',RILL_WS_ORDER:'shuffle',RILL_WS_IDLE_MS:'3000'}
+  }).trim().split(',')
+  const keys = pressure('header')
+  for (const peer of ['libuv','netty','kestrel']) {
+    const name = 'match-'+peer
+    const fields = pressure(name,'1024','4','2','1','2','2','16','1','buffer','20000')
+    assert.equal(fields.length,keys.length)
+    const t = Object.fromEntries(keys.map((key,i)=>[key,fields[i]]))
+    assert.equal(t.engine,name)
+    assert.equal(+t.updates,80000)
+    assert.equal(+t.expired,2)
+    assert.ok(+t.least>0 && +t.cpu_s>0 && +t.client_cores>0 && +t.rss_after_MiB>0)
+    console.log('Verified '+name+' deadlines, both CPU clocks and 80,000 updates')
   }
 }
