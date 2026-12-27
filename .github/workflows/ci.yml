@@ -83,6 +83,7 @@ jobs:
           node scripts/leaf-report.mjs benchmarks/results/ws-turn/profile
           node scripts/leaf-report.mjs benchmarks/results/ws-turn/candidate
           node scripts/receive-report.mjs benchmarks/results/ws-turn/paired
+          node scripts/receive-report.mjs benchmarks/results/ws-turn/repeat
           node scripts/receive-report.mjs "$dir/paired"
           node scripts/receive-report.mjs "$dir/shared"
           node scripts/disjoint-report.mjs "$dir/split"
