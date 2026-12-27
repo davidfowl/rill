@@ -91,9 +91,11 @@ static unsafe partial class PollerStudy
             if (i >= 0) ticks[i] = GetTimestamp() - start;
         }
         Print("idle", size, run, ops, 0, ticks);
+        if (OperatingSystem.IsWindows() && run == 2) ComparePort(pairs, run);
         if (size != 0 && run == 2) Wake(poller, pairs, run, true);
         Wake(poller, pairs, run, false);
         if (size != 0 && run != 2) Wake(poller, pairs, run, true);
+        if (OperatingSystem.IsWindows() && run != 2) ComparePort(pairs, run);
     }
 
     static void Wake(Poller poller, Pairs pairs, int run, bool socket)
@@ -160,6 +162,6 @@ static unsafe partial class PollerStudy
             go.Set();
             sender.Join();
         }
-        Print(socket ? "socket" : "wake", pairs.Servers.Count, run, 1, early, ticks.ToArray());
+        Print(socket ? "socket" : poller is WakePort ? "iocp" : "wake", pairs.Servers.Count, run, 1, early, ticks.ToArray());
     }
 }
