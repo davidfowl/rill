@@ -16,6 +16,29 @@ using var server = new Server<MyProtocol, MyState>(options);
 
 The example explicitly requests io_uring on Linux. Ring setup needs a 64-bit x64 or Arm64 Linux host, permission to create rings, and the kernel's FAST_POLL and NODROP features. A missing feature or denied syscall fails startup. Containers may block `io_uring_setup` with `EPERM`. Requesting both backends or choosing an incompatible OS fails validation.
 
+## Threads and the IOCP call path
+
+Rill starts **one acceptor plus `Workers` dedicated event loops** per server. Automatic sizing uses `Environment.ProcessorCount` capped at eight workers. An explicit count can range from 1 through 128. Protocol callbacks, timer callbacks and I/O completions share those loops. A blocking callback can stall other connections assigned to that worker.
+
+On Windows the [acceptor](../src/Rill/Server.cs#L212-L258) uses WSAPoll and assigns new connections round-robin. Each worker has a private IOCP with a concurrency hint of one. Windows queues completion packets. Rill creates the threads that take them off the ports.
+
+1. [The worker loop](../src/Rill/Scheduler.cs#L307-L326) calls `Poll.Wait` with zero timeout while runnable work exists. When idle it can wait until the next timer or wakeup.
+2. [CompletionPoller.Wait](../src/Rill/CompletionPoller.cs#L98-L99) forwards to [IocpPoll.Receive](../src/Rill/IocpPoll.cs#L94-L128). It calls `GetQueuedCompletionStatusEx` for up to 64 entries, handles wakeups and publishes results for the corresponding connections.
+3. During [shutdown](../src/Rill/Server.cs#L297-L315) the disposing thread joins the workers and [drains](../src/Rill/CompletionPoller.cs#L224-L228) any remaining completions through the same call.
+
+### Observed thread counts
+
+The [thread check](../benchmarks/Rill.Benchmarks/ThreadCensus.cs) samples the child server from a separate client process. It checks OS thread names and IDs across snapshots. The [Windows and Linux jobs](https://github.com/davidfowl/rill/actions/runs/52281704825) each exposed four logical processors and used .NET 11 JIT, Server GC, two Balanced workers and the timing wheel.
+
+| Server | Rill threads | Process at startup | 1,024 idle | 4,096 idle | After 131,072 updates | After close |
+|---|---:|---:|---:|---:|---:|---:|
+| [Windows IOCP](../benchmarks/results/completions/iocp-threads.csv) | 3 | 15 | 15 | 15 | 15 | 15 |
+| [Linux io_uring](../benchmarks/results/completions/io_uring-threads.csv) | 3 | 14 | 14 | 14 | 14 | 14 |
+
+The total includes the main thread and runtime helpers. It depends on the host, GC and application. Snapshots can miss transient threads. The CPU columns are cumulative milliseconds. Over 32 verified updates on each of the 4,096 WebSockets, the Windows workers together used 1,156.25 ms and the whole process used 1,187.5 ms. The acceptor's counter was unchanged at the OS clock resolution. This diagnostic uses a single sender with 16 outstanding requests across different sockets. Its RSS includes the JIT and measurement code.
+
+To repeat, build Release, set `RILL_IOCP=1` on Windows or `RILL_RING=1` on Linux and run `dotnet benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll threads 2`. The last argument sets the worker count.
+
 ## Ownership and scheduling
 
 ```mermaid

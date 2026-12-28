@@ -1,0 +1,6 @@
+engine,workers,mode,active,verified,process_threads,rill_threads,rss_bytes,process_ms,accept_ms,workers_ms
+io_uring,2,start,0,0,14,3,43311104,56.247,0,0
+io_uring,2,idle,1024,0,14,3,52039680,125.36,10,40
+io_uring,2,idle,4096,0,14,3,57155584,408.332,50,160
+io_uring,2,updated,4096,131072,14,3,57774080,2040.505,50,1760
+io_uring,2,closed,0,0,14,3,58232832,2134.413,50,1840
