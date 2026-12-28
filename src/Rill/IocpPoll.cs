@@ -8,7 +8,7 @@ namespace Rill;
 internal sealed class IocpPoll : CompletionPoller
 {
     const int Pending = 997, NotFound = 1168, WaitTimeout = 258;
-    const uint StatusCancelled = 0xc0000120; // NTSTATUS in OVERLAPPED_ENTRY
+    const uint StatusCancelled = 0xc0000120; // NTSTATUS in OVERLAPPED.Internal
     const nuint WakeKey = 0, SocketKey = 1, FailedKey = 2;
     const int OverlappedBytes = 32, TokenBytes = sizeof(ulong);
 
@@ -16,7 +16,7 @@ internal sealed class IocpPoll : CompletionPoller
     struct Buffer { public uint Length; public nint Address; }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct Entry { public nuint Key; public nint Overlapped; public nuint Status; public uint Bytes; }
+    struct Entry { public nuint Key; public nint Overlapped; public nuint Reserved; public uint Bytes; }
 
     [DllImport("kernel32", SetLastError = true)]
     static extern nint CreateIoCompletionPort(nint file, nint existing, nuint key, uint concurrency);
@@ -111,9 +111,13 @@ internal sealed class IocpPoll : CompletionPoller
                 continue;
             }
             // A successful dequeue can contain individually failed I/Os.
-            // The token immediately follows the 64-bit OVERLAPPED record.
+            // Read status at offset zero in OVERLAPPED. The similarly named
+            // field in OVERLAPPED_ENTRY is reserved. The token follows it
+            // in the same pinned cell.
+            if (e.Overlapped == 0 || e.Key is not (SocketKey or FailedKey))
+                throw new IOException("Unexpected IOCP packet");
             ulong token = unchecked((ulong)Marshal.ReadInt64(e.Overlapped, OverlappedBytes));
-            int result = e.Key == FailedKey ? -1 : unchecked((uint)e.Status) switch
+            int result = e.Key == FailedKey ? -1 : unchecked((uint)Marshal.ReadInt32(e.Overlapped)) switch
             {
                 0 => checked((int)e.Bytes),
                 StatusCancelled => Retry,

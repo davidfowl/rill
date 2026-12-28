@@ -27,6 +27,36 @@ internal static class CompletionTests
             Backpressure(options);
             Console.WriteLine($"{(windows ? "IOCP" : "io_uring")} {policy} passed fragmented reads, timer writes, slot reuse, duplex abort and shutdown");
         }
+        Burst(new Options { Workers = 1, PollBatch = 8, UseIocp = windows, UseIoUring = !windows });
+    }
+
+    readonly struct Idle : IProtocol<int>
+    {
+        public static void OnRead(ref ConnectionContext c, ref int state, ReadOnlySpan<byte> input) =>
+            c.Consume(input.Length);
+    }
+
+    static void Burst(Options options)
+    {
+        // Cross both the 64-entry SQ and a page boundary on a single worker.
+        const int Count = 133;
+        var peers = new List<Peer>(Count);
+        var server = new Server<Idle, int>(options with { MaxConnections = Count });
+        try
+        {
+            for (int i = 0; i < Count; i++) peers.Add(new Peer(server.Port));
+            Wait(() => server.Stats.Arms >= Count, "Failed to post all idle receives");
+            GC.Collect(2, GCCollectionMode.Forced, true, true);
+            foreach (var peer in peers) peer.Send([1]);
+            Wait(() => server.Stats.ReadBytes == Count && server.Stats.Arms >= Count * 2, "Lost receive on wraparound");
+            server.Dispose();
+            Check(server.Failure == null && server.Stats.Active == 0, "Failed to drain a full cancellation burst");
+        }
+        finally
+        {
+            server.Dispose();
+            foreach (var peer in peers) peer.Dispose();
+        }
     }
 
     struct Frame

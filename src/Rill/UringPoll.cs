@@ -59,7 +59,7 @@ internal sealed class UringPoll : CompletionPoller
         if (kind == CompletionKind.PollWrite)
         {
             request.Opcode = PollAdd;
-            request.OperationFlags = Writable;
+            request.OperationFlags = (uint)Writable;
         }
         else
         {
@@ -143,7 +143,7 @@ internal sealed class UringPoll : CompletionPoller
     {
         if (!wakeArmed)
         {
-            Issue(new Submission { Opcode = PollAdd, Fd = signal, OperationFlags = Readable, Id = WakeId });
+            Issue(new Submission { Opcode = PollAdd, Fd = signal, OperationFlags = (uint)Readable, Id = WakeId });
             wakeArmed = true;
         }
         var cq = ring.Cq;

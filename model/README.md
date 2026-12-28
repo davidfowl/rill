@@ -102,3 +102,11 @@ This is a bounded safety check. It assumes exclusive turns and an atomic publica
 [ReadyPrefix](ReadyPrefix.tla) checks a single owner against the original FIFO. Polls return up to three cookies in any order, including duplicates and a rejected generation. The owner can compact an empty queue's new arrivals in place. A later timer, admission or yield either coalesces with a queued slot or joins the linked tail. A poll cannot overwrite an unconsumed prefix.
 
 TLC compares order, membership, uniqueness and depth after every transition. Under weak fairness for dequeue, each queued slot eventually gets a turn. The negative control serves a later linked slot first. It breaks FIFO order as soon as both parts contain work. This model assumes atomic owner actions and a correct generation check. It abstracts timer payloads, callback duration, the OS and concurrent producers before their work reaches the owner.
+
+## When can completion storage be reused?
+
+[Completion](Completion.tla) models one slot across two connection lifetimes. The [completion pool](../src/Rill/CompletionPoller.cs) has independent read and write cells. Each can be submitted twice in the model. A timer can start output while a receive is pending. Closing prevents new submissions and can race either direction's target packet with cancellation. A cancel acknowledgment can arrive even after slot reuse.
+
+`CellSafety` compares the set of original packets owed by the kernel with the connection lifetime, direction and generation of every posted or canceling cell. The owner can reuse a cell after its target arrives and its result has been consumed or discarded. Both cells must retire before slot reuse. The two negative controls release a cell on a cancel acknowledgment or accept an old operation token. Either breaks the invariant.
+
+`CloseDrains` checks that a closing lifetime eventually ends under weak fairness for cancellation, target delivery, owner cleanup and final close. This assumes that submitted operations settle, including after cancellation. The model abstracts exclusive turns, partial byte transfers, submission failures, generation wrap and the native ABI. Shutdown may close descriptors earlier and keeps storage pinned across the final drain. The [kernel tests](../tests/Rill.Tests/CompletionTests.cs) exercise that separate path.
