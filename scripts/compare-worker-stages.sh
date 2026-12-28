@@ -4,12 +4,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p artifacts
-case ${1:-lock} in
-  lock) profiles=(stock meter explicit explicit-meter); rounds=8 ;;
+study=${1:-lock}
+case $study in
+  lock|gate) profiles=(stock meter explicit explicit-meter); rounds=8 ;;
   array) profiles=(stock meter array array-meter); rounds=16 ;;
-  *) echo "Expected lock or array" >&2; exit 2 ;;
+  *) echo "Expected lock, array or gate" >&2; exit 2 ;;
 esac
 out=$PWD/artifacts/worker-stages
+if [[ $study == gate ]]; then out=$PWD/artifacts/timer-gate; fi
 if [[ -e $out ]]; then out=$(mktemp -d "$out.XXXXXXXX"); fi
 mkdir -p "$out"
 echo "Data in $out"
@@ -21,15 +23,20 @@ for profile in "${profiles[@]}"; do
   git archive HEAD Directory.Build.props global.json src samples benchmarks/Rill.Benchmarks | tar -x -C "$dir"
   (
     cd "$dir"
-    # Restore the pre-change sample for all controls, including the original
-    # lock study. Only the array profiles get the new sample write path.
-    if [[ $profile != array* ]]; then git apply --reverse --no-index "$probe/array.patch"; fi
+    # The original lock study predates sample array writes. The gate study
+    # compares the same two locks with the current sample paths on both sides.
+    if [[ $study != gate && $profile != array* ]]; then git apply --reverse --no-index "$probe/array.patch"; fi
     if [[ $profile == *meter ]]; then
       git apply --no-index "$probe/stages.patch"
       cp "$probe/WorkerMeter.cs" src/Rill/
       cp "$probe/TimerHandoff.cs" benchmarks/Rill.Benchmarks/
     fi
-    if [[ $profile == explicit* ]]; then git apply --no-index "$probe/explicit.patch"; fi
+    if git apply --no-index --check --reverse "$probe/explicit.patch" 2>/dev/null; then
+      if [[ $profile != explicit* ]]; then git apply --no-index --reverse "$probe/explicit.patch"; fi
+    else
+      git apply --no-index --check "$probe/explicit.patch"
+      if [[ $profile == explicit* ]]; then git apply --no-index "$probe/explicit.patch"; fi
+    fi
     dotnet build benchmarks/Rill.Benchmarks -c Release -m:1 -p:UseSharedCompilation=false --artifacts-path "$dir/build"
   )
 done
@@ -71,3 +78,4 @@ done
 [[ $(wc -l < "$out/allocations.csv") == $((12*rounds+1)) && $(wc -l < "$out/intervals.csv") == $((120*rounds+1)) &&
    $(wc -l < "$out/regions.csv") == $((120*rounds+1)) ]]
 node scripts/worker-stages-report.mjs "$out"
+if [[ $study == gate ]]; then bash scripts/compare-timer-gate.sh "$out"; fi

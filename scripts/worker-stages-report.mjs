@@ -13,12 +13,13 @@ assert.ok(revision)
 assert.ok(manifest.some(line => line.startsWith('Microsoft.NETCore.App 11.')))
 const runs = +revision[2]
 const array = manifest.includes('study=array')
+const gate = manifest.includes('study=gate')
 assert.equal(runs,array?16:8)
 const profiles = array ? ['stock','meter','array','array-meter'] : ['stock','meter','explicit','explicit-meter']
 const measured = profiles.filter(p => p.endsWith('meter'))
 const regions = ['poll','buffer','receive','send','protocol','timer','schedule_gate','due_gate','other']
 const manager = lines('regions.csv')[0].endsWith(',manager,table_length')
-assert.ok(manager || (!array && !manifest.includes('study=lock')))
+assert.ok(manager || (!array && !gate && !manifest.includes('study=lock')))
 if (manager) regions.push('manager')
 for (const name of profiles) {
   for (const dll of ['Rill','Rill.Benchmarks']) {
@@ -94,6 +95,7 @@ out.push('# Timed worker allocations','',
   '[Measured revision](https://github.com/davidfowl/rill/commit/'+revision[1]+') · [Host and binaries](manifest.txt) · [Originals](allocations.csv) · [All intervals](intervals.csv) · [Regions](regions.csv)','',
   'Each profile runs '+runs+' fresh Server GC processes. '+(array?
     'Stock and meter use the previous ReadOnlyMemory write. Array uses the sample’s array range overload. Both keep the object lock.':
+    gate ? 'Both controls use array writes. Stock and meter use an object lock. Explicit uses System.Threading.Lock.' :
     'Stock and meter use the current object lock. Explicit uses System.Threading.Lock.')+
   ' Only profiles ending in meter have checkpoints. Each workload on eight TCP connections has one original interval, one empty interval and eight follow-ups per process. A nonzero interval includes either worker. Control allocations are separate.','')
 heading('Profile','Work','Originals > 0','Original bytes','Empty bytes','Follow-ups > 0','Follow-up bytes','Intervals with GC')

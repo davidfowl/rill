@@ -1,13 +1,16 @@
 name: Timed worker allocation stages
 
 on:
+  push:
+    branches: [perf/worker-isolation]
+    paths: [.github/workflows/worker-stages.yml, scripts/compare-timer-gate.sh]
   workflow_dispatch:
     inputs:
       study:
         description: Compare sample writes or timer locks
         type: choice
         default: array
-        options: [array, lock]
+        options: [array, lock, gate]
 
 permissions:
   contents: read
@@ -32,13 +35,13 @@ jobs:
           node-version: 24
       - name: Compare worker counters and isolate timer contention
         env:
-          STUDY: ${{ inputs.study }}
+          STUDY: ${{ inputs.study || 'gate' }}
         run: bash scripts/compare-worker-stages.sh "$STUDY"
       - name: Preserve observations
         if: always()
         run: |
-          cd artifacts/worker-stages
-          for file in manifest.txt handoff.csv allocations.csv intervals.csv regions.csv; do
+          if [[ -d artifacts/timer-gate ]]; then cd artifacts/timer-gate; else cd artifacts/worker-stages; fi
+          for file in manifest.txt handoff.csv allocations.csv intervals.csv regions.csv reset.csv socket.csv; do
             if [[ -s $file ]]; then
               echo "BEGIN $file"
               cat "$file"
@@ -54,4 +57,9 @@ jobs:
             artifacts/worker-stages/*.csv
             artifacts/worker-stages/*.md
             artifacts/worker-stages/*/*.log
+            artifacts/timer-gate/*.txt
+            artifacts/timer-gate/*.csv
+            artifacts/timer-gate/*.md
+            artifacts/timer-gate/*.log
+            artifacts/timer-gate/*/*.log
           if-no-files-found: warn

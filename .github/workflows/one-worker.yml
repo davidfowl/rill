@@ -1,9 +1,6 @@
 name: One WebSocket worker
 
 on:
-  push:
-    branches: [perf/worker-isolation]
-    paths: [.github/workflows/one-worker.yml, scripts/compare-one-worker.sh]
   workflow_dispatch:
 
 permissions:
