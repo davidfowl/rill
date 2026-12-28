@@ -145,6 +145,7 @@ static partial class WindowsRioLab
             Latency.Reset();
             Completions = Batches = Calls = Notifications = Waits = 0;
             long initialCalls = queue?.Dequeues ?? 0, initialWaits = queue?.Waits ?? 0;
+            long initialNotifications = queue?.Notifications ?? 0;
             Array.Clear(sequence);
             for (int i = 0; i < sockets.Length; i++) Begin(i);
             while (pending != 0)
@@ -179,7 +180,7 @@ static partial class WindowsRioLab
             }
             if (Latency.Count != frames || Completions < 2*frames) throw new IOException("Incomplete exchange");
             Waits = queue == null ? Batches : queue.Waits - initialWaits;
-            Notifications = queue == null ? 0 : Waits;
+            Notifications = queue == null ? 0 : queue.Notifications - initialNotifications;
             Calls = queue == null ? Batches : queue.Dequeues - initialCalls;
         }
 

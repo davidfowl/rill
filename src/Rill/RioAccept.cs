@@ -3,8 +3,8 @@ using System.Runtime.InteropServices;
 
 namespace Rill;
 
-// RIO sockets reject FIONBIO. Keep the listener ordinary and give AcceptEx
-// an explicitly registered socket. Only the acceptor thread uses this port.
+// RIO sockets reject FIONBIO. Use registered sockets for both ends of
+// AcceptEx. Only the acceptor thread uses this port.
 internal sealed class RioAccept : IDisposable
 {
     const uint AddressBytes = 16 + 16; // IPv4 sockaddr plus AcceptEx padding.

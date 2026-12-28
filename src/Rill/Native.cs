@@ -3,7 +3,8 @@ using System.Runtime.InteropServices;
 using System.Buffers.Binary;
 namespace Rill;
 
-// Only the IPv4 stream subset. All accepted descriptors are nonblocking.
+// IPv4 streams. Readiness paths use nonblocking descriptors. Registered
+// sockets only use posted operations and must never be set to FIONBIO.
 // SOCKET is pointer-sized on Windows, while POSIX file descriptors are int.
 internal static class Native
 {
@@ -118,7 +119,8 @@ internal static class Native
     internal static nint Listen(int port, bool any, out int actual, bool registered = false)
     {
         var addr = new Address(port, any);
-        nint fd = Handle(socket(AddressFamilyInet, OperatingSystem.IsLinux() ? StreamSocket | LinuxFlags : StreamSocket, Tcp));
+        nint fd = registered ? RioQueue.Socket() :
+            Handle(socket(AddressFamilyInet, OperatingSystem.IsLinux() ? StreamSocket | LinuxFlags : StreamSocket, Tcp));
         if (fd == -1) throw new Win32Exception(Error);
         try
         {

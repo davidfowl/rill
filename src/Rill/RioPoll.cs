@@ -89,7 +89,7 @@ internal sealed class RioPoll : CompletionPoller
         int n = 0;
         while (n < output.Length && failed.TryDequeue(out ulong token)) output[n++] = Finish(token, -1);
         if (n != 0) return n;
-        n = queue.Wait(records.AsSpan(0, output.Length), Ms(timeoutUs));
+        n = queue.Wait(records.AsSpan(0, output.Length), Ms(timeoutUs), Outstanding != 0);
         if (n != 0) Batches++;
         Completed += n;
         for (int i = 0; i < n; i++)

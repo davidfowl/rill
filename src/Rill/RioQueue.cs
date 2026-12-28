@@ -189,11 +189,13 @@ internal sealed class RioQueue : IDisposable
         return (int)count;
     }
 
-    internal int Wait(Span<Result> results, int timeout)
+    internal int Wait(Span<Result> results, int timeout, bool outstanding = true)
     {
         // A timeout or control packet does not consume an armed notification.
         // Reuse its OVERLAPPED only after receiving its own IOCP packet.
-        if (!armed)
+        // With no targets only a control packet can make progress. In
+        // particular, do not arm a CQ before its first request queue exists.
+        if (!armed && outstanding)
         {
             int n = Take(results);
             if (n != 0 || timeout == 0) return n;
