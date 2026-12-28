@@ -216,7 +216,7 @@ static class RefreshLab
         int[]? originalId = null;
 #endif
         using var server = new WebSocketHosts(engine, workers, idleMs, clients, replicas);
-        RuntimePeer? gcProbe = engine == "aot" && !shards && Environment.GetEnvironmentVariable("RILL_WS_GC") == "1"
+        RuntimePeer? gcProbe = engine is "aot" or "match-aot-speed-wheel" && !shards && Environment.GetEnvironmentVariable("RILL_WS_GC") == "1"
             ? server.Single : null;
         gcProbe?.GcCheckpoint(); // initialize the signal path
         gcProbe?.GcCheckpoint(); // blank interval

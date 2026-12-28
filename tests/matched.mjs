@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 const assets = resolve('artifacts/peers')
 const timeout = 1000
-const peers = ['rill', 'tokio', 'cpp']
+const peers = process.argv.includes('--poll-trial') ? ['aot-speed'] : ['rill', 'tokio', 'cpp']
 if (process.argv.includes('--shared')) {
   assert.ok(!process.argv.includes('--placed'), 'These peers use a shared CPU mask')
   peers.push('libuv', 'netty', 'kestrel')

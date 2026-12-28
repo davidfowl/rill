@@ -38,7 +38,14 @@ void Wait<TProtocol, TState>(Server<TProtocol, TState> server)
     where TProtocol : struct, IProtocol<TState> where TState : struct
 {
     Console.WriteLine(server.Port);
-    if (Environment.GetEnvironmentVariable("RILL_WS_GC") == "1") GcProbe.Listen();
+    if (Environment.GetEnvironmentVariable("RILL_WS_GC") == "1")
+    {
+#if RILL_POLL_PAIR
+        GcProbe.Listen(server.PollSnapshot);
+#else
+        GcProbe.Listen();
+#endif
+    }
     else Console.ReadLine();
     if (server.Failure is { } ex) throw ex;
     if (server.Stats.Faults != 0) throw new IOException("Protocol fault");

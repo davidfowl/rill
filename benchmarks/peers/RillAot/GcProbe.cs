@@ -9,7 +9,7 @@ static class GcProbe
             GC.GetTotalPauseDuration().Ticks, GC.GetTotalMemory(forceFullCollection: false));
     }
 
-    internal static void Listen()
+    internal static void Listen(Action<int>? checkpoint = null)
     {
         using var input = Console.OpenStandardInput();
         using var output = Console.OpenStandardOutput();
@@ -21,6 +21,7 @@ static class GcProbe
         while (input.Read(signal) != 0)
         {
             if (signal[0] != 1 || count == samples.Length) throw new IOException("Unexpected probe");
+            checkpoint?.Invoke(count);
             samples[count++] = Sample.Read();
             if (count == samples.Length)
             {

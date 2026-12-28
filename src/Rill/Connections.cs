@@ -165,6 +165,9 @@ internal struct Connection(nint fd, int home)
     public bool Registered { readonly get => (state & State.Registered) != 0; set => Set(State.Registered, value); }
     public bool Armed { readonly get => (state & State.Armed) != 0; set => Set(State.Armed, value); }
     public bool WatchingWrite { readonly get => (state & State.WatchingWrite) != 0; set => Set(State.WatchingWrite, value); }
+#if RILL_POLL_PAIR
+    public bool RequireDrain { readonly get => (state & (State)128) != 0; set => Set((State)128, value); }
+#endif
 
     public PendingWrite Pending;
 

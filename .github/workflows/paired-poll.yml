@@ -1,0 +1,49 @@
+name: Paired epoll study
+
+on:
+  push:
+    branches: [perf/paired-poll]
+    paths: [.github/workflows/paired-poll.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build matched transports
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-dev libfmt-dev libssl-dev nettle-dev
+          MATCH_HANDSHAKE=nettle bash scripts/build-matched.sh
+      - name: Check the experimental poller
+        run: |
+          dotnet build tests/Rill.Tests -c Release -m:1 -p:DefineConstants=RILL_POLL_PAIR -p:UseSharedCompilation=false --artifacts-path "$PWD/artifacts/pair-tests"
+          timeout 120s dotnet artifacts/pair-tests/bin/Rill.Tests/release/Rill.Tests.dll
+      - name: Compare readiness ownership and short reads
+        run: bash scripts/compare-paired-poll.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paired-poll-${{ matrix.runner }}
+          path: |
+            artifacts/paired-poll/manifest.txt
+            artifacts/paired-poll/*.csv
+            artifacts/paired-poll/*.log
+          if-no-files-found: warn

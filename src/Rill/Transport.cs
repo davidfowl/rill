@@ -53,6 +53,9 @@ public sealed partial class Server<TProtocol, TState>
             bool balanced = config.Policy == Scheduling.Balanced;
             // Edge-triggered sockets have to reach EAGAIN or stay on the run queue.
             bool yieldOnReply = rearm || (balanced && !Poll.Edge);
+#if RILL_POLL_PAIR
+            bool exhausted = false;
+#endif
             int depth = Volatile.Read(ref count);
             int budget = adaptive ? depth switch
             {
@@ -107,12 +110,20 @@ public sealed partial class Server<TProtocol, TState>
                     }
                     if (!c.Pending.IsEmpty) throw new InvalidOperationException("OnRead must consume input before replying.");
                 }
+#if RILL_POLL_PAIR
+                // Only this turn's short read can suppress the final probe.
+                // Buffered frames, output and budget yields take precedence.
+                if (exhausted) return Outcome.Read;
+#endif
                 Span<byte> tail = c.Tail(config.MaxInputBytes, ref spare);
                 if (tail.IsEmpty) return Outcome.Closed;
                 if (!drain && tail.Length > budget) tail = tail[..budget];
                 int read = Native.Read(c.Fd, tail);
                 if (read < 0 && Native.Again(Native.Error)) { Blocks++; return Outcome.Read; }
                 if (read <= 0) return Outcome.Closed;
+#if RILL_POLL_PAIR
+                exhausted = server.shortReads && !c.RequireDrain && read < tail.Length;
+#endif
                 c.End += read;
                 ReadBytes += read;
                 if (!drain) budget -= read;

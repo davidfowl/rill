@@ -34,6 +34,11 @@ internal abstract unsafe class Poller : IDisposable
         if (n < 0 && !Again(Error)) Check(n);
     }
 
+#if RILL_POLL_PAIR
+    internal static Poller Trial(EpollMode mode, bool precise, bool shortReads) =>
+        new Epoll(mode, precise) { ShortReads = shortReads };
+#endif
+
     sealed class Epoll : Poller
     {
         [DllImport("libc", SetLastError = true)] static extern int epoll_create1(int flags);
@@ -48,6 +53,10 @@ internal abstract unsafe class Poller : IDisposable
         internal override bool Persistent { get; }
 
         internal override bool Edge { get; }
+#if RILL_POLL_PAIR
+        internal bool ShortReads { get; init; }
+        const uint ReadHangup = 0x2000, Priority = 2, ErrorOrHangup = 8 | 16;
+#endif
         internal Epoll(EpollMode mode, bool preciseTimers)
         {
             Persistent = mode != EpollMode.OneShot;
@@ -75,6 +84,9 @@ internal abstract unsafe class Poller : IDisposable
             const uint oneShot = 1u << 30, edge = 1u << 31;
             // eventfd is always level-triggered. EPOLLOUT is requested only after backpressure.
             uint flags = key == -1 ? 0 : Edge ? edge : Persistent ? 0 : oneShot;
+#if RILL_POLL_PAIR
+            if (ShortReads && key != -1 && !write) flags |= ReadHangup | Priority;
+#endif
             *(uint*)e = (write ? 4u : 1u) | flags;
             Unsafe.WriteUnaligned(e + stride - 8, key);
             if (epoll_ctl(ep, first ? 1 : 3, (int)fd, e) < 0) Check(-1);
@@ -112,6 +124,11 @@ internal abstract unsafe class Poller : IDisposable
             for (int i = 0; i < n; i++)
             {
                 long id = Unsafe.ReadUnaligned<long>(batch + (i + 1) * stride - 8);
+#if RILL_POLL_PAIR
+                if (ShortReads && id != -1 &&
+                    (Unsafe.ReadUnaligned<uint>(batch + i * stride) & (ReadHangup | Priority | ErrorOrHangup)) != 0)
+                    id |= PairedPoll.Terminal;
+#endif
                 if (id == -1) { Signal(signal, false); Volatile.Write(ref pendingWake, 0); }
                 else output[ready++] = id;
             }

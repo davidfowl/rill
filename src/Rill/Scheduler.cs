@@ -57,6 +57,11 @@ public sealed partial class Server<TProtocol, TState>
         {
             this.server = server;
             config = server.config;
+#if RILL_POLL_PAIR
+            if (config.PollTrial != null)
+                Poll = server.pair?.For(index) ?? Poller.Trial(config.BalancedPoll, config.PreciseTimers, server.shortReads);
+            else
+#endif
             Poll = config.UseIoUring ? new PollRing(config.MaxConnections) : Poller.Create(
                 config.Policy == Scheduling.Balanced ? config.BalancedPoll : EpollMode.OneShot, config.PreciseTimers);
             this.index = index;
@@ -87,8 +92,16 @@ public sealed partial class Server<TProtocol, TState>
 
         void NotifyOwned(long tag, bool timer)
         {
+#if RILL_POLL_PAIR
+            bool terminal = server.shortReads && (tag & PairedPoll.Terminal) != 0;
+            if (terminal) tag &= ~PairedPoll.Terminal;
+#endif
             ref var c = ref server.live.Resolve(tag);
             if (Unsafe.IsNullRef(ref c)) return;
+#if RILL_POLL_PAIR
+            if (server.pair != null && !timer && (c.Home != index || !c.Armed)) return;
+            if (terminal) c.RequireDrain = true;
+#endif
             int id = (int)tag;
             // A stolen turn may still be executing. Only the dispatch byte is
             // shared with that owner, and both sides update it under the home gate.
@@ -198,6 +211,9 @@ public sealed partial class Server<TProtocol, TState>
             Span<long> events = stackalloc long[config.PollBatch];
             bool finishBatch = config.FinishReadyBatch && config.Policy == Scheduling.Balanced &&
                 Poll.Persistent && !Poll.Edge;
+#if RILL_POLL_PAIR
+            if (config.PollTrial != null) finishBatch = config.FinishReadyBatch;
+#endif
             int interval = 8, turns = 0;
             int maxWaitUs = canSteal ? 2_000 : config.UseIoUring ? 25_000 : IdleWaitUs;
 #if RILL_IDLE_PROBES

@@ -6,6 +6,9 @@ public sealed record Options
 {
     internal EpollMode BalancedPoll { get; init; } = EpollMode.Level;
     internal int PollBatch { get; init; } = 64;
+#if RILL_POLL_PAIR
+    internal string? PollTrial { get; init; }
+#endif
 #if RILL_IDLE_PROBES
     internal int IdleProbes { get; init; }
 #endif
@@ -44,6 +47,10 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
     readonly List<Shard> shards = [];
     readonly Thread listenerThread;
     readonly Poller listenerPoll;
+#if RILL_POLL_PAIR
+    readonly PairedPoll? pair;
+    readonly bool shortReads;
+#endif
     readonly nint listener;
     // Timers.Timeout assumes the maximum never exceeds one second.
     static int IdleWaitUs => OperatingSystem.IsLinux() ? 1_000_000 : 25_000;
@@ -76,6 +83,23 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
             throw new ArgumentOutOfRangeException(nameof(options));
         if (Protocols && config.UseIoUring)
             throw new NotSupportedException("Connection protocols require a poller with synchronous disarm.");
+#if RILL_POLL_PAIR
+        string? trial = config.PollTrial ?? Environment.GetEnvironmentVariable("RILL_POLL_TRIAL");
+        if (trial != null)
+        {
+            if (!OperatingSystem.IsLinux() || config.Policy != Scheduling.Balanced || !Protocols ||
+                config.Workers != 2 || config.MaxConnections >= PairedPoll.Terminal - 1)
+                throw new NotSupportedException("Poll trials require two Linux Balanced protocol workers");
+            var mode = trial switch
+            {
+                "level" or "pair-level" => EpollMode.Level,
+                "edge" or "pair-edge" or "short" or "pair-short" => EpollMode.Edge,
+                _ => throw new ArgumentException("Unknown poll trial")
+            };
+            config = config with { BalancedPoll = mode, PollTrial = trial };
+            shortReads = trial is "short" or "pair-short";
+        }
+#endif
 #if RILL_SLOT_STUDY
         if (Environment.GetEnvironmentVariable("RILL_AOT_FINISH_BATCH") is { } finish)
             config = config with { FinishReadyBatch = finish == "1" };
@@ -91,6 +115,10 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
             // survives a retryable accept error without an EPOLL_CTL_MOD.
             listenerPoll = Poller.Create(EpollMode.Level);
             listenerPoll.Arm(listener, false, true);
+#if RILL_POLL_PAIR
+            if (trial?.StartsWith("pair-", StringComparison.Ordinal) == true)
+                pair = new(config.MaxConnections, config.BalancedPoll, config.PreciseTimers, shortReads);
+#endif
             for (int i = 0; i < config.Workers; i++) shards.Add(new Shard(this, i));
             listenerThread = new Thread(AcceptLoop) { IsBackground = true, Name = "Rill accept" };
             foreach (var shard in shards) shard.Thread.Start();
@@ -101,6 +129,9 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
             RequestStop();
             foreach (var shard in shards) if (shard.Thread.IsAlive) shard.Thread.Join();
             foreach (var shard in shards) shard.Poll.Dispose();
+#if RILL_POLL_PAIR
+            pair?.Dispose();
+#endif
             listenerPoll?.Dispose();
             Native.Close(listener);
             throw;
@@ -215,6 +246,10 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         Native.Close(listener);
         live.CloseAll(this);
         foreach (var shard in shards) { shard.Timers.Stop(); shard.Poll.Dispose(); }
+#if RILL_POLL_PAIR
+        pair?.Dispose();
+        ReportPollTrial();
+#endif
 #if RILL_SLOT_STUDY
         // Lifetime counters, outside the timed interval. Workers have joined.
         if (Environment.GetEnvironmentVariable("RILL_AOT_FINISH_BATCH") != null)
