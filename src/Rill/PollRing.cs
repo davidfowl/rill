@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.ComponentModel;
 using static Rill.Native;
+using static Rill.RingMemory;
 namespace Rill;
 
 // Linux x86-64, standard 64-byte SQEs and 16-byte CQEs. Submitters serialize
@@ -9,69 +10,20 @@ internal sealed unsafe class PollRing : Poller
 {
     const int Interrupted = 4, In = 1, Out = 4;
     [StructLayout(LayoutKind.Sequential)]
-    struct Offsets
-    {
-        public uint Head, Tail, Mask, Entries, A, B, ArrayOrFlags, Reserved;
-        public ulong User;
-    }
-    [StructLayout(LayoutKind.Sequential)]
-    struct Parameters
-    {
-        public uint SqCount, CqCount, Flags, Cpu, Idle, Features, Wq;
-        public fixed uint Reserved[3];
-        public Offsets Sq, Cq;
-    }
-    [StructLayout(LayoutKind.Explicit, Size = 64)]
-    struct Submission
-    {
-        [FieldOffset(0)] public byte Opcode;
-        [FieldOffset(4)] public int Fd;
-        [FieldOffset(28)] public uint PollMask;
-        [FieldOffset(32)] public ulong Id;
-    }
-    [StructLayout(LayoutKind.Sequential)]
-    struct Completion { public ulong Id; public int Result; public uint Flags; }
-    [StructLayout(LayoutKind.Sequential)]
     struct PollFd { public int Fd; public short Events, Returned; }
-    [DllImport("libc", EntryPoint = "syscall", SetLastError = true)]
-    static extern long Setup(long syscall, long count, ref Parameters parameters);
-    [DllImport("libc", EntryPoint = "syscall", SetLastError = true)]
-    static extern long Enter(long syscall, long ring, long submit, long min, long flags, nint sig, long size);
-    [DllImport("libc", SetLastError = true)] static extern nint mmap(nint addr, nuint len, int prot, int flags, int fd, long off);
-    [DllImport("libc")] static extern int munmap(nint addr, nuint len);
     [DllImport("libc", SetLastError = true)] static extern int poll(ref PollFd fd, nuint count, int timeout);
 
     readonly object producer = new();
-    Parameters p;
-    int fd = -1, signal = -1;
-    byte* sq;
-    byte* cq;
-    Submission* entries;
-    nuint sqBytes, cqBytes, entryBytes;
-
-    byte* Map(nuint len, long offset)
-    {
-        var address = mmap(0, len, 3, 1, fd, offset);
-        if (address == -1) throw new Win32Exception(Marshal.GetLastPInvokeError());
-        return (byte*)address;
-    }
+    readonly RingMemory ring;
+    int signal = -1;
 
     internal PollRing(int endpoints)
     {
-        if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture != Architecture.X64 ||
-           sizeof(Parameters) != 120 || sizeof(Completion) != 16) throw new PlatformNotSupportedException();
-        fd = (int)Setup(425, Math.Max(64, endpoints), ref p);
-        if (fd < 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+        if (RuntimeInformation.ProcessArchitecture != Architecture.X64)
+            throw new PlatformNotSupportedException();
+        ring = new RingMemory(endpoints);
         try
         {
-            sqBytes = p.Sq.ArrayOrFlags + 4 * p.SqCount;
-            cqBytes = p.Cq.B + 16 * p.CqCount;
-            entryBytes = 64 * p.SqCount;
-            bool single = (p.Features & 1) != 0;
-            if (single) sqBytes = Math.Max(sqBytes, cqBytes);
-            sq = Map(sqBytes, 0);
-            cq = single ? sq : Map(cqBytes, 0x8000000);
-            entries = (Submission*)Map(entryBytes, 0x10000000);
             signal = NewWake();
             Arm(signal, false, true, -1);
         }
@@ -84,7 +36,7 @@ internal sealed unsafe class PollRing : Poller
         if (tail - Volatile.Read(ref *(uint*)(ring + offsets.Head)) >= *(uint*)(ring + offsets.Entries))
             throw new IOException("Submission queue full");
         uint index = tail & *(uint*)(ring + offsets.Mask);
-        slots[index] = new Submission { Opcode = 6, Fd = socketFd, PollMask = mask, Id = id };
+        slots[index] = new Submission { Opcode = 6, Fd = socketFd, OperationFlags = mask, Id = id };
         ((uint*)(ring + offsets.ArrayOrFlags))[index] = index;
         Volatile.Write(ref *(uint*)(ring + offsets.Tail), tail + 1);
     }
@@ -93,9 +45,9 @@ internal sealed unsafe class PollRing : Poller
     {
         lock (producer)
         {
-            Publish(sq, p.Sq, entries, (int)fdValue, write ? 4u : 1u, unchecked((ulong)key));
+            Publish(ring.sq, ring.p.Sq, ring.entries, (int)fdValue, write ? 4u : 1u, unchecked((ulong)key));
             long result;
-            do { result = Enter(426, fd, 1, 0, 0, 0, 0); }
+            do { result = Enter(426, ring.fd, 1, 0, 0, 0, 0); }
             while (result < 0 && Marshal.GetLastPInvokeError() == Interrupted);
             if (result < 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
             if (result != 1) throw new IOException("Incomplete io_uring submission");
@@ -120,14 +72,14 @@ internal sealed unsafe class PollRing : Poller
 
     int Receive(Span<long> output, int timeout)
     {
-        int count = Drain(cq, p.Cq, output);
+        int count = Drain(ring.cq, ring.p.Cq, output);
         if (count != 0 || timeout == 0) return count;
-        var wait = new PollFd { Fd = fd, Events = In };
+        var wait = new PollFd { Fd = ring.fd, Events = In };
         int result = poll(ref wait, 1, timeout);
         if (result < 0 && Marshal.GetLastPInvokeError() == Interrupted) return 0;
         Check(result);
         if ((wait.Returned & 56) != 0) throw new IOException("Error polling io_uring fd");
-        return Drain(cq, p.Cq, output);
+        return Drain(ring.cq, ring.p.Cq, output);
     }
 
     internal override void Wake() => Signal(signal, true);
@@ -144,13 +96,9 @@ internal sealed unsafe class PollRing : Poller
 
     public override void Dispose()
     {
-        if (fd < 0) return;
-        if (entries != null) munmap((nint)entries, entryBytes);
-        if (cq != null && cq != sq) munmap((nint)cq, cqBytes);
-        if (sq != null) munmap((nint)sq, sqBytes);
-        Close(fd);
+        ring.Dispose();
         if (signal >= 0) Close(signal);
-        fd = -1;
+        signal = -1;
     }
 
     public static void LayoutTest()
@@ -166,7 +114,7 @@ internal sealed unsafe class PollRing : Poller
             ulong key = 0xabc1234500000000UL | (uint)i;
             Publish(ring, offsets, slots, 42, Out, key);
             var item = slots[i % 2];
-            if (item.Opcode != 6 || item.Fd != 42 || item.Id != key || item.PollMask != Out ||
+            if (item.Opcode != 6 || item.Fd != 42 || item.Id != key || item.OperationFlags != Out ||
                 ((uint*)(ring + 32))[i % 2] != i % 2) throw new Exception("Bad SQ entry");
             ((Completion*)(ring + 48))[i % 2] = new Completion { Id = item.Id, Result = In };
             Span<long> result = new long[1];

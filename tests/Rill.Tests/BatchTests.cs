@@ -1,0 +1,78 @@
+using System.ComponentModel;
+using Lab;
+using Rill;
+using static Rill.RingMemory;
+
+static class BatchTests
+{
+    static void Reject<T>(Action action) where T : Exception
+    {
+        try { action(); }
+        catch (T) { return; }
+        throw new Exception($"Expected {typeof(T).Name}");
+    }
+
+    internal static void Run()
+    {
+        const ulong tag = 0xAABBCCDD00000000;
+        var results = new int[64];
+        ulong seen = 0;
+        for (int i = 63; i >= 0; i--)
+            RingBatch.Accept(new Completion { Id = tag | (uint)i, Result = i - 11 }, tag, results, ref seen);
+        if (seen != ulong.MaxValue || results.Where((n, i) => n != i - 11).Any())
+            throw new Exception("Reordered ring completions");
+        Reject<IOException>(() => RingBatch.Accept(new Completion { Id = tag | 63 }, tag, results, ref seen));
+        seen = 0;
+        Reject<IOException>(() => RingBatch.Accept(new Completion { Id = tag - 1 }, tag, results, ref seen));
+        Reject<IOException>(() => RingBatch.Accept(new Completion { Id = tag | 64 }, tag, results, ref seen));
+        Reject<IOException>(() => RingBatch.Accept(new Completion { Id = tag, Flags = 2 }, tag, results, ref seen));
+        if (seen != 0 || RingBatch.Progress(-11, 18) != 0 || RingBatch.Progress(-4, 18) != 0)
+            throw new Exception("Invalid completion consumed data");
+        foreach (int size in new[] { 18, 22 })
+        {
+            for (int i = 1; i <= size; i++)
+                if (RingBatch.Progress(i, size) != i) throw new Exception("Short operation");
+            Reject<EndOfStreamException>(() => RingBatch.Progress(0, size));
+            Reject<Win32Exception>(() => RingBatch.Progress(-32, size));
+            Reject<IOException>(() => RingBatch.Progress(size + 1, size));
+        }
+        if (!OperatingSystem.IsLinux()) return;
+        Exercise("staged");
+        if (Environment.GetEnvironmentVariable("RILL_TEST_RING") != "1") return;
+        if (System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture ==
+            System.Runtime.InteropServices.Architecture.X64)
+        {
+            using var poller = new PollRing(64);
+            poller.Wake();
+            if (poller.Wait(new long[1], 1_000_000) != 0) throw new Exception("Spurious ring event");
+        }
+        Exercise("send");
+        Exercise("duplex");
+    }
+
+    static void Exercise(string driver)
+    {
+        using var server = new Server(() => new Realtime(), new() { Workers = 1 });
+        using var batch = new RingBatch(32, driver);
+        var peers = new List<Peer>();
+        try
+        {
+            for (int i = 0; i < 32; i++)
+            {
+                var peer = new Peer(server.Port);
+                peers.Add(peer);
+                peer.Upgrade();
+            }
+            foreach (int count in new[] { 1, 32, 7, 31, 32, 3 })
+            {
+                for (int i = 0; i < count; i++) batch.Stage(peers[i], i - count, [5, 8, 11, 19]);
+                batch.Flush();
+                Reject<IOException>(() => batch.Verify(peers[1]));
+                for (int i = 0; i < count; i++) batch.Verify(peers[i]);
+                batch.Reset();
+            }
+        }
+        finally { foreach (var peer in peers) peer.Dispose(); }
+        Console.WriteLine($"Verified {driver} WebSocket groups through 32 sockets");
+    }
+}

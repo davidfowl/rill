@@ -174,6 +174,12 @@ static class RefreshLab
         if (rate == 0 || Frequency != 1_000_000_000)
             throw new ArgumentException("The arrival timeline needs a paced run and a nanosecond clock");
 #endif
+        string driver = details ? Environment.GetEnvironmentVariable("RILL_WS_DRIVER") ?? "direct" : "direct";
+        if (driver != "direct" && (driver is not ("staged" or "send" or "duplex") ||
+            !OperatingSystem.IsLinux() || !Environment.Is64BitProcess || shards || readyFirst || probes != 0 ||
+            window > 32 || refill != window || masks != "buffer" ||
+            (rate > 0 && pacing is not ("pooled-batch" or "pooled-sleep"))))
+            throw new ArgumentException("Batch drivers require Linux FIFO, buffered masks, full refills up to 32 and pooled batch pacing");
         var senderCpus = details ? ThreadPlacement.Read("RILL_WS_SENDER_CPUS", senders) : null;
         int[]? verifier = null;
         if (pacing == "split")
@@ -266,6 +272,7 @@ static class RefreshLab
                         using var split = verifier == null ? null :
                             new SplitSender(peers, counts, window, verifier[0], h, due!, lag!);
                         if (senderCpus != null) ThreadPlacement.Pin(senderCpus[lane]);
+                        using var io = driver == "direct" ? null : new RingBatch(window, driver);
                         // An out-of-order reply is identified by its socket. FIFO
                         // needs only one timestamp per slot in the rolling window.
                         using var poller = readyFirst ? Poller.Create(EpollMode.Level) : null;
@@ -402,7 +409,8 @@ static class RefreshLab
                                                 RandomNumberGenerator.Fill(buffer);
                                                 maskPosition = 0;
                                             }
-                                            peers[id].Update(id % 17 - 8, buffer.AsSpan(maskPosition, 4));
+                                            if (io != null) io.Stage(peers[id], id % 17 - 8, buffer.AsSpan(maskPosition, 4));
+                                            else peers[id].Update(id % 17 - 8, buffer.AsSpan(maskPosition, 4));
                                             maskPosition += 4;
                                         }
                                         trace.Enter(Phase.Other, GetTimestamp());
@@ -410,6 +418,7 @@ static class RefreshLab
                                     if (++write == window) write = 0;
                                     pending++;
                                 }
+                                io?.Flush();
                                 if (elastic)
                                 {
                                     // Never reissue on a socket before checking its reply.
@@ -467,6 +476,7 @@ static class RefreshLab
                                             }
                                             if (timed) hits++;
                                         }
+                                        else if (io != null) io.Verify(peers[id]);
                                         else if (received != 0) peers[id].VerifyHead(reply, ref received, false);
                                         else if (probes == 0) peers[id].Verify();
                                         else
@@ -539,6 +549,7 @@ static class RefreshLab
                         }
                         trace.Prepare();
                         polls = misses = waits = 0;
+                        io?.Reset();
                         if (lanes) _ = SenderCpu.Now();
                         ready.Signal();
                         signalled = true;
@@ -555,6 +566,7 @@ static class RefreshLab
                         sampled.Wait();
                         lock (histogram)
                         {
+                            io?.Report(lane, h.Count);
                             trace.Report(lane);
 #if RILL_ARRIVALS
                             arrivals.Merge(stages);

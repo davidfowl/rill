@@ -56,13 +56,17 @@ internal sealed class Peer(int port) : IDisposable
     public void Update(long delta, ReadOnlySpan<byte> mask)
     {
         Span<byte> frame = stackalloc byte[22];
+        EncodeUpdate(frame, delta, mask);
+        Send(frame);
+    }
+    internal void EncodeUpdate(Span<byte> frame, long delta, ReadOnlySpan<byte> mask)
+    {
         frame[0] = 0x82; frame[1] = 0x90;
         if (mask.Length != 4) throw new ArgumentException(nameof(mask));
         mask.CopyTo(frame[2..6]);
         WriteInt64BigEndian(frame[6..], ++sequence);
         WriteInt64BigEndian(frame[14..], delta);
         for (int i = 0; i < 16; i++) frame[6 + i] ^= frame[2 + (i & 3)];
-        Send(frame);
         total += delta;
     }
     public void Verify()
@@ -113,7 +117,7 @@ internal sealed class Peer(int port) : IDisposable
         return true;
     }
 
-    void CheckState(ReadOnlySpan<byte> response)
+    internal void CheckState(ReadOnlySpan<byte> response)
     {
         if (response[0] != 0x82 || response[1] != 16 || ReadInt64BigEndian(response[2..]) != sequence ||
            ReadInt64BigEndian(response[10..]) != total) throw new IOException("State divergence");
