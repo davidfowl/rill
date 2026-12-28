@@ -1,0 +1,38 @@
+revision=41d6f611a88c620da1329864c803f02cfb811075 profile=recovery cpus=0,1,2,3 rounds=3 warm=2 seconds=4
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+sessions=4096 paired=4 policy=batch window=16,32 idle_ms=3000 slack_ns=1
+Linux 6.18.64 x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 0:0:0:0
+  2    2      0 1:1:1:0
+  3    3      0 1:1:1:0
+  4    4      0 2:2:2:0
+400000 100000
+11.0.101
+Microsoft.NETCore.App 11.0.1
+rustc 1.90.0 (1159e78c4 2025-09-14)
+14.2.0
+3.10.1
+8f8a41f1e82a2c8ddf8e700ae56f6e02c4097d0870a8fb17de9c47a8c5a502fd  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+f090867ac7003ee82ea2a37cf2ed8a74e11b23d89667bf5f84c1af823065cef6  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+b6a550117bad5a5940c7d2c3fb25133fc81480577caa9b304db6e97b2388c021  ./artifacts/peers/aot-speed/RillAot
+13bd92eb1af842e0391f9d54a11ea3d3e9c4d8050aceea498edcbcd1b6b04ffe  artifacts/peers/librill_wire.so
+3a8d24b225a9d45692b6df91dcfa3be86cf91f1b4c1168a34869033adbaf0406  scripts/compare-independent.sh
+a6c66e38ce3ddcc2041d78806c8032097828e98c94b5f1a921bd075e17bd8875  benchmarks/Rill.Benchmarks/ArrivalBatch.cs
+dbb89d3e9b7ebbd14e5e070d5703809f246a6d353aa7fb219893e11e2d26184e  benchmarks/Rill.Benchmarks/RefreshLab.cs
+cb52f26669159b2d953a1bfc4a91e4bccd1cf5b7494171729c3c1a3f364aae2f  benchmarks/Rill.Benchmarks/Peer.cs
+d55bc149a44cc02e83c27d1e0eecd16c2c6493be390ea9a0c0ec10646053298b  benchmarks/Rill.Benchmarks/MatchedProtocol.cs
+01917417e40bfb7ee5a8884a60c6ab0857b8889b16f30fa47111f6b5332bfce8  artifacts/peers/cpp-matched
+c1d452a2f9f6141a503a9f3f21a13ca3d79fe2b9730726118bad9f6c8d29af9a  artifacts/peers/rust/release/tokio-matched
+b66c093ec583f4bd77f881073d13ef77265fcf6ca5de991c3dc23f7629ca76a4  artifacts/independent-recovery/client/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
+c0eed37321b75fee52d0d73a51a56954e4ea5a54976877f42be0162519c3eccf  benchmarks/Rill.Benchmarks/SenderGaps.cs
+ec2ffe3db0fe40a022b816a5fa1f8e759de479fcdb4c34d62e4108785577aec8  benchmarks/Rill.Benchmarks/SenderTrace.cs
+31cb4b54b95c8dcfb19ffc00fe5bb208ce39e25801966ababba28bd4458a633d  benchmarks/Rill.Benchmarks/RefillTrace.cs
+ff2f997f4d51b1f5e618f5eb3b596454d29f33d8b36e9020aaf14151db8e5121  benchmarks/Rill.Benchmarks/RecoveryProbe.cs

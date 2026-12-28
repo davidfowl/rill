@@ -1,0 +1,20 @@
+source=41d6f611a88c620da1329864c803f02cfb811075 harness=41d6f611a88c620da1329864c803f02cfb811075 rid=linux-x64 pairs=8
+study=paired315 cpus=0,1,2,3 policy=SCHED_BATCH warm=2 seconds=4 slack_ns=1 completions=fifo
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+assignment_sha256=807d73c0f2433024c8e7a40b9e1d5f54e3bae003d91ad9c9eb74864f24658221
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+11.0.101
+Microsoft.NETCore.App 11.0.1
+15.2.0
+3.10.2
+2996195859046eeabdab1022af56e6af0da7f6a454da49d7296e59a36128f4e6  lanes.csv
+85bd95402fc74a8dfcd9d2580418e6b5e0f6551c0c137a9e567aa678ef714fe7  pressure.csv

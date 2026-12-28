@@ -1,0 +1,42 @@
+revision=41d6f611a88c620da1329864c803f02cfb811075 profile=recovery cpus=0,1,2,3 rounds=3 warm=2 seconds=4
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+sessions=4096 paired=4 policy=batch window=16,32 idle_ms=3000 slack_ns=1
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Vendor ID:                               ARM
+Model name:                              Neoverse-N2
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+13.3.0
+3.9.1
+fe0175f5ce41281e06ab84b8b3344047eb4d4d374b64c19b8fa5a7fe0c0ed58b  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+1f27eaf22bf2b0f38c49b869634d5c0e751ee93d9ffe890a049a57ead12aff32  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+b6acdd50002b0abb5323188110bcbd0ae6184c4e5c06a07621be87fc98f3858d  ./artifacts/peers/aot-speed/RillAot
+a46cdfbe4ef1e28a5a7737d117cff52379e83f44c522027d0d2c6949d263cdae  artifacts/peers/librill_wire.so
+3a8d24b225a9d45692b6df91dcfa3be86cf91f1b4c1168a34869033adbaf0406  scripts/compare-independent.sh
+a6c66e38ce3ddcc2041d78806c8032097828e98c94b5f1a921bd075e17bd8875  benchmarks/Rill.Benchmarks/ArrivalBatch.cs
+dbb89d3e9b7ebbd14e5e070d5703809f246a6d353aa7fb219893e11e2d26184e  benchmarks/Rill.Benchmarks/RefreshLab.cs
+cb52f26669159b2d953a1bfc4a91e4bccd1cf5b7494171729c3c1a3f364aae2f  benchmarks/Rill.Benchmarks/Peer.cs
+d55bc149a44cc02e83c27d1e0eecd16c2c6493be390ea9a0c0ec10646053298b  benchmarks/Rill.Benchmarks/MatchedProtocol.cs
+3d239a47db1bc76c868588abd396b847d56bcf7f111220cec5f027f2b25f57b4  artifacts/peers/cpp-matched
+5b540fb992ad15c6e9e106befebfbfbc1ab3f55786656dec0da303ba452b4d81  artifacts/peers/rust/release/tokio-matched
+5f4236837e6ca41fc92a943fb4a9d4a9934ea6f6d42e04a8f1e57143bbb08a80  artifacts/independent-recovery/client/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
+c0eed37321b75fee52d0d73a51a56954e4ea5a54976877f42be0162519c3eccf  benchmarks/Rill.Benchmarks/SenderGaps.cs
+ec2ffe3db0fe40a022b816a5fa1f8e759de479fcdb4c34d62e4108785577aec8  benchmarks/Rill.Benchmarks/SenderTrace.cs
+31cb4b54b95c8dcfb19ffc00fe5bb208ce39e25801966ababba28bd4458a633d  benchmarks/Rill.Benchmarks/RefillTrace.cs
+ff2f997f4d51b1f5e618f5eb3b596454d29f33d8b36e9020aaf14151db8e5121  benchmarks/Rill.Benchmarks/RecoveryProbe.cs

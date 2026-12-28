@@ -1,16 +1,14 @@
 // Calibrate the same binaries, then reconcile every timed arrival with
 // its lane and the phase, recovery and refill counters in diagnostic runs.
 import assert from 'node:assert/strict'
-import {execFileSync} from 'node:child_process'
+import {reportControl} from './blind-baseline-report.mjs'
 import {writeFileSync} from 'node:fs'
 import {join} from 'node:path'
-import {fileURLToPath} from 'node:url'
 import {lines,read,sum,median,table} from './trial-tables.mjs'
 import {checkCounters,checkLanes,kernel,natural,rate,rill,target} from './reply-checks.mjs'
 
 const dir=process.argv[2], blind=join(dir,'blind')
-const check=fileURLToPath(new URL('blind-baseline-report.mjs',import.meta.url))
-execFileSync(process.execPath,[check,blind])
+const baseline=reportControl(blind)
 const manifest=lines(dir,'manifest.txt')
 const [,revision,cpus]=manifest[0].match(/^revision=([a-f0-9]{40}) profile=recovery cpus=(\d+,\d+,\d+,\d+) rounds=3 warm=2 seconds=4$/)
 assert.equal(manifest[1],'gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle')
@@ -115,7 +113,8 @@ for(const t of trials) {
 }
 
 const out=['# WebSocket backlog recovery','',
-  'Source `'+revision+'`. See the [identical-binary control](blind/summary.md) before interpreting differences.',
+  'Source `'+revision+'`. In the [identical-binary control](blind/summary.md), '+baseline.pairs+'/8 pairs passed all variation limits and '+baseline.sustained+'/16 trials met the delivery floor.',
+  baseline.qualified?'The control met the repeatability limits.':'**The control failed. These measurements cannot establish a performance win.**',
   'Full drains 16 positions. Wide drains 32. Catchup drains 16 unless at least 128 unclaimed arrivals are due, then it can drain 32.','',
   '## Optimized client, 315K/s','',
   'Each row shows medians of three runs. Rate counts replies verified in four seconds. CPU and latency include every reply through drain.',

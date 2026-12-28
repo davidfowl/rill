@@ -56,6 +56,8 @@ The [per-thread records](../benchmarks/results/independent/local/blind-fifo/lane
 
 The [local ready-all control](../benchmarks/results/independent/local/blind-ready-all/pressure.csv) also cleared the delivery floor in all 16 trials. Its scheduled p99 ranged from 485 to 82,553 µs. Across the two policies, all 32 local trials cleared the delivery floor and none of the 16 pairs met all variation limits. Allowing independent replies did not make this baseline repeatable.
 
+The [backlog recovery study](backlog-recovery.md) measures sender CPU and runnable delay around long send and verification intervals. It also tests a bounded increase in group size when unclaimed arrivals are already overdue.
+
 ## What the client changes
 
 A sender can wait for the first socket it wrote to, even if 15 other sockets are already readable. It can also leave readable replies waiting while it sleeps until the next send. The [driver](../benchmarks/Rill.Benchmarks/RefreshLab.cs) measures both effects with one outstanding update per connection. All four policies start with a window of 16.

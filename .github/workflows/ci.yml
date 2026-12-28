@@ -170,6 +170,7 @@ jobs:
             node scripts/one-worker-report.mjs "benchmarks/results/one-worker/$host"
             node scripts/reply-report.mjs "benchmarks/results/reply-waits/$host"
             node scripts/overlap-report.mjs "benchmarks/results/overlap/$host"
+            node scripts/recovery-report.mjs "benchmarks/results/recovery/$host"
             for profile in probe plain; do
               node scripts/independent-report.mjs "benchmarks/results/independent/$host/$profile"
             done

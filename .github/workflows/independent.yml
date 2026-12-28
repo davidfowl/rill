@@ -1,9 +1,6 @@
 name: Independent WebSocket replies
 
 on:
-  push:
-    branches: [perf/backlog-recovery]
-    paths: [scripts/compare-independent.sh]
   workflow_dispatch:
     inputs:
       study:
@@ -19,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04-arm, ubuntu-latest]
-        profile: ${{ fromJSON((github.event_name == 'push' || inputs.study == 'recovery') && '["recovery"]' || '["probe","plain"]') }}
+        profile: ${{ fromJSON(inputs.study == 'recovery' && '["recovery"]' || '["probe","plain"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     env:
