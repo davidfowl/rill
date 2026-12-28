@@ -65,7 +65,7 @@ flowchart LR
 
 The [Windows backend](../src/Rill/IocpPoll.cs) associates each socket once. Overlapped `WSARecv` and `WSASend` owe a packet even after immediate success. An immediate non-pending failure gets a synthetic failure packet. The owner checks individual status in each bounded `GetQueuedCompletionStatusEx` batch. `CancelIoEx` is reserved for final close. Control packets use a separate completion key.
 
-The [Linux backend](../src/Rill/UringPoll.cs) submits single-shot `RECV` and `SEND` requests. The producer lock covers publication and enter, including submissions from stolen turns. It currently enters once per request. A poll on the ring descriptor waits for completions with a deadline, and an eventfd poll wakes the owner. Cancellation acknowledgments and wakeups have reserved IDs. A successful `ASYNC_CANCEL` acknowledgment cannot retire the target's buffer.
+The [Linux backend](../src/Rill/UringPoll.cs) submits single-shot `RECV` and `SEND` requests. By default the producer lock covers publication and enter for each request, including submissions from stolen turns. The [batched receive experiment](ring-submit.md) stages several receives on a single Balanced worker. A poll on the ring descriptor waits for completions with a deadline, and an eventfd poll wakes the owner. Cancellation acknowledgments and wakeups have reserved IDs. A successful `ASYNC_CANCEL` acknowledgment cannot retire the target's buffer.
 
 ## How much does a zero-byte IOCP receive save?
 

@@ -25,6 +25,7 @@ internal static class CompletionTests
         if (!windows && !(OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("RILL_TEST_RING") == "1"))
             return;
 
+        if (!windows) CancelBeforeFirstPoll();
         foreach (bool alternate in new[] { false, true })
         {
             var backend = new Options { UseIocp = windows, UseIoUring = !windows,
@@ -42,6 +43,56 @@ internal static class CompletionTests
                 Console.WriteLine($"{(windows ? "IOCP" : "io_uring")} {policy} zero={backend.IocpZeroByteReads} batch={backend.BatchRingReceives} passed fragmented reads, timer writes, slot reuse, duplex abort and shutdown");
             }
             Burst(backend with { Workers = 1, PollBatch = 8 });
+        }
+    }
+
+    // Normal Balanced polls every eight turns. Force a full SQ here, then
+    // cancel the first target of the next batch before any Wait. Leave its
+    // socket open and silent so a lost cancellation cannot pass via EOF.
+    static void CancelBeforeFirstPoll()
+    {
+        const int Count = 65, TimeoutUs = 20_000;
+        var pool = new CompletionPool(Count);
+        using var poll = new UringPoll(pool, Count, batchReads: true);
+        var peers = new List<Peer>(Count);
+        var sockets = new List<nint>(Count);
+        nint listener = Native.Listen(0, false, out int port);
+        try
+        {
+            for (int i = 1; i <= Count; i++)
+            {
+                peers.Add(new Peer(port));
+                nint fd = -1;
+                Wait(() => (fd = Native.Accept(listener)) != -1, "Cannot accept batch client");
+                sockets.Add(fd);
+                var c = new Connection(fd, 0) { Generation = 1 };
+                Check(!poll.Start(i, ref c, false, 1), "Early batch result");
+            }
+            Check(!poll.Retire(Count, sockets[^1]), "Canceled before target retirement");
+            for (int i = 1; i < Count; i++) peers[i - 1].Send([(byte)i]);
+            var tags = new long[Options.MaxEventsPerPoll];
+            var seen = new HashSet<long>();
+            Wait(() =>
+            {
+                int n = poll.Wait(tags, TimeoutUs, []);
+                for (int i = 0; i < n; i++) Check(seen.Add(tags[i]), "Repeated batch target");
+                return poll.Outstanding == 0;
+            }, "A staged receive or cancellation was lost");
+            Span<byte> input = stackalloc byte[1];
+            for (int i = 1; i <= Count; i++)
+            {
+                Check(seen.Remove((1L << 32) | (uint)i), "Missing batch target");
+                if (i < Count)
+                    Check(poll.Read(i, sockets[i - 1], input) == 1 && input[0] == i, "Misdirected receive");
+                Check(poll.Retire(i, sockets[i - 1]), "Target did not retire");
+            }
+        }
+        finally
+        {
+            Native.Close(listener);
+            foreach (var fd in sockets) Native.Close(fd);
+            foreach (var peer in peers) peer.Dispose();
+            if (poll.Outstanding == 0) pool.Dispose();
         }
     }
 

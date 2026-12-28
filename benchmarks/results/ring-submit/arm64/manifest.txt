@@ -1,0 +1,39 @@
+revision=f3baef61122a96479bfe35650d7db598347d12cd cpus=0,1,2,3 rounds=3 warm=2 seconds=4
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+sessions=4096 policy=batch paired=1 slack_ns=1 offers=150000,315000 loaded_ns=1000
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Vendor ID:                               ARM
+Model name:                              Neoverse-N2
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+13.3.0
+3.9.1
+28199681439d88c55c7758fe9e58755a2ac32eb864fafa38deb72684936a5221  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+4faacfea688b67e0915d64d9474c8b1eee8aea66f03bad836b10b35d22f27534  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+a46cdfbe4ef1e28a5a7737d117cff52379e83f44c522027d0d2c6949d263cdae  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+a8909306fcc002e98aa8f55ec9dc55dc6b2a7890abfd31743d93ba31011c63fa  artifacts/peers/aot-speed/RillAot
+3d239a47db1bc76c868588abd396b847d56bcf7f111220cec5f027f2b25f57b4  artifacts/peers/cpp-matched
+5b540fb992ad15c6e9e106befebfbfbc1ab3f55786656dec0da303ba452b4d81  artifacts/peers/rust/release/tokio-matched
+9b0ce3d64682f524dddba3298066d6e04860b46f61f3fc4212cb11c5bc91fb06  artifacts/ring-probe/artifacts/peers/aot-speed/RillAot
+716e15ca1e271bfa8fa1db48b44ba3df59ea90423e9cc0428396022cf0a3d2fa  scripts/compare-ring-submit.sh
+f8f71dc48c2d1ae351d38a8cbbcb2a6cbcfd286c4e90c35e006da4ecb1d94c02  src/Rill/UringPoll.cs
+213e51998acc1248a35a64b2c9b5043e2757fc902162a733aaf3b9e51c8b6e59  src/Rill/PollRing.cs
+403bd87998a8843fe6d8f733f04d1fa19ede5608b3e6c6f5e5c189bfa9a36cb3  benchmarks/Rill.Benchmarks/RefreshLab.cs

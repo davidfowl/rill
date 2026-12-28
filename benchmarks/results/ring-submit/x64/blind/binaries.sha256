@@ -1,0 +1,6 @@
+28199681439d88c55c7758fe9e58755a2ac32eb864fafa38deb72684936a5221  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+4faacfea688b67e0915d64d9474c8b1eee8aea66f03bad836b10b35d22f27534  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+6c23117dd8d879409457679e21f251795a5d17da18ad2e13da9659e8c683b59e  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+9d3bf078653639070544709c8a247f05707caa63b26f45c988c850b9e1be099b  artifacts/peers/aot-speed/RillAot

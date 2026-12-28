@@ -1,0 +1,4 @@
+revision=f8171fdee3ef4d2bdb819c19795d0e0a3bd6f8df cpus=0,1,2,3 rounds=3 warm=2 seconds=4 offer=315000
+chrt from util-linux 2.41.5
+se.slice                                     :              2100000
+7d401d14fb6bc5542c15fb9c9c97b374255b5ccaa841d6c911c0fe5aa0866159  scripts/compare-slices.sh

@@ -1,5 +1,7 @@
 # Reproducing the TCP benchmarks
 
+The [Linux receive submission experiment](ring-submit.md) compares immediate and batched io_uring with epoll, Tokio and C++ using the same application protocol. A separate local trial checks CPU time slices on the client and server.
+
 The [WebSocket reply experiment](reply-stamps.md) measures dispatch, parser, kernel receive and verification times. It includes separate uninstrumented trials and a blinded repeatability check.
 
 Start with the [six-server comparison on x64 and Arm64](comparison.md), the [WebSocket rate sweep](rates.md) and [worker allocation measurements](footprint.md#native-aot-at-the-transport-connection-counts).

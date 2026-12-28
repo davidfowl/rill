@@ -2,9 +2,6 @@ name: Linux receive submission
 
 on:
   workflow_dispatch:
-  push:
-    branches: [perf/ring-submit]
-    paths: [scripts/compare-ring-submit.sh]
 
 permissions:
   contents: read
@@ -52,6 +49,8 @@ jobs:
 
       - name: Run blind immediate controls and rotate the five servers
         run: bash scripts/compare-ring-submit.sh
+      - name: Reconcile worker calls, client CPU, TCP bytes and deadlines
+        run: node scripts/ring-submit-report.mjs artifacts/ring-submit
       - name: Preserve process and sender counters
         if: always()
         run: |

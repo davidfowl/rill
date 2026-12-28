@@ -130,3 +130,17 @@ export const kernel=t=>(t.cpu_s-t.server_user_s)*1e6/t.updates
 export const rate=t=>(t.rate?t.verified_by_end/4:t.updates_s)/1000
 export const latency=t=>t.rate?t.scheduled_p99_us:t.p99_us
 export const switches=t=>1000*t.client_voluntary/t.updates
+
+// A worker and its sender share each CPU. Count each scheduled arrival,
+// including the drain, and reconcile both directions with TCP_INFO.
+export function checkPaired(t,senders,w) {
+  assert.ok(t.workers===4 && t.senders===4 && t.window===16 && t.refill===16 &&
+    t.rate===(t.mode.startsWith('low')?150000:315000) && t.completions==='fifo' && t.pacing==='pooled-sleep')
+  checkCounters(t,true)
+  assert.ok(senders.every(l=>l.window===16))
+  checkLanes(t,senders)
+  for(const [k,v] of Object.entries(w)) if(!['profile','mode','engine'].includes(k)) assert.ok(natural(v),k)
+  assert.ok(w.window===16 && w.sockets===4092 && w.updates===t.updates && w.sent===22*t.updates+w.resent &&
+    w.received===18*t.updates && w.requests>=t.updates && w.replies>=t.updates &&
+    w.segments_out>=w.requests && w.segments_in>=w.replies)
+}

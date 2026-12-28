@@ -141,6 +141,9 @@ jobs:
           done
           bash -n scripts/compare-allocations.sh
           bash -n scripts/inspect-worker.sh
+          bash -n scripts/compare-ring-submit.sh
+          bash -n scripts/compare-slices.sh
+          node scripts/slices-report.mjs benchmarks/results/slices
           bash -n scripts/compare-reply-stamps.sh
           bash -n scripts/compare-jit-allocations.sh
           bash -n scripts/compare-processes.sh
@@ -199,6 +202,7 @@ jobs:
             node scripts/event-order-report.mjs "benchmarks/results/event-order/$host"
             node scripts/event-order-report.mjs "benchmarks/results/span-interop/$host"
             node scripts/ring-client-report.mjs "benchmarks/results/ring-client/$host"
+            node scripts/ring-submit-report.mjs "benchmarks/results/ring-submit/$host"
             node scripts/worker-snapshots-report.mjs "benchmarks/results/worker-snapshots/$host"
             node scripts/worker-snapshots-report.mjs "benchmarks/results/net11-workers/$host"
             grep -qx 'capture_faults=sample-only' "benchmarks/results/monitoring/$host/manifest.txt"

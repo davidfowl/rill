@@ -1,0 +1,41 @@
+revision=f3baef61122a96479bfe35650d7db598347d12cd cpus=0,1,2,3 rounds=3 warm=2 seconds=4
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+sessions=4096 policy=batch paired=1 slack_ns=1 offers=150000,315000 loaded_ns=1000
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+15.2.0
+3.10.2
+28199681439d88c55c7758fe9e58755a2ac32eb864fafa38deb72684936a5221  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+4faacfea688b67e0915d64d9474c8b1eee8aea66f03bad836b10b35d22f27534  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+6c23117dd8d879409457679e21f251795a5d17da18ad2e13da9659e8c683b59e  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+9d3bf078653639070544709c8a247f05707caa63b26f45c988c850b9e1be099b  artifacts/peers/aot-speed/RillAot
+49913ec11a48dc15b3f56989a4d33c3660f39586244c019ffa4fefd063540912  artifacts/peers/cpp-matched
+76f0a17dcf734d3f481462a18d66ff504633b2ed04b65d6b87f8931b867861b2  artifacts/peers/rust/release/tokio-matched
+8d0fb97ce9816893f2509eb275b9cf0dedd971539a964a02659b1c52655fe489  artifacts/ring-probe/artifacts/peers/aot-speed/RillAot
+716e15ca1e271bfa8fa1db48b44ba3df59ea90423e9cc0428396022cf0a3d2fa  scripts/compare-ring-submit.sh
+f8f71dc48c2d1ae351d38a8cbbcb2a6cbcfd286c4e90c35e006da4ecb1d94c02  src/Rill/UringPoll.cs
+213e51998acc1248a35a64b2c9b5043e2757fc902162a733aaf3b9e51c8b6e59  src/Rill/PollRing.cs
+403bd87998a8843fe6d8f733f04d1fa19ede5608b3e6c6f5e5c189bfa9a36cb3  benchmarks/Rill.Benchmarks/RefreshLab.cs
