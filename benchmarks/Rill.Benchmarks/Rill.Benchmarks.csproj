@@ -1,20 +1,24 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <Import Project="../../samples/Protocols.props" />
+  <Import Project="../../samples/Protocols.props" Condition="'$(PollBatchProbe)' != 'true'" />
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
-  <!-- Only root the in-process allocation probe when publishing Native AOT.
+  <!-- Only root the requested probe when publishing Native AOT.
        The regular multi-process driver needs its managed assembly location. -->
-  <PropertyGroup Condition="'$(AllocationProbe)' == 'true'">
+  <PropertyGroup Condition="'$(AllocationProbe)' == 'true' or '$(PollBatchProbe)' == 'true'">
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <ServerGarbageCollection>true</ServerGarbageCollection>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <DefineConstants>$(DefineConstants);RILL_REUSE_OUTPUT</DefineConstants>
+    <DefineConstants Condition="'$(AllocationProbe)' == 'true'">$(DefineConstants);RILL_REUSE_OUTPUT</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(AllocationProbe)' == 'true'">
     <Compile Include="AllocationLab.cs;BenchmarkTimers.cs;MatchedProtocol.cs;Peer.cs;Protocols.cs;Requests.cs" />
     <Compile Include="../peers/AllocationProbe.cs" Link="Program.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(PollBatchProbe)' == 'true'">
+    <Compile Include="PollerStudy*.cs" />
+    <Compile Include="../peers/PollBatch.cs" Link="Program.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Rill/Rill.csproj" />

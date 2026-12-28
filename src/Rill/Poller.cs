@@ -96,6 +96,9 @@ internal abstract unsafe class Poller : IDisposable
             return Count(epoll_wait(ep, batch, length, Ms(us)));
         }
 
+        // Both Linux waits initialize the first n event records. Only read
+        // their data fields, never ABI padding or the unused tail of the batch.
+        [SkipLocalsInit]
         internal override int Wait(Span<long> output, int timeoutUs)
         {
             byte* batch = stackalloc byte[16 * output.Length];

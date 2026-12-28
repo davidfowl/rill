@@ -9,7 +9,7 @@ app=$root/$relative
 layout=${LAYOUT:-paired}
 study=$layout
 case $study in
-  refresh|turn|write|dequeue|readwait) layout=paired ;;
+  refresh|turn|write|dequeue|readwait|waitbatch) layout=paired ;;
 esac
 case $layout in
   paired)
@@ -22,7 +22,7 @@ case $layout in
     profiles=(candidate tokio cpp libuv netty kestrel)
     order=(0 1 5 2 4 3)
     rounds=3 stride=2 warm=4 policy=other ordering=shuffle ;;
-  *) echo "Expected LAYOUT=paired, shared, isolated, refresh, turn, write, dequeue or readwait" >&2; exit 1 ;;
+  *) echo "Expected LAYOUT=paired, shared, isolated, refresh, turn, write, dequeue, readwait or waitbatch" >&2; exit 1 ;;
 esac
 out=$root/artifacts/receive
 if [[ -e $out ]]; then out=$(mktemp -d "$root/artifacts/receive.XXXXXXXX"); fi
@@ -49,6 +49,9 @@ elif [[ $study == dequeue ]]; then
 elif [[ $study == readwait ]]; then
   base=ad150d0e099c6f17a07014289cc0e0a67e2a7bb3
   version=archived
+elif [[ $study == waitbatch ]]; then
+  base=16bed54c5deaec70d1626ff39d8faa8a59a2bcd7
+  version=working
 elif [[ -z $version ]]; then
   if [[ $layout == paired ]]; then version=scratch; else version=working; fi
 fi
@@ -97,6 +100,7 @@ if [[ $layout == paired ]]; then
     case $study in
       refresh) file=src/Rill/IProtocol.cs ;;
       turn|dequeue|readwait) file=src/Rill/Scheduler.cs ;;
+      waitbatch) file=src/Rill/Poller.cs ;;
       write) file=benchmarks/Rill.Benchmarks/MatchedProtocol.cs ;;
       *) exit 1 ;;
     esac
@@ -158,6 +162,9 @@ unset RILL_WS_READ_PROBES RILL_WS_REPLICA_CPUS RILL_WS_PACED_WARMUP
       benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll
   fi
 } | tee "$out/manifest.txt"
+if [[ $study == waitbatch ]]; then
+  bash scripts/compare-poll-batches.sh "$stage" "$out" "$rid" "${cpus%%,*}" "$root"
+fi
 for kind in pressure network resident; do
   echo "profile,$(dotnet "$app" "$kind" header)" | tee "$out/$kind.csv"
 done
