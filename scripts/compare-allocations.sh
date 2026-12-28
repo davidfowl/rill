@@ -40,6 +40,7 @@ export RILL_API=inline-timed RILL_IDLE_MS=3000 LD_LIBRARY_PATH=$PWD/artifacts/pe
   uname -srmo
   LC_ALL=C lscpu | grep -E '^(Architecture|Vendor ID|Model name|Thread\(s\) per core|Hypervisor vendor|Virtualization type):'
   dotnet --version
+  dotnet --list-runtimes | awk '/^Microsoft.NETCore.App / {print $1,$2}'
   sha256sum artifacts/peers/{librill_wire.so,http.bin,redis.bin} "$exe"
 } | tee "$out/manifest.txt"
 if [[ $snapshots == true ]]; then
