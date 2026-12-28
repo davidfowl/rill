@@ -14,7 +14,6 @@ internal sealed class RioPoll : CompletionPoller
     }
 
     readonly RioQueue queue;
-    readonly CompletionPool pool;
     readonly Dictionary<int, Session> sessions = [];
     readonly Queue<ulong> failed = new();
     RioQueue.Slice staged;
@@ -23,11 +22,25 @@ internal sealed class RioPoll : CompletionPoller
     internal long Batches { get; private set; }
     internal RioQueue Queue => queue;
 
-    internal RioPoll(CompletionPool pool, int capacity) : base(pool, postOnly: true)
+    internal RioPoll(CompletionPool pool, int capacity, int receiveBytes = CompletionPool.InlineBytes,
+        int bulkBytes = 0, int warmSends = 0) : base(pool, postOnly: true)
     {
-        this.pool = pool;
-        queue = new(capacity);
+        queue = new(capacity, receiveBytes, bulkBytes);
+        if (warmSends == 0) return;
+        try
+        {
+            queue.Warm(warmSends);
+            sessions.EnsureCapacity(warmSends);
+        }
+        catch { queue.Dispose(); throw; }
     }
+
+    // The completion cells carry no read payload. A result stays in the
+    // socket's registered range until the protocol has taken all of it. No
+    // receive is posted over unread bytes, because Start requires an idle cell.
+    protected override int ReadCapacity(int inline) => queue.ReceiveBytes;
+    protected override ReadOnlySpan<byte> Input(int id, ReadOnlySpan<byte> inline) =>
+        CollectionsMarshal.GetValueRefOrNullRef(sessions, id).Read.Data;
 
     static int Id(ulong token) => (int)(token & int.MaxValue);
     static bool WriteBit(ulong token) => (token & (1UL << 31)) != 0;
@@ -37,7 +50,9 @@ internal sealed class RioPoll : CompletionPoller
     // unsubmitted and the next turn stages its own bytes before posting.
     internal int Stage(ReadOnlySpan<byte> source)
     {
-        if (staged.Capacity == 0) staged = queue.Rent(true);
+        // Rent the larger registration only when one page cannot hold the output.
+        if (staged.Capacity == 0)
+            staged = queue.BulkBytes != 0 && source.Length > Environment.SystemPageSize ? queue.RentBulk() : queue.Rent(true);
         int length = Math.Min(source.Length, staged.Capacity);
         source[..length].CopyTo(staged.Data);
         return length;
@@ -57,7 +72,7 @@ internal sealed class RioPoll : CompletionPoller
             slice = staged;
             staged = default;
         }
-        else slice = queue.Rent(false);
+        else if (slice.Capacity == 0) slice = queue.Rent(false); // kept until Detach
         // A rejected submission owes no kernel packet. Keep it in the same
         // retirement protocol so the error closes just the affected socket.
         if (queue.Post(session.Queue, write, slice, 0, length, token) != 0) failed.Enqueue(token);
@@ -87,7 +102,9 @@ internal sealed class RioPoll : CompletionPoller
         if (fd != -1) Native.Close(fd);
         // Stop closes every socket before Drain. Retain the slice lookup
         // through that final drain, even though live slots are already gone.
-        if (!stopping) sessions.Remove(id);
+        if (stopping || !sessions.Remove(id, out var session)) return;
+        // Both targets have retired. Free the receive range for the next socket.
+        if (session.Read.Capacity != 0) queue.Return(false, session.Read);
     }
 
     long Finish(ulong token, int bytes)
@@ -95,10 +112,11 @@ internal sealed class RioPoll : CompletionPoller
         int id = Id(token);
         ref var session = ref CollectionsMarshal.GetValueRefOrNullRef(sessions, id);
         bool write = WriteBit(token);
-        ref var slice = ref (write ? ref session.Write : ref session.Read);
-        if (!write && bytes > 0) slice.Data[..bytes].CopyTo(pool.Find(id, false).Data);
-        queue.Return(write, slice);
-        slice = default;
+        if (write)
+        {
+            queue.Return(true, session.Write);
+            session.Write = default;
+        }
         return Complete(token, bytes);
     }
 

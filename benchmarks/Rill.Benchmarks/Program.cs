@@ -69,6 +69,9 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
         UseIoUring = Environment.GetEnvironmentVariable("RILL_RING") == "1",
         UseIocp = Environment.GetEnvironmentVariable("RILL_IOCP") == "1",
         UseRio = Environment.GetEnvironmentVariable("RILL_RIO") == "1",
+        RioReceiveBytes = int.Parse(Environment.GetEnvironmentVariable("RILL_RIO_RECEIVE") ?? "64"),
+        RioBulkSendBytes = int.Parse(Environment.GetEnvironmentVariable("RILL_RIO_BULK") ?? "0"),
+        RioWarmSends = int.Parse(Environment.GetEnvironmentVariable("RILL_RIO_WARM") ?? "0"),
         IocpZeroByteReads = Environment.GetEnvironmentVariable("RILL_IOCP_ZERO") == "1",
         ConnectionTimers = Enum.Parse<TimerIndex>(Environment.GetEnvironmentVariable("RILL_TIMERS") ?? "Heap"),
         MaxConnections = int.Parse(Environment.GetEnvironmentVariable("RILL_LIMIT") ?? "4096")
@@ -99,6 +102,12 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
     Console.WriteLine(server.Port);
     while (Console.ReadLine() is string command)
     {
+        if (command == "registered")
+        {
+            // The pools only grow. Ask after the measured clients go quiet.
+            Console.WriteLine(server.RioRegisteredBytes);
+            continue;
+        }
 #if RILL_TIMING
         if (command is "clock-start" or "clock-stop")
         {
@@ -154,7 +163,9 @@ if (args is ["bench", var repeats, var seconds, var wsSeconds, var workers, var 
 {
     string[] names = kind == "all" ? ["redis", "http", "ws"] : [kind];
     string[] modes = variant == "all" ? Enum.GetNames<Scheduling>() : variant.Split(',');
-    Console.WriteLine("run,work,policy,workers,clients,seconds,operations,ops_s,body_gbps,p50_us,p99_us,p999_us,max_us,miss_50ms,cpu_s,cpu_cores,cpu_us_op,alloc_B_op,gen0,rss_ready_MiB,rss_end_MiB,rss_high_MiB,heap_end_MiB,turns,polls,rearms,steals,blocked,rx_bytes,tx_bytes,slowest_client_ops,fastest_client_ops");
+    bool rioSizes = Environment.GetEnvironmentVariable("RILL_RIO") == "1" && Environment.GetEnvironmentVariable("RILL_RIO_REPORT") == "1";
+    Console.WriteLine("run,work,policy,workers,clients,seconds,operations,ops_s,body_gbps,p50_us,p99_us,p999_us,max_us,miss_50ms,cpu_s,cpu_cores,cpu_us_op,alloc_B_op,gen0,rss_ready_MiB,rss_end_MiB,rss_high_MiB,heap_end_MiB,turns,polls,rearms,steals,blocked,rx_bytes,tx_bytes,slowest_client_ops,fastest_client_ops" +
+        (rioSizes ? ",registered_B" : ""));
     for (int r = 0; r < int.Parse(repeats); r++)
         foreach (string name in names)
             for (int i = 0; i < modes.Length; i++)
@@ -164,7 +175,7 @@ if (args is ["bench", var repeats, var seconds, var wsSeconds, var workers, var 
                 using var remote = new Remote(name, mode, workers);
                 if (duration < 1) throw new ArgumentOutOfRangeException(nameof(duration));
                 var m = name == "ws" ? Load.State(remote, duration) : Load.Saturated(remote, name, duration);
-                m.Print(r + 1, name, mode, workers);
+                m.Print(r + 1, name, mode, workers, rioSizes ? remote.Registered() : null);
             }
     return;
 }
@@ -211,6 +222,12 @@ sealed class Remote : IDisposable, IEndpoint
     {
         child.StandardInput.WriteLine(collect ? "collect" : "sample");
         return JsonSerializer.Deserialize<Snapshot>(child.StandardOutput.ReadLine() ?? throw new IOException("Lost server"))!;
+    }
+    // High-water registered bytes over all workers, with the clients still connected.
+    public long Registered()
+    {
+        child.StandardInput.WriteLine("registered");
+        return long.Parse(child.StandardOutput.ReadLine() ?? throw new IOException("Lost server"));
     }
     public void Dispose()
     {
@@ -261,7 +278,7 @@ sealed class Histogram
 record Result(Snapshot Before, Snapshot After, Histogram Latency, double Seconds, int Clients,
               int Batch, int BodyBytes, long Least, long Most)
 {
-    public void Print(int run, string work, string mode, string workers)
+    public void Print(int run, string work, string mode, string workers, long? registered = null)
     {
         long ops = Latency.Count * Batch;
         double rate = ops / Seconds, cpu = (After.Cpu - Before.Cpu) / 1e7;
@@ -274,7 +291,7 @@ record Result(Snapshot Before, Snapshot After, Histogram Latency, double Seconds
             After.Gen0 - Before.Gen0, Before.Rss / 1048576d, After.Rss / 1048576d, After.High / 1048576d,
             After.Heap / 1048576d, a.Turns - b.Turns, a.Polls - b.Polls, a.Arms - b.Arms,
             a.Steals - b.Steals, a.WouldBlock - b.WouldBlock, a.ReadBytes - b.ReadBytes,
-            a.WrittenBytes - b.WrittenBytes, Least, Most));
+            a.WrittenBytes - b.WrittenBytes, Least, Most) + (registered is { } bytes ? "," + bytes : ""));
     }
 }
 

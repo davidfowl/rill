@@ -12,7 +12,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -78,6 +78,47 @@ jobs:
               if ($LASTEXITCODE) { throw "Application trial failed for $backend" }
             }
             $first,$second = $second,$first
+          }
+      - name: Repeat the idle snapshot with larger RIO receive ranges
+        run: |
+          foreach ($size in 512,4096) {
+            $env:RILL_RIO_RECEIVE = $size
+            dotnet $env:APP rio-idle rio > "records/idle-rio-$size.csv"
+            if ($LASTEXITCODE) { throw "Idle shutdown failed at $size bytes" }
+          }
+      - name: Vary RIO receive, bulk send and prewarmed sizes against ordinary IOCP
+        env:
+          RILL_API: inline-timed
+          RILL_TIMERS: HierarchicalWheel
+          RILL_GC: server
+          RILL_GC_REPORT: 1
+        run: |
+          # name = receive bytes, bulk send bytes, prewarmed send pages per worker
+          $shapes = [ordered]@{
+            'iocp' = $null; 'r64' = 64,0,0; 'r512' = 512,0,0; 'b64k' = 64,65536,0
+            'r512-b64k' = 512,65536,0; 'r512-b64k-warm' = 512,65536,128
+          }
+          $names = @($shapes.Keys)
+          $start = [int]('${{ matrix.idle }}' -eq 'rio')
+          foreach ($round in 1..4) {
+            $order = @(0..($names.Count - 1) | ForEach-Object { $names[($_ + $round - 1 + $start) % $names.Count] })
+            if ($round % 2 -eq 0) { [array]::Reverse($order) }
+            foreach ($name in $order) {
+              $shape = $shapes[$name]
+              foreach ($variable in 'RILL_RIO_RECEIVE','RILL_RIO_BULK','RILL_RIO_WARM','RILL_RIO_REPORT') {
+                Remove-Item "Env:$variable" -ErrorAction SilentlyContinue
+              }
+              $env:RILL_RIO = [int]($null -ne $shape)
+              $env:RILL_IOCP = [int]($null -eq $shape)
+              if ($null -ne $shape) {
+                $env:RILL_RIO_RECEIVE = $shape[0]
+                $env:RILL_RIO_BULK = $shape[1]
+                $env:RILL_RIO_WARM = $shape[2]
+                $env:RILL_RIO_REPORT = 1
+              }
+              dotnet $env:APP bench 1 3 4 2 all Balanced > "records/size-$round-$name.csv"
+              if ($LASTEXITCODE) { throw "Size trial failed for $name" }
+            }
           }
       - name: Validate measurements
         run: dotnet run --file scripts/RioReport.cs -- records

@@ -42,7 +42,9 @@ flowchart TD
 
 ### What memory is reserved?
 
-The worker splits a registered page into disjoint 64-byte receive ranges. Each completed read is copied into the existing completion cell before the worker releases the range. A later turn can consume a partial result. Every simultaneous send needs exclusive use of an entire registration. The worker copies output directly into a separately registered page and can send up to 4 KiB on these hosts. It recycles pages at completion and retains the high-water pool until disposal. An idle socket that has never sent anything requires no transmit registration.
+The worker splits a registered page into disjoint 64-byte receive ranges. A socket keeps its range from its first receive until it closes. A completed read stays in that range and the protocol copies from it. The worker posts the next receive only after the protocol has taken every byte, so a later turn can consume a partial result. The completion cells carry no read payload for RIO. The measured revision instead copied each read into a 64-byte cell and returned the range at completion. Every simultaneous send needs exclusive use of an entire registration. The worker copies output directly into a separately registered page and can send up to 4 KiB on these hosts. It recycles pages at completion and retains the high-water pool until disposal. An idle socket that has never sent anything requires no transmit registration.
+
+Three internal options change these sizes for the [follow-up below](#receive-and-send-sizes). The defaults keep 64-byte receives, page sends and no prewarming.
 
 Registered bytes cover only the page-aligned ranges given to Winsock. Each page currently uses a pinned managed array of up to two pages minus one byte for alignment. Account separately for the regular completion cells, session dictionary, per-socket request queues, runtime and kernel memory. Each worker sizes its completion queue for twice the global connection cap to tolerate concentration on one worker. See the [Windows API notes](native.md#windows-registered-io) for the buffer lifetime rules. This path still copies payloads.
 
@@ -93,6 +95,16 @@ Each cell shows median ordinary IOCP → RIO. The eight same-host pairs per work
 The turn counts help explain the difference. A Redis pipeline carries 352 input bytes. A 64-byte RIO receive takes at least six reads to cover it. The measured RIO path used 12 turns per pipeline versus about one for IOCP. Each 1,048,660-byte HTTP reply needs 257 registered sends at 4 KiB. The records show 258 turns per response versus about five on IOCP. These limits are implementation choices. A follow-up could vary receive and transmit size separately and track the cost in retained memory.
 
 Both servers verified every scheduled WebSocket update. RIO took two turns per update versus one on IOCP. Median measured server allocation was 104.85 B/update for RIO and 0.43 B/update for IOCP on both runners. The interval includes growth of the on-demand pools when 128 peers become active together. No application trial reported a Gen 0 collection. A prewarmed allocation test would help separate pool growth from continuing costs.
+
+## Receive and send sizes
+
+This follow-up is **unmeasured**. The results above predate it.
+
+* `RioReceiveBytes` sets the range each socket holds, a power of two from 64 through 4,096. At 512 bytes one receive can cover a 352-byte Redis pipeline. Idle sockets then lock 512 bytes each, 2 MiB at 4,096 sockets.
+* `RioBulkSendBytes` adds a second pool of larger registrations, a multiple of the page size up to 1 MiB. The worker rents one only when the pending output exceeds a page and returns it at completion. Short replies keep using single pages. At 64 KiB a 1 MiB HTTP body needs 17 sends.
+* `RioWarmSends` registers that many send pages on each worker at startup and reserves the session table, so a first burst of writers neither allocates nor registers.
+
+The [workflow](../.github/workflows/rio-comparison.yml) now rotates ordinary IOCP and five RIO shapes through four rounds of the three application checks. It records turns, CPU, p99, allocation and the high-water registered bytes per trial. It also repeats the 4,096-socket idle snapshot at 512 and 4,096 bytes. The [validator](../scripts/RioReport.cs) checks accounting and registration bounds and adds a table when these records exist. The Windows tests repeat every RIO lifetime check with 512-byte receives, 64 KiB bulk sends and a prewarmed pool, and with 4,096-byte receives.
 
 ## Reproduce
 

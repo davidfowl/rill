@@ -112,6 +112,9 @@ internal abstract class CompletionPoller(CompletionPool pool, bool postOnly = fa
     protected abstract void Submit(nint fd, bool first, ulong token, CompletionKind kind, nint address, int length);
     protected abstract void Cancel(nint fd, ulong token, nint address);
     protected abstract int Receive(Span<long> output, int timeoutUs);
+    // A backend may keep received bytes outside the completion cell.
+    protected virtual int ReadCapacity(int inline) => inline;
+    protected virtual ReadOnlySpan<byte> Input(int id, ReadOnlySpan<byte> inline) => inline;
     internal sealed override int Wait(Span<long> output, int timeoutUs, Span<byte> scratch) => Receive(output, timeoutUs);
     internal sealed override void Arm(nint fd, bool write, bool first, long key) =>
         throw new NotSupportedException("A completion needs a connection and a buffer range.");
@@ -150,8 +153,9 @@ internal abstract class CompletionPoller(CompletionPool pool, bool postOnly = fa
         {
             int available = maxInput - (c.End - c.Start);
             if (available <= 0) throw new InvalidOperationException("No space for an asynchronous read");
-            op.Kind = slot.Data.IsEmpty ? CompletionKind.PollRead : CompletionKind.Receive;
-            op.Length = Math.Min(available, slot.Data.Length);
+            int capacity = ReadCapacity(slot.Data.Length);
+            op.Kind = capacity == 0 ? CompletionKind.PollRead : CompletionKind.Receive;
+            op.Length = Math.Min(available, capacity);
         }
         Interlocked.Increment(ref outstanding);
         Volatile.Write(ref op.State, Posted);
@@ -200,7 +204,7 @@ internal abstract class CompletionPoller(CompletionPool pool, bool postOnly = fa
         if (result > 0 && !write)
         {
             int n = Math.Min(destination.Length, result - op.Offset);
-            slot.Data.Slice(op.Offset, n).CopyTo(destination);
+            Input(id, slot.Data).Slice(op.Offset, n).CopyTo(destination);
             op.Offset += n;
             if (op.Offset < result) return n;
             result = n;

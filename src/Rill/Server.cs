@@ -41,6 +41,14 @@ public sealed record Options
     public bool UseIocp { get; init; }
     /// <summary>Experimental Windows x64 registered I/O. Requires Balanced scheduling.</summary>
     public bool UseRio { get; init; }
+    // RIO experiment. Bytes of registered memory held by each socket's
+    // receive, a power of two from 64 through one page.
+    internal int RioReceiveBytes { get; init; } = CompletionPool.InlineBytes;
+    // RIO experiment. Size of the registrations rented for output longer
+    // than one page, a multiple of the page size up to 1 MiB. Zero disables them.
+    internal int RioBulkSendBytes { get; init; }
+    // RIO experiment. One-page send registrations each worker creates at startup.
+    internal int RioWarmSends { get; init; }
     // Matched experiment. Avoid the usual synchronous write on IOCP.
     internal bool PostOnlyIocp { get; init; }
     // Windows benchmark control. A zero-length receive signals that a
@@ -93,6 +101,16 @@ public sealed record Options
             throw new ArgumentException("RIO request queues require an exclusive worker.");
         if (options.UseRio && (options.UseIoUring || options.UseIocp) || options.UseIoUring && options.UseIocp)
             throw new ArgumentException("Select only one completion backend.");
+        if (!options.UseRio && (options.RioReceiveBytes != CompletionPool.InlineBytes || options.RioBulkSendBytes != 0 ||
+            options.RioWarmSends != 0))
+            throw new ArgumentException("Registered buffer sizes require RIO.");
+        if (options.RioReceiveBytes is < CompletionPool.InlineBytes or > 4096 || !int.IsPow2(options.RioReceiveBytes))
+            throw new ArgumentException("A RIO receive takes a power of two from 64 through 4096 bytes.");
+        if (options.RioBulkSendBytes != 0 && (options.RioBulkSendBytes is <= 4096 or > RioQueue.MaxBulkBytes ||
+            options.RioBulkSendBytes % 4096 != 0))
+            throw new ArgumentException("A RIO bulk send takes a multiple of 4096 bytes above one page, up to 1 MiB.");
+        if (options.RioWarmSends < 0 || options.RioWarmSends > options.MaxConnections)
+            throw new ArgumentException("Prewarmed RIO sends range from zero through the connection limit.");
         if (options.UseRio && (!OperatingSystem.IsWindows() ||
             System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture != System.Runtime.InteropServices.Architecture.X64))
             throw new PlatformNotSupportedException("RIO requires Windows x64.");
@@ -202,6 +220,8 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
     }
 
     internal Poller WorkerPoller(int worker) => shards[worker].Poll;
+    // Diagnostic. Each worker updates its own total, so read it while idle.
+    long IServerControl.RioRegisteredBytes => shards.Sum(s => (s.Completion as RioPoll)?.Queue.RegisteredBytes ?? 0L);
 
     public Statistics Stats
     {
@@ -232,7 +252,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         config = options ?? new();
         Options.Validate(config);
         if (config.UseIoUring || config.UseIocp || config.UseRio)
-            completions = new(config.MaxConnections, config.IocpZeroByteReads, externalWrites: config.UseRio);
+            completions = new(config.MaxConnections, config.IocpZeroByteReads || config.UseRio, externalWrites: config.UseRio);
 #if RILL_POLL_PAIR
         string? trial = config.PollTrial ?? Environment.GetEnvironmentVariable("RILL_POLL_TRIAL");
         if (trial != null)

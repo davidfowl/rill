@@ -204,8 +204,83 @@ foreach (var work in new[] { "redis", "http", "ws" })
         Line($"| {work} | {engine} | {M("ops_s"):F0} | {M("body_gbps"):F4} | {M("cpu_us_op"):F3} | {M("p99_us"):F1} | " +
             $"{M("alloc_B_op"):F4} | {rows.Sum(r => r["gen0"])} | {M("rss_end_MiB"):F2} |");
     }
+
+// Optional follow-up. Older runner directories have no size trials.
+int sized = 0;
+if (File.Exists(Path.Combine(dir, "size-1-iocp.csv")))
+{
+    (string Name, int Receive, int Bulk, int Warm)[] shapes = [("iocp", 0, 0, 0), ("r64", 64, 0, 0), ("r512", 512, 0, 0),
+        ("b64k", 64, 65536, 0), ("r512-b64k", 512, 65536, 0), ("r512-b64k-warm", 512, 65536, 128)];
+    var trials = new List<(string Shape, string Work, Row Row)>();
+    foreach (var shape in shapes)
+        for (int round = 1; round <= 4; round++)
+        {
+            bool rio = shape.Name != "iocp";
+            var rows = Read($"size-{round}-{shape.Name}", AppHeader + (rio ? ",registered_B" : ""), 3).ToArray();
+            foreach (var (row, work) in rows.Zip(new[] { "redis", "http", "ws" }))
+            {
+                var (peers, rx, tx) = work switch { "redis" => (24, 22, 71), "http" => (8, 41, 1048660), _ => (1024, 22, 18) };
+                var ops = row["operations"];
+                Check(row.Fields["work"] == work && row.Fields["policy"] == "Balanced" && row["workers"] == 2 &&
+                    row["clients"] == peers && row["slowest_client_ops"] > 0 && ops > 0 && row["seconds"] >= (work == "ws" ? 4 : 3) &&
+                    (work != "ws" || ops == 4 * 20 * 128) && (work != "redis" || ops % 16 == 0) &&
+                    row["rx_bytes"] == rx * ops && row["tx_bytes"] == tx * ops &&
+                    Math.Abs(row["ops_s"] - ops / row["seconds"]) < 0.001, $"size {shape.Name} {round} {work} accounting");
+                if (rio)
+                {
+                    // Every socket holds one receive range and each of two workers rounds
+                    // up to a page. A socket can also keep one send registration of each
+                    // kind. Allow 64 sockets beyond the measured clients for setup.
+                    double held = row["registered_B"], reads = Math.Ceiling(peers * shape.Receive / (double)Page) * Page;
+                    int most = peers + 64;
+                    Check(held % Page == 0 && held >= reads + 2.0 * shape.Warm * Page &&
+                        held <= (Math.Ceiling(most * shape.Receive / (double)Page) + 2) * Page +
+                            (2.0 * shape.Warm + most) * Page + (double)most * shape.Bulk,
+                        $"size {shape.Name} {round} {work} registrations");
+                }
+                trials.Add((shape.Name, work, row));
+                sized++;
+            }
+        }
+    Line();
+    Line("## Receive and send sizes");
+    Line();
+    Line("Medians of four rounds with a fixed client. The server order rotates and reverses between rounds. " +
+        "A shape names the bytes each socket's receive holds, the size of registrations rented for output above one page " +
+        "and the send pages each worker registers at startup. Turns, CPU and allocation are per operation. " +
+        "Registered KiB is the high-water total across both workers after the measured interval.");
+    Line();
+    Line("| Work | Server | Receive B | Bulk send B | Warm sends | Ops/s | Gbit/s | CPU µs | p99 µs | Turns | Alloc B | Gen 0 | Registered KiB | End MiB |");
+    Line("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    foreach (var work in new[] { "redis", "http", "ws" })
+        foreach (var shape in shapes)
+        {
+            var rows = trials.Where(a => a.Work == work && a.Shape == shape.Name).Select(a => a.Row).ToArray();
+            double M(string key) => Median(rows.Select(r => r[key]));
+            bool rio = shape.Name != "iocp";
+            Line($"| {work} | {(rio ? "rio" : "iocp")} | {(rio ? shape.Receive : "—")} | {(rio ? shape.Bulk : "—")} | {(rio ? shape.Warm : "—")} | " +
+                $"{M("ops_s"):F0} | {M("body_gbps"):F4} | {M("cpu_us_op"):F3} | {M("p99_us"):F1} | " +
+                $"{Median(rows.Select(r => r["turns"] / r["operations"])):F2} | {M("alloc_B_op"):F4} | {rows.Sum(r => r["gen0"])} | " +
+                $"{(rio ? (M("registered_B") / 1024).ToString("F0") : "0")} | {M("rss_end_MiB"):F2} |");
+        }
+    Line();
+    Line("### Idle TCP by receive size");
+    Line();
+    Line("One sample per size with all 4,096 receives pending.");
+    Line();
+    Line("| Receive B | Initial MiB | 4,096 idle MiB | Registered KiB |");
+    Line("|---:|---:|---:|---:|");
+    foreach (int size in new[] { 512, 4096 })
+    {
+        var idle = Read($"idle-rio-{size}", "server,sockets,initial_rss_B,server_rss_B,registered_B", 1).Single();
+        Check(idle.Server == "rio" && idle["sockets"] == 4096 && idle["registered_B"] == 4096 * size &&
+            idle["initial_rss_B"] > 0 && idle["server_rss_B"] > 0, "idle size measurement");
+        Line($"| [{size}](idle-rio-{size}.csv) | {idle["initial_rss_B"]/1048576:F2} | {idle["server_rss_B"]/1048576:F2} | " +
+            $"{idle["registered_B"]/1024} |");
+    }
+}
 File.WriteAllText(Path.Combine(dir, "summary.md"), report.ToString());
-Console.WriteLine($"Verified {echoes.Length} echo trials, {apps.Count} application trials and two idle snapshots in {dir}");
+Console.WriteLine($"Verified {echoes.Length} echo trials, {apps.Count} application trials, {sized} size trials and two idle snapshots in {dir}");
 
 record Row(Dictionary<string,string> Fields)
 {

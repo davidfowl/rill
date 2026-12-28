@@ -205,7 +205,9 @@ static partial class WindowsRioLab
         using var server = new Server<Echo, State>(new()
         {
             Workers = 1, Policy = Scheduling.Balanced, MaxConnections = capacity, PollBatch = batch,
-            UseRio = engine == "rio", UseIocp = engine != "rio", PostOnlyIocp = engine == "posted"
+            UseRio = engine == "rio", UseIocp = engine != "rio", PostOnlyIocp = engine == "posted",
+            // Only the idle size check sets this. The echo matrix keeps 64 bytes.
+            RioReceiveBytes = engine == "rio" ? int.Parse(Environment.GetEnvironmentVariable("RILL_RIO_RECEIVE") ?? "64") : 64
         });
         var poll = (CompletionPoller)server.WorkerPoller(0);
         using var ready = new ManualResetEventSlim();

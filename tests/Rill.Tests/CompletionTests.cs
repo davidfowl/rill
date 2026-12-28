@@ -30,13 +30,24 @@ internal static class CompletionTests
         bool windows = OperatingSystem.IsWindows();
         if (windows && RuntimeInformation.ProcessArchitecture == Architecture.X64)
         {
-            foreach (var backend in new[] { new Options { UseRio = true }, new Options { UseIocp = true, PostOnlyIocp = true } })
+            foreach (var invalid in new[] { new Options { RioReceiveBytes = 512 }, new Options { UseRio = true, RioReceiveBytes = 96 },
+                new Options { UseRio = true, RioReceiveBytes = 8192 }, new Options { UseRio = true, RioBulkSendBytes = 4096 },
+                new Options { UseRio = true, RioBulkSendBytes = 6000 }, new Options { UseRio = true, RioWarmSends = -1 } })
+            {
+                try { Options.Validate(invalid); throw new Exception("Invalid RIO buffer size accepted"); }
+                catch (ArgumentException) { }
+            }
+            // Repeat every RIO lifetime check with a larger receive range,
+            // bulk send registrations and a prewarmed send pool.
+            foreach (var backend in new[] { new Options { UseRio = true },
+                new Options { UseRio = true, RioReceiveBytes = 512, RioBulkSendBytes = 65536, RioWarmSends = 8 },
+                new Options { UseRio = true, RioReceiveBytes = 4096 }, new Options { UseIocp = true, PostOnlyIocp = true } })
             {
                 var options = backend with { Workers = 2, PollBatch = 1, ConnectionTimers = TimerIndex.HierarchicalWheel };
                 Reuse(options);
                 Backpressure(options);
                 Burst(options with { Workers = 1, PollBatch = 8 });
-                Console.WriteLine($"Post-only {(backend.UseRio ? "RIO" : "IOCP")} passed fragmentation, timers, reuse, backpressure and shutdown");
+                Console.WriteLine($"Post-only {(backend.UseRio ? $"RIO receive={backend.RioReceiveBytes} bulk={backend.RioBulkSendBytes} warm={backend.RioWarmSends}" : "IOCP")} passed fragmentation, timers, reuse, backpressure and shutdown");
             }
         }
         if (!windows && !(OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("RILL_TEST_RING") == "1"))

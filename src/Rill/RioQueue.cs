@@ -10,6 +10,7 @@ internal sealed class RioQueue : IDisposable
     const uint RegisteredOverlapped = 0x101, MultipleExtensionFunctions = 0xc8000024;
     const int WaitTimeout = 258;
     const nint NotifyKey = 1, WakeKey = 2;
+    internal const int MaxBulkBytes = 1 << 20;
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct Result { internal int Status; internal uint Bytes; internal ulong Socket, Request; }
@@ -58,8 +59,9 @@ internal sealed class RioQueue : IDisposable
     readonly Release close, deregister;
     readonly Notify notify;
     readonly Dequeue dequeue;
-    readonly Stack<Slice> sends = new(), reads = new();
+    readonly Stack<Slice> sends = new(), reads = new(), bulk = new();
     readonly List<Page> pages = [];
+    readonly int receiveBytes, bulkBytes;
     GCHandle notification;
     nint port, cq;
     bool armed;
@@ -67,7 +69,9 @@ internal sealed class RioQueue : IDisposable
     internal long Notifications { get; private set; }
     internal long Waits { get; private set; }
     internal long Dequeues { get; private set; }
-    internal int RegisteredBytes => pages.Count * Environment.SystemPageSize;
+    internal int RegisteredBytes { get; private set; }
+    internal int ReceiveBytes => receiveBytes;
+    internal int BulkBytes => bulkBytes;
 
     internal static nint Socket()
     {
@@ -77,8 +81,17 @@ internal sealed class RioQueue : IDisposable
         return fd == -1 ? throw new Win32Exception(Native.Error) : fd;
     }
 
-    internal RioQueue(int capacity)
+    // Receives share pages in equal ranges. An ordinary send owns one page.
+    // A bulk send owns one larger registration, rented only for long output.
+    internal RioQueue(int capacity, int receiveBytes = CompletionPool.InlineBytes, int bulkBytes = 0)
     {
+        int page = Environment.SystemPageSize;
+        if (receiveBytes < CompletionPool.InlineBytes || receiveBytes > page || !int.IsPow2(receiveBytes))
+            throw new ArgumentOutOfRangeException(nameof(receiveBytes));
+        if (bulkBytes != 0 && (bulkBytes <= page || bulkBytes > MaxBulkBytes || bulkBytes % page != 0))
+            throw new ArgumentOutOfRangeException(nameof(bulkBytes));
+        this.receiveBytes = receiveBytes;
+        this.bulkBytes = bulkBytes;
         var fd = Socket();
         try
         {
@@ -126,13 +139,13 @@ internal sealed class RioQueue : IDisposable
         internal readonly nint Id;
         internal GCHandle Pin;
 
-        internal Page(RioQueue owner)
+        internal Page(RioQueue owner, int size)
         {
-            int size = Environment.SystemPageSize;
-            Bytes = GC.AllocateArray<byte>(2 * size - 1, pinned: true);
+            int align = Environment.SystemPageSize;
+            Bytes = GC.AllocateArray<byte>(size + align - 1, pinned: true);
             Pin = GCHandle.Alloc(Bytes, GCHandleType.Pinned);
             nint address = Pin.AddrOfPinnedObject();
-            Start = (int)(-address & (size - 1));
+            Start = (int)(-address & (align - 1));
             Id = owner.register(address + Start, (uint)size);
             if ((nuint)Id == uint.MaxValue)
             {
@@ -148,20 +161,46 @@ internal sealed class RioQueue : IDisposable
         internal Span<byte> Data => Page.Bytes.AsSpan(Page.Start + Offset, Capacity);
     }
 
+    Page Add(int size)
+    {
+        pages.EnsureCapacity(pages.Count + 1);
+        Page page = new(this, size);
+        pages.Add(page);
+        RegisteredBytes += size;
+        return page;
+    }
+
     internal Slice Rent(bool write)
     {
         var stack = write ? sends : reads;
         if (stack.TryPop(out var free)) return free;
-        pages.EnsureCapacity(pages.Count + 1);
-        Page page = new(this);
-        pages.Add(page);
+        int size = Environment.SystemPageSize;
+        Page page = Add(size);
         if (!write)
-            for (int offset = CompletionPool.InlineBytes; offset < Environment.SystemPageSize; offset += CompletionPool.InlineBytes)
-                reads.Push(new(page, offset, CompletionPool.InlineBytes));
-        return new(page, 0, write ? Environment.SystemPageSize : CompletionPool.InlineBytes);
+            for (int offset = receiveBytes; offset < size; offset += receiveBytes)
+                reads.Push(new(page, offset, receiveBytes));
+        return new(page, 0, write ? size : receiveBytes);
     }
 
-    internal void Return(bool write, Slice slice) => (write ? sends : reads).Push(slice);
+    internal Slice RentBulk()
+    {
+        if (bulkBytes == 0) throw new InvalidOperationException("No bulk registrations configured");
+        return bulk.TryPop(out var free) ? free : new(Add(bulkBytes), 0, bulkBytes);
+    }
+
+    // A bulk registration is larger than any page-sized range.
+    internal void Return(bool write, Slice slice) =>
+        (!write ? reads : slice.Capacity > Environment.SystemPageSize ? bulk : sends).Push(slice);
+
+    // Register ordinary send pages before traffic so the first burst of
+    // simultaneous writers neither allocates nor calls RIORegisterBuffer.
+    internal void Warm(int count)
+    {
+        var held = new Slice[count];
+        for (int i = 0; i < count; i++) held[i] = Rent(true);
+        sends.EnsureCapacity(count);
+        foreach (var slice in held) sends.Push(slice);
+    }
 
     internal int Post(nint rq, bool write, Slice slice, int offset, int length, ulong request)
     {
