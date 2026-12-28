@@ -6,6 +6,17 @@ The sample projects reference only Rill and the .NET runtime. The benchmark and 
 
 These are narrow wire protocols for local experiments. They omit production features including TLS, authentication and general request validation. The Redis example implements a subset of RESP. It has no database or mutation commands.
 
+## Inspect a running sample
+
+Type `stats` and press Enter in the server terminal. Send a request, then type `stats` again. The [console thread](Common/SampleConsole.cs) reads the public counters. No protocol handler writes logs, opens a monitoring port or waits for the terminal. A blank line or end of input stops the server.
+
+* Compare `turns`, `read_bytes` and `written_bytes` between snapshots. These are cumulative. One turn can consume multiple messages or part of one.
+* `runnable` counts queued connections. A worker can have zero queued connections while it is blocked inside a callback. New traffic can be waiting in the kernel until that callback returns. See the [blocked worker test](../tests/Rill.Tests/Tests.cs).
+* `outstanding_io=-` indicates a readiness backend. On IOCP and io_uring it counts operations awaiting retirement. An idle receive can stay outstanding for the connection lifetime.
+* `wake_in_ms` is the time to the next scheduled timer wake. A negative value means that time has passed. A wheel wake can move timers between levels without firing a callback. A dash means no scheduled wake.
+
+For an unexpected disconnect, record the protocol phase and `connection.Id` in the application. The [runtime counters](../docs/architecture.md#inspect-a-running-server) cannot distinguish peer EOF, a socket error or an application close on a specific stream. An increase in `faults` can also come from a state factory or standalone timer callback.
+
 ## Streaming RESP
 
 The [bulk string server](Rill.Bulk/Program.cs) counts line feeds in a binary payload. Each request is a standalone RESP bulk string, `$<byte count>\r\n<payload>\r\n`. Each reply is a RESP integer. The [parser](Rill.Bulk/BulkProtocol.cs) accepts lengths from 0 to 1,048,576 in up to seven decimal digits. A connection has 30 seconds from opening or the previous complete frame to finish the next one.

@@ -17,11 +17,35 @@ async function server(work, test) {
   const timeout=setTimeout(()=>child.kill(),15000)
   const exited=once(child,'exit')
   try {
-    const lines=createInterface({input:child.stdout})
-    const [line]=await Promise.race([once(lines,'line'),exited.then(()=>{throw Error('Server exited early')})])
+    const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]()
+    const next=async ()=>{
+      const {value,done}=await lines.next()
+      assert.ok(!done,'Server exited early')
+      return value
+    }
+    const line=await next()
     const port = samples ? /^Listening on 127\.0\.0\.1:(\d+)\./.exec(line)?.[1] : line
     assert.ok(Number(port)>0)
+    async function stats(afterTraffic) {
+      child.stdin.write('stats\n')
+      const summary=await next()
+      assert.match(summary,/^server accepted=\d+ active=\d+ rejected=0 faults=0$/)
+      assert.equal(!summary.startsWith('server accepted=0 '),afterTraffic)
+      let input=0, output=0
+      for (let i=0;i<2;i++) {
+        const worker=await next()
+        assert.ok(worker.startsWith('worker='+i+' '))
+        assert.match(worker,/runnable=\d+ outstanding_io=- wake_in_ms=/)
+        const [,read,written]=/read_bytes=(\d+) written_bytes=(\d+)$/.exec(worker)
+        input+=Number(read)
+        output+=Number(written)
+      }
+      assert.equal(input>0,afterTraffic)
+      assert.equal(output>0,afterTraffic)
+    }
+    if (samples) await stats(false)
     await test('127.0.0.1:'+port)
+    if (samples) await stats(true)
   } finally {
     child.stdin.end()
     const [code]=await exited

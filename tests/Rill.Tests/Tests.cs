@@ -564,9 +564,14 @@ static class Tests
                     if (!release.Wait(5000)) throw new TimeoutException();
                 });
                 Require(waiting.Wait(5000), "Worker did not pause");
+                var paused = server.GetWorkerStatistics(0);
                 var before = control.Readiness;
                 initialEvents = before.Events;
                 foreach (var client in clients) client.Send([2]);
+                // Data is ready in the kernel. It cannot reach the runnable
+                // queue until the blocked timer callback returns to the loop.
+                Require(paused == server.GetWorkerStatistics(0) && paused.OutstandingIo == null &&
+                    paused.ReadBytes == size && paused.WrittenBytes == size, "Blocked worker snapshot");
                 release.Set();
                 foreach (var client in clients) client.Expect([1]);
                 Require(Volatile.Read(ref observed) == 1, "Worker timer was delayed by a readiness batch");

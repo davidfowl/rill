@@ -41,6 +41,8 @@ Each [server below](samples/README.md) accepts a port, scheduling policy and wor
 | [Redis GET](samples/Rill.Redis/RedisProtocol.cs) | `dotnet run --project samples/Rill.Redis -c Release` | Incremental RESP parsing and pipelined replies |
 | [WebSocket](samples/Rill.WebSockets/WebSocketProtocol.cs) | `dotnet run --project samples/Rill.WebSockets -c Release` | Stateful updates, streaming echo, fragmentation and idle timers |
 
+Type `stats` in any of these four server terminals to [inspect each worker](samples/README.md#inspect-a-running-sample) while requests are in flight.
+
 ## A connection protocol
 
 Implement `IProtocol<TState>` with static callbacks. Each connection gets its own state struct. This example replies with `ok` for each complete line and closes the connection after 100 lines or 30 seconds without a complete line.

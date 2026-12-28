@@ -10,7 +10,4 @@ using var server = new Server<BulkProtocol, BulkState>(new Options
     MaxResponseBytes = 10
 });
 
-Console.WriteLine($"Listening on 127.0.0.1:{server.Port}. Press Enter to stop.");
-Console.ReadLine();
-if (server.Failure is { } failure) throw failure;
-if (server.Stats.Faults != 0) throw new IOException($"Connection faults {server.Stats.Faults}");
+SampleConsole.Run(server);

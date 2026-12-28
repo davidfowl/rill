@@ -5,6 +5,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Common/SampleConsole.cs" Link="Common/SampleConsole.cs" />
     <ProjectReference Include="../../src/Rill/Rill.csproj" />
   </ItemGroup>
 </Project>
