@@ -1,0 +1,38 @@
+revision=e3a3c4b00c37da776a3d8199411aee953f7aa59a client=0,1,2 server=3 rounds=3 warm=2 seconds=4 policy=SCHED_OTHER
+gc=server processors=2 build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+sessions=4096 credit=48 idle_ms=3000 slack_ns=1 loaded_ns=1000
+Linux 7.0.0-1021-aws x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               GenuineIntel
+Model name:                              Intel(R) Xeon(R) 6975P-C
+Thread(s) per core:                      2
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    0      0 0:0:0:0
+  3    1      0 1:1:1:0
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+15.2.0
+3.10.2
+12a1ba3dce9ea3b267ed2c054479940ed01677b81573b9028e48dc58b6216058  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+5f909c985e898d093ad18b7dd6e4ca3d0610ff32766fe7aca8373c91ac651ba7  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+6c23117dd8d879409457679e21f251795a5d17da18ad2e13da9659e8c683b59e  artifacts/peers/librill_wire.so
+c9c2734d94e150d6c254d81c6bc0c44d8febf6c06aafbe61cff6e1670a7c584e  artifacts/peers/aot-speed/RillAot
+49913ec11a48dc15b3f56989a4d33c3660f39586244c019ffa4fefd063540912  artifacts/peers/cpp-matched
+76f0a17dcf734d3f481462a18d66ff504633b2ed04b65d6b87f8931b867861b2  artifacts/peers/rust/release/tokio-matched
+c683c8c5fd73813c97969e0685d2608db02e4028ec70230002384c5cdba99eee  scripts/compare-one-worker.sh
+8c797d1f4de5d31616db459661ec4fd5380bfe145905269c1741c8c5546552f6  benchmarks/Rill.Benchmarks/RefreshLab.cs
+004c844bcf35e7864c3110edc2cfaa09e0da66b8ea11abd93a481689bc325a80  benchmarks/Rill.Benchmarks/RunQueue.cs
+11ba880b182ac4acef7b030f568ac4c59c73bcdf8b1eb909f054285b84be8c08  benchmarks/Rill.Benchmarks/RuntimePeer.cs

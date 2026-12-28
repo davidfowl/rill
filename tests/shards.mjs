@@ -75,3 +75,20 @@ compare('match-libuv','http',8)
 compare('match-kestrel','redis',24)
 compare('match-tokio','resident-timed',4096)
 console.log('Verified independent HTTP, Redis and idle WebSocket processes')
+
+// The isolated diagnostic checks all visible threads at both endpoints,
+// including runtime helpers. A guest may expose zero schedstat times.
+const isolated = spawnSync('taskset',['-c',String(cpus[0]),'dotnet',args[0],'pressure',
+  'match-cpp','1024','4','1','1','1','1','16','16','buffer','20003','pooled-sleep'],{
+  env:{...env,RILL_WS_ORDER:'shuffle',RILL_WS_SENDER_CPUS:String(cpus[0]),
+    RILL_SERVER_CPUS:String(cpus[1]),RILL_WS_ISOLATED_CPU:String(cpus[1]),RILL_WS_PACED_WARMUP:'1'},
+  encoding:'utf8',timeout:60000})
+assert.equal(isolated.status,0,isolated.stderr)
+const tasks=isolated.stderr.split('\n').filter(l=>l.startsWith('RUNQUEUE,')).map(l=>l.split(','))
+assert.deepEqual(tasks.map(t=>t[1]),['server','client'])
+for (const [, ,cpu,start,end,common,running,waiting,slices,hot,delay] of tasks) {
+  assert.equal(+cpu,cpus[1])
+  assert.ok(+common>=1 && +common<=+start && +common<=+end)
+  assert.ok(+running>=+hot && +waiting>=+delay && +slices>=0)
+}
+console.log('Verified disjoint client and server task masks')

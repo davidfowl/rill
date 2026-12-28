@@ -31,12 +31,8 @@ for profile in "${profiles[@]}"; do
       cp "$probe/WorkerMeter.cs" src/Rill/
       cp "$probe/TimerHandoff.cs" benchmarks/Rill.Benchmarks/
     fi
-    if git apply --no-index --check --reverse "$probe/explicit.patch" 2>/dev/null; then
-      if [[ $profile != explicit* ]]; then git apply --no-index --reverse "$probe/explicit.patch"; fi
-    else
-      git apply --no-index --check "$probe/explicit.patch"
-      if [[ $profile == explicit* ]]; then git apply --no-index "$probe/explicit.patch"; fi
-    fi
+    # Stock denotes the original monitor in the archived studies.
+    if [[ $profile != explicit* ]]; then git apply --no-index --reverse "$probe/explicit.patch"; fi
     dotnet build benchmarks/Rill.Benchmarks -c Release -m:1 -p:UseSharedCompilation=false --artifacts-path "$dir/build"
   )
 done

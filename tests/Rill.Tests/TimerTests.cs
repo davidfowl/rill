@@ -75,10 +75,49 @@ static class TimerTests
 
         foreach (var index in Enum.GetValues<TimerIndex>())
         {
+            WakeFailure(index);
             DispatchBoundary(index, ownerOnly: false);
             DispatchBoundary(index, ownerOnly: true);
             WorkerTests(index);
         }
+    }
+
+    sealed class FailingWake : Poller
+    {
+        internal int Attempts;
+
+        internal override void Wake()
+        {
+            Attempts++;
+            throw new IOException("Simulated wake failure");
+        }
+
+        internal override void Arm(nint fd, bool write, bool first, long key) => throw new NotSupportedException();
+        internal override int Wait(Span<long> output, int timeoutUs) => throw new NotSupportedException();
+        public override void Dispose() { }
+    }
+
+    static void WakeFailure(TimerIndex index)
+    {
+        // An earlier callback is published under the timer gate before
+        // Wake. A failed wake must undo that insertion and release the gate.
+        using var poll = new FailingWake();
+        var timers = new Timers(index, ownerOnly: true);
+        Action original = static () => { };
+        var old = timers.Add(5, original, null);
+        var later = timers.Add(9, static () => { }, poll);
+        Require(poll.Attempts == 0, "A later deadline woke the poller");
+        try
+        {
+            timers.Add(1, static () => throw new Exception("Rolled back callback ran"), poll);
+            throw new Exception("Wake failure was swallowed");
+        }
+        catch (IOException) { }
+        Require(poll.Attempts == 1 && timers.Next == 5 && timers.TakeDue(1) == null, "Wake rollback lost the next deadline");
+        var replacement = timers.Add(3, static () => { }, null);
+        Require(replacement.Cancel() && timers.TakeDue(5) == original && !old.Cancel(), "Wake rollback corrupted reuse");
+        Require(later.Cancel() && timers.Next == long.MaxValue, "Wake rollback lost a later timer");
+        timers.Stop();
     }
 
     static void DispatchBoundary(TimerIndex index, bool ownerOnly)

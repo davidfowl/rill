@@ -1,5 +1,7 @@
 # When to use a timing wheel
 
+The [timer gate study](timer-gate.md) compares monitor and explicit lock costs for the heap, shared wheel and single-owner wheel.
+
 The indexed heap is the default. Try the wheel when an active connection keeps extending the same distant idle deadline. At 1,048,576 live deadlines the owner-only wheel took **4.35 ns per extension**, against 168.67 ns for the heap. The heap handled the eventual expiry check about ten times faster. In the WebSocket benchmark the wheel did **not** improve median throughput.
 
 ```csharp

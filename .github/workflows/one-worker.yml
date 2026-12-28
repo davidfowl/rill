@@ -13,7 +13,7 @@ jobs:
       matrix:
         runner: [ubuntu-24.04-arm, ubuntu-latest]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 50
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,6 +37,8 @@ jobs:
           RILL_AOT_FINISH_BATCH=1 RILL_TIMERS=HierarchicalWheel node tests/matched.mjs --aot-speed
       - name: Vary sender capacity and offered rate on disjoint CPUs
         run: bash scripts/compare-one-worker.sh
+      - name: Check every sender, task snapshot and deadline
+        run: node scripts/one-worker-report.mjs artifacts/one-worker
       - name: Preserve process, task and sender counters
         if: always()
         run: |
@@ -55,4 +57,5 @@ jobs:
           path: |
             artifacts/one-worker/*.txt
             artifacts/one-worker/*.csv
+            artifacts/one-worker/*.md
           if-no-files-found: warn

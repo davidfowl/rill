@@ -6,13 +6,15 @@ cd "$(dirname "$0")/.."
 mkdir -p artifacts
 dir=$(mktemp -d "$PWD/artifacts/timer-probe.XXXXXXXX")
 echo "Data in $dir"
+gatePatch=$PWD/benchmarks/peers/WorkerAllocations/explicit.patch
 git archive HEAD Directory.Build.props global.json src samples benchmarks/peers/AllocationProbe.cs benchmarks/Rill.Benchmarks | tar -x -C "$dir"
 cd "$dir"
 file=src/Rill/Timers.cs
 case ${1:-monitor} in
-  monitor) ;;
+  monitor)
+    git apply --no-index --reverse "$gatePatch"
+    grep -q 'readonly object gate' "$file" ;;
   lock|try-lock)
-    sed -i 's/readonly object gate = new();/readonly System.Threading.Lock gate = new();/' "$file"
     grep -q 'readonly System.Threading.Lock gate' "$file" ;;
   *) echo 'Expected monitor, lock or try-lock' >&2; exit 2 ;;
 esac

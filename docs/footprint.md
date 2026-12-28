@@ -180,6 +180,8 @@ node scripts/matched-report.mjs "$base/speed"
 
 ## Worker allocation checkpoints
 
+See the [timer gate comparison](timer-gate.md) for the follow-up with array writes on both sides, deadline timings and live WebSocket pairs.
+
 A [failed .NET 11.0.1 CI check](../benchmarks/results/worker-stages/ci-161567888694.txt) recorded **6,192 bytes on each HTTP worker** over 1,024 verified bodies. Both counters stayed flat in the empty interval and eight follow-ups on the same connections. The positive controls each registered 4,120 bytes. Redis and WebSocket were flat in that process. A subsequent green run cannot explain that failure.
 
 [Timer study on x64](../benchmarks/results/worker-stages/x64/summary.md) · [Arm64](../benchmarks/results/worker-stages/arm64/summary.md) · [Reply study on x64](../benchmarks/results/array-writes/x64/summary.md) · [Arm64](../benchmarks/results/array-writes/arm64/summary.md)
@@ -190,7 +192,7 @@ A synthetic poller lets a second thread take an immediately due callback while t
 
 * In the first study, 128 spins with a fresh object gate produced exactly 40 bytes at lock entry in 1,994 of 2,048 takes on x64 and 2,041 on Arm64. Releasing before the wake measured zero in all 2,048 takes on each host.
 * Using `System.Threading.Lock` enlarged an empty timer index from 136 to 152 bytes. With a fresh gate and 1,024 spins, all 2,048 takes still allocated 120 bytes on each host. Reuse usually avoided the allocation. CoreCLR can [inflate a thin lock](https://github.com/dotnet/runtime/blob/v11.0.1/src/coreclr/System.Private.CoreLib/src/System/Threading/ObjectHeader.CoreCLR.cs#L65-L95) and [create a wait event](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.Private.CoreLib/src/System/Threading/Lock.cs#L680-L706) under contention.
-* This explains a way a worker can allocate 40 bytes. It does not identify the source of an earlier uninstrumented reading. The normal timers keep their current lock. Moving the wake outside the critical section would require preserving the shutdown and descriptor lifetime guarantees.
+* This explains a way a worker can allocate 40 bytes. It does not identify the source of an earlier uninstrumented reading. Moving the wake outside the critical section would require preserving the shutdown and descriptor lifetime guarantees.
 
 ### What does a reply cost?
 

@@ -1,5 +1,7 @@
 # What does a process per CPU buy?
 
+The [single-worker follow-up](one-worker.md) separates client and server CPU sets and varies the offered WebSocket rate.
+
 **Keep the single listener as the reference deployment.** The local four-process layout cut Rill’s median scheduled WebSocket p99 from 9.79 ms to 2.14 ms. It still missed the 0.5 ms budget and raised total idle RSS from 4.70 to 15.58 MiB. On hosted Arm64 the latency difference was under a millisecond at over half a second of scheduled delay. Splitting processes does not solve the scheduling problem.
 
 [Local EPYC 9V74](../benchmarks/results/process-placement/local/summary.md) · [Hosted EPYC 9V45](../benchmarks/results/process-placement/x64/summary.md) · [Hosted Neoverse N2](../benchmarks/results/process-placement/arm64/summary.md) · [Hosted runs](https://github.com/davidfowl/rill/actions/runs/52246570226)

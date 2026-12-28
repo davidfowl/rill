@@ -4,6 +4,8 @@ Transport throughput runs use TCP loopback on Linux. The poller diagnostics also
 
 | Study | Data | How to repeat |
 |---|---|---|
+| One isolated WebSocket server CPU | [Local x64](one-worker/local/summary.md) · [Hosted x64](one-worker/x64/summary.md) · [Arm64](one-worker/arm64/summary.md) | [Sender headroom, CPU and latency](../../docs/one-worker.md) |
+| Timer gate contention and costs | [Local x64](timer-gate/local/timing.md) · [Hosted x64](timer-gate/x64/timing.md) · [Arm64](timer-gate/arm64/timing.md) | [Lock entry, deadlines and real WebSockets](../../docs/timer-gate.md) |
 | One listener and four pinned processes | [Local x64](process-placement/local/summary.md) · [Hosted x64](process-placement/x64/summary.md) · [Arm64](process-placement/arm64/summary.md) | [CPU, scheduled latency and aggregate memory](../../docs/process-placement.md) |
 | Timed worker allocations | [Locks x64](worker-stages/x64/summary.md) · [Arm64](worker-stages/arm64/summary.md) · [Sample writes x64](array-writes/x64/summary.md) · [Arm64](array-writes/arm64/summary.md) | [Worker checkpoints and controls](../../docs/footprint.md#worker-allocation-checkpoints) |
 | Ordinary HTTP writes and kernel copy cost | [Local x64](http-copy/local/summary.md) · [Hosted x64 A](http-copy/latest/summary.md) · [Hosted x64 B](http-copy/noble/summary.md) · [Arm64](http-copy/arm64/summary.md) | [Response allocation, offsets and CPU](../../docs/http-copy.md) |

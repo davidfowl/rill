@@ -1,0 +1,27 @@
+revision=f3748f2962c8aa92eb1dde1e6ca192e3cce7723e gc=server clients=8 workers=2 rounds=8
+study=gate
+Linux 6.18.64 x86_64 GNU/Linux
+Architecture:                            x86_64
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+11.0.101
+Microsoft.NETCore.App 11.0.1
+d0e0dbeaa4993365284b8dca6bb6ccc1e2dfc50a80f3bba5bcd8f7c18214414a  explicit-meter/build/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
+c4b8cb501683455c3765fa3066b2ebce9e569eb69bb78e23e46e4c18391f4b56  explicit/build/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
+ae769984db28375c7912422a4a3671f0fa6c773a827877a356f65c2b775206cc  meter/build/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
+958a9b3f6e09bef2b634649e53295a18817479b1376f22937e11a490bea50e61  stock/build/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
+0e0c64e3ecd6c6b40f89449b50e57b706dec089e408a5ef08a05fdc3717aabf8  explicit-meter/build/bin/Rill.Benchmarks/release/Rill.dll
+3626be6f699c596ecc365694472699bce33825266509a4bbda2162897507786e  explicit/build/bin/Rill.Benchmarks/release/Rill.dll
+23378310365470b3c747213675e32c2bb9ed125a2b3a1c50ab63204d24bf1972  meter/build/bin/Rill.Benchmarks/release/Rill.dll
+71c55a6a52bdc08efa2211cfbbf7503b1adc7a36ea700863f2fa21c538c13d36  stock/build/bin/Rill.Benchmarks/release/Rill.dll
+meter,construct_B,2048,278528
+explicit-meter,construct_B,2048,311296
+order=reverse
+client=0,1 server=2,4 rounds=4 warm=2 seconds=4 policy=SCHED_OTHER
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 0:0:0:0
+  2    2      0 1:1:1:0
+  3    3      0 1:1:1:0
+  4    4      0 2:2:2:0
+400000 100000

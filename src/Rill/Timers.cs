@@ -40,7 +40,10 @@ internal sealed partial class Timers
     Entry[] slots = [];
     Action?[] callbacks = [];
     int[] heap = [];
-    readonly object gate = new();
+    // Keep the static type. C# uses Lock.EnterScope here, avoiding monitor
+    // inflation on the worker when Add wakes it before releasing the gate.
+    // Long contention can still allocate a wait handle. See docs/timer-gate.md.
+    readonly System.Threading.Lock gate = new();
     int count, free = -1;
     long sequence;
     long earliest = long.MaxValue;

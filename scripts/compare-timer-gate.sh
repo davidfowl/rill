@@ -3,9 +3,24 @@
 # builds first. Compare the same timer code with only the gate type changed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-out=${1:?Expected a timer-gate build directory}
-grep -qx 'study=gate' "$out/manifest.txt"
-app() { echo "$out/$1/build/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll"; }
+input=${1:?Expected a timer-gate build directory}
+grep -qx 'study=gate' "$input/manifest.txt"
+app() { echo "$input/$1/build/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll"; }
+out=$input
+profiles=(stock explicit)
+if [[ ${2:-} == reverse ]]; then
+  # A second ordering uses the exact same executables. Never replace the
+  # initial rotation or claim another set of allocation measurements.
+  (cd "$input" && grep -E '^[0-9a-f]{64}  ' manifest.txt | sha256sum -c -)
+  profiles=(explicit stock)
+  out=$input/reverse
+  mkdir "$out"
+  sed '/^client=/,$d' "$input/manifest.txt" > "$out/manifest.txt"
+  echo order=reverse >> "$out/manifest.txt"
+elif [[ $# != 1 || -e $out/socket.csv || -e $out/reset.csv ]]; then
+  echo "Expected a fresh timer-gate directory or the reverse option" >&2
+  exit 2
+fi
 export DOTNET_gcServer=1 RILL_GC=server RILL_GC_REPORT=1
 unset DOTNET_TieredCompilation DOTNET_PROCESSOR_COUNT RILL_ALLOCATION_PROBES RILL_WS_ISOLATED_CPU
 unset RILL_WS_DRIVER RILL_WS_WORKER_CPUS RILL_WS_READ_PROBES RILL_WS_LANES RILL_NET_CPUS
@@ -22,7 +37,6 @@ export RILL_WS_IDLE_MS=3000 RILL_WS_ORDER=shuffle RILL_WS_COMPLETIONS=fifo
 } >> "$out/manifest.txt"
 echo 'profile,index,run,connections,refreshes,expired,ns_refresh,drain_us,ns_cancel,refresh_alloc_B,entry_B' > "$out/reset.csv"
 echo "profile,$(dotnet "$(app stock)" pressure header)" > "$out/socket.csv"
-profiles=(stock explicit)
 indexes=(heap locked wheel)
 # Check one expiry per 1,024 sessions, extend all the others, then cancel
 # them. Locked shares the wheel across workers. Wheel is owner-only.
@@ -53,3 +67,4 @@ for run in 1 2 3 4; do
   done
 done
 [[ $(wc -l < "$out/reset.csv") == 73 && $(wc -l < "$out/socket.csv") == 17 ]]
+node scripts/timer-gate-report.mjs "$out"

@@ -96,7 +96,7 @@ out.push('# Timed worker allocations','',
   'Each profile runs '+runs+' fresh Server GC processes. '+(array?
     'Stock and meter use the previous ReadOnlyMemory write. Array uses the sample’s array range overload. Both keep the object lock.':
     gate ? 'Both controls use array writes. Stock and meter use an object lock. Explicit uses System.Threading.Lock.' :
-    'Stock and meter use the current object lock. Explicit uses System.Threading.Lock.')+
+    'Stock and meter use an object lock. Explicit uses System.Threading.Lock.')+
   ' Only profiles ending in meter have checkpoints. Each workload on eight TCP connections has one original interval, one empty interval and eight follow-ups per process. A nonzero interval includes either worker. Control allocations are separate.','')
 heading('Profile','Work','Originals > 0','Original bytes','Empty bytes','Follow-ups > 0','Follow-up bytes','Intervals with GC')
 const bytes=t=>t.worker0_B+t.worker1_B

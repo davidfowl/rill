@@ -1,9 +1,6 @@
 name: Timed worker allocation stages
 
 on:
-  push:
-    branches: [perf/worker-isolation]
-    paths: [.github/workflows/worker-stages.yml, scripts/compare-timer-gate.sh]
   workflow_dispatch:
     inputs:
       study:
@@ -35,7 +32,7 @@ jobs:
           node-version: 24
       - name: Compare worker counters and isolate timer contention
         env:
-          STUDY: ${{ inputs.study || 'gate' }}
+          STUDY: ${{ inputs.study }}
         run: bash scripts/compare-worker-stages.sh "$STUDY"
       - name: Preserve observations
         if: always()

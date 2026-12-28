@@ -63,11 +63,11 @@ The [counter](../benchmarks/Rill.Benchmarks/AllocationLab.cs) reads `GC.GetAlloc
 
 | Diagnostic | Intervals | Nonzero | Exactly 64 B at lock entry | Total bytes at entry | Other bytes |
 |---|---:|---:|---:|---:|---:|
-| [Current monitor](../benchmarks/results/syscalls/monitor) | 18,432 | 28 | 17 | 2,984 | 0 |
+| [Original monitor](../benchmarks/results/syscalls/monitor) | 18,432 | 28 | 17 | 2,984 | 0 |
 | [System.Threading.Lock](../benchmarks/results/syscalls/lock) | 18,432 | 6 | 0 | 720 | 0 |
 | [TryEnter](../benchmarks/results/syscalls/try-lock) | 18,432 | 0 | 0 | 0 | 0 |
 
-A 64-byte delta can occur without application traffic. This is a plausible source of the earlier reading. The original Redis trial lacks the additional counter, so assigning that allocation to the monitor would overstate the evidence. The first two diagnostics overlapped other test activity in the initial rotation. Event frequency is sensitive to contention. The nonblocking variant returns to the event loop when the lock is held. It can poll repeatedly with a deadline already due. It remains a diagnostic pending CPU, progress and deadline tests under sustained contention. The production timer lock is unchanged.
+A 64-byte delta can occur without application traffic. This is a plausible source of the earlier reading. The original Redis trial lacks the additional counter, so assigning that allocation to the monitor would overstate the evidence. The first two diagnostics overlapped other test activity in the initial rotation. Event frequency is sensitive to contention. The nonblocking variant returns to the event loop when the lock is held. It can poll repeatedly with a deadline already due. It remains a diagnostic pending CPU, progress and deadline tests under sustained contention. See the [later timer gate study](timer-gate.md) for the production decision.
 
 ### Sampling without a timer callback
 
