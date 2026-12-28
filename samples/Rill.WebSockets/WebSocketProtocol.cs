@@ -148,20 +148,26 @@ internal struct RealtimeState
         int end = frame.Header + frame.Length;
         if (input.Length < end) return default;
         if (frame.Code == Opcode.Pong) return new(end, 0);
-        var bytes = Output();
-        var data = bytes.AsSpan(2, frame.Length);
+        var bytes = Output().AsSpan(0, 127);
+        var data = bytes.Slice(2, frame.Length);
         WebSocketFrame.Decode(input[frame.Header..end], data, frame.Mask);
         bool close = frame.Code == Opcode.Close;
         if (close && data.Length != 0)
         {
-            int status = ReadUInt16BigEndian(data);
-            if (status is < 1000 or 1004 or 1005 or 1006 or > 1014 and < 3000 or >= 5000)
-                return Fail(end, 1002);
-            if (!Utf8.IsValid(data[2..])) return Fail(end, 1007);
+            int error = ValidateClose(data);
+            if (error != 0) return Fail(end, error);
         }
         bytes[0] = close ? (byte)0x88 : (byte)0x8a;
         bytes[1] = (byte)frame.Length;
-        return new(end, 2 + frame.Length, close);
+        return new(end, 2 + data.Length, close);
+    }
+
+    static int ValidateClose(ReadOnlySpan<byte> data)
+    {
+        int status = ReadUInt16BigEndian(data);
+        if (status is < 1000 or 1004 or 1005 or 1006 or > 1014 and < 3000 or >= 5000)
+            return 1002;
+        return Utf8.IsValid(data[2..]) ? 0 : 1007;
     }
 
     Result Counter(ReadOnlySpan<byte> input, in WebSocketFrame frame)

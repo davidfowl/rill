@@ -17,7 +17,12 @@ static class EchoProbe
         ascii.AsSpan().Fill((byte)'a');
         new Random(1024).NextBytes(binary);
         for (int i = 0; i < text.Length; i += 8) "abc 🙂"u8.CopyTo(text.AsSpan(i));
+        Measure("ping0", 500000, Frame(0x89, []));
+        Measure("ping8", 500000, Frame(0x89, binary.AsSpan(0, 8)));
         Measure("ping", 500000, Frame(0x89, binary.AsSpan(0, 16)));
+        Measure("ping125", 500000, Frame(0x89, binary.AsSpan(0, 125)));
+        Measure("binary16", 500000, Frame(0x82, binary.AsSpan(0, 16)));
+        Measure("text16", 500000, Frame(0x81, ascii.AsSpan(0, 16)));
         Measure("binary125", 500000, Frame(0x82, binary.AsSpan(0, 125)));
         Measure("text125", 500000, Frame(0x81, ascii.AsSpan(0, 125)));
         Measure("binary4096", 200000, Frame(0x82, binary));

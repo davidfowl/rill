@@ -250,6 +250,36 @@ static class WebSocketTests
         Close(state.Parse(Frame(0x82, body)), 1008);
     }
 
+    static void ShortFrames()
+    {
+        var state = Open();
+        byte[] body = new byte[125];
+        new Random(116).NextBytes(body);
+        for (int length = 0; length <= body.Length; length++)
+        {
+            var payload = body.AsSpan(0, length);
+            byte[] ping = Frame(0x89, payload);
+            for (int i = 0; i < ping.Length; i++)
+                Check(state.Parse(ping.AsSpan(0, i)) == Reply.More, "partial ping");
+            var pong = state.Parse(ping);
+            Check(!pong.Close && pong.Consumed == ping.Length && pong.Output.Span[0] == 0x8a &&
+                pong.Output.Span[1] == length && pong.Output.Span[2..].SequenceEqual(payload), "pong reply");
+            state.Written();
+            ping[0] = 0x8a;
+            var ignored = state.Parse(ping);
+            Check(!ignored.Close && ignored.Consumed == ping.Length && ignored.Output.IsEmpty, "ignored pong");
+            ping[0] = 0x82;
+            var data = state.Parse(ping);
+            Check(!data.Close && data.Consumed == ping.Length && data.Output.Span[0] == 0x82 &&
+                data.Output.Span[1] == length && data.Output.Span[2..].SequenceEqual(payload), "short binary");
+            state.Written();
+        }
+        state.Parse(Frame(0x01, "open"u8));
+        state.Written();
+        Close(state.Parse(Frame(0x81, "second message"u8)), 1002);
+        state.Close();
+    }
+
     static void TextBoundaries()
     {
         var state = Open();
@@ -292,6 +322,7 @@ static class WebSocketTests
 
     internal static void Run()
     {
+        ShortFrames();
         TextBoundaries();
         Check(System.Runtime.InteropServices.MemoryMarshal.AsBytes(stackalloc RealtimeState.Result[1]).Length == 8,
             "WebSocket result layout");

@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Unicode;
 using static System.Buffers.Binary.BinaryPrimitives;
@@ -11,7 +12,21 @@ internal readonly record struct WebSocketFrame(Opcode Code, bool Final, bool Com
 {
     internal const int MaxMessage = 16 * 1024 * 1024;
     // Positive results are close codes. Zero with Header == 0 needs more input.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int Read(ReadOnlySpan<byte> input, bool deflate, out WebSocketFrame frame)
+    {
+        // A final uncompressed data frame, ping or pong with a short masked
+        // length has a complete six-byte header. Fragment state is checked
+        // independently by the message handler, including on this path.
+        if (input.Length >= 6 && input[1] is >= 128 and <= 253 && input[0] is 0x81 or 0x82 or 0x89 or 0x8a)
+        {
+            frame = new((Opcode)(input[0] & 15), true, false, input[1] - 128, ReadUInt32LittleEndian(input[2..]), 6);
+            return 0;
+        }
+        return ReadHeader(input, deflate, out frame);
+    }
+
+    static int ReadHeader(ReadOnlySpan<byte> input, bool deflate, out WebSocketFrame frame)
     {
         frame = default;
         if (input.Length < 2) return 0;
@@ -63,7 +78,7 @@ internal readonly record struct WebSocketFrame(Opcode Code, bool Final, bool Com
         if (i == source.Length) return;
         var words = MemoryMarshal.Cast<byte, uint>(source);
         var output = MemoryMarshal.Cast<byte, uint>(target);
-        for (int j = i / 4; j < words.Length; j++) output[j] = words[j] ^ mask;
+        for (int j = i >>> 2; j < words.Length; j++) output[j] = words[j] ^ mask;
         i = words.Length * 4;
         for (; i < source.Length; i++) target[i] = (byte)(source[i] ^ (mask >> (8 * (i & 3))));
     }
@@ -127,6 +142,15 @@ internal sealed class EchoStream(bool deflate) : IDisposable
         return 0;
     }
 
+    bool Continue(byte b)
+    {
+        if (b < low || b > high) return false;
+        needed--;
+        low = 0x80;
+        high = 0xbf;
+        return true;
+    }
+
     // Only the first continuation byte has special bounds. Reject overlong
     // sequences, surrogate scalars and values above U+10FFFF immediately.
     bool Validate(ReadOnlySpan<byte> data)
@@ -137,18 +161,12 @@ internal sealed class EchoStream(bool deflate) : IDisposable
         {
             while (needed != 0)
             {
-                if (data[0] < low || data[0] > high) return false;
-                needed--;
-                low = 0x80;
-                high = 0xbf;
+                if (!Continue(data[0])) return false;
                 data = data[1..];
             }
-            int end = data.Length;
-            if (data[^1] >= 0x80)
-            {
-                end--;
-                while (end > data.Length - 4 && (data[end] & 0xc0) == 0x80) end--;
-            }
+            if (data[^1] < 0x80) return Utf8.IsValid(data);
+            int end = data.Length - 1;
+            while (end > data.Length - 4 && (data[end] & 0xc0) == 0x80) end--;
             if (!Utf8.IsValid(data[..end])) return false;
             data = data[end..];
         }
@@ -156,10 +174,7 @@ internal sealed class EchoStream(bool deflate) : IDisposable
         {
             if (needed != 0)
             {
-                if (b < low || b > high) return false;
-                needed--;
-                low = 0x80;
-                high = 0xbf;
+                if (!Continue(b)) return false;
                 continue;
             }
             if (b < 0x80) continue;

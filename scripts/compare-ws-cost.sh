@@ -63,6 +63,8 @@ echo 'mode,profile,run,work,rounds,frequency,ticks,ns_message,allocated_B' | tee
       DOTNET_JitDisasm='Rill.Samples.RealtimeState:* Rill.Samples.WebSocketFrame:* Rill.Samples.WebSocketProtocol:OnRead Rill.Samples.EchoStream:*' \
         DOTNET_JitStdOutFile="$out/$name.$kind.jit.asm" \
         dotnet "$stage/$name/jit/Rill.Benchmarks.dll" "${args[@]}" >/dev/null
+      awk -v profile="$name" -v kind="$kind" '/^; Assembly listing/{split($6,a,"("); method=a[1]}
+        /^; Total bytes of code/{print "JIT,"profile","kind","method","$6}' "$out/$name.$kind.jit.asm" | tee -a "$out/jit.txt"
     done
   done
   for mode in jit aot; do
@@ -114,3 +116,5 @@ for r in {1..4}; do
     done
   done
 done
+node scripts/ws-cost-report.mjs "$out"
+cat "$out/summary.md"
