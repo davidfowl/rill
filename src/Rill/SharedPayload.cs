@@ -91,6 +91,7 @@ internal struct PendingWrite
     int start;
     internal int Length { readonly get; private set; }
     internal readonly bool IsEmpty => Length == 0;
+    internal readonly bool IsFile => source is SafeFileHandle;
 
     internal void Set(ReadOnlyMemory<byte> memory)
     {

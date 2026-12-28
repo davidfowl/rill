@@ -59,6 +59,7 @@ static class Tests
         PollRing.LayoutTest();
         if (!OperatingSystem.IsWindows()) ConnectTests.Run();
         BatchTests.Run();
+        CompletionTests.Run();
 #if RILL_POLL_PAIR
         PairedPollTests.Run();
 #endif

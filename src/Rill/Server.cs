@@ -32,7 +32,10 @@ public sealed record Options
 
     /// <summary>TCP port in the unsigned 16-bit range. Zero lets the OS select a port.</summary>
     public int Port { get; init; }
+    /// <summary>Use Linux io_uring for connected sockets. Requires FAST_POLL and NODROP.</summary>
     public bool UseIoUring { get; init; }
+    /// <summary>Use a Windows I/O completion port per worker for connected sockets.</summary>
+    public bool UseIocp { get; init; }
     public bool ListenOnAllInterfaces { get; init; }
 
     /// <summary>Dedicated event loops, excluding the acceptor. Defaults to the
@@ -65,6 +68,10 @@ public sealed record Options
 
     internal static void Validate(Options options)
     {
+        if (options.UseIoUring && options.UseIocp)
+            throw new ArgumentException("Select only one completion backend.");
+        if ((options.UseIoUring && !OperatingSystem.IsLinux()) || (options.UseIocp && !OperatingSystem.IsWindows()))
+            throw new PlatformNotSupportedException("The requested completion backend is unavailable on this OS.");
         if (options.Workers is < 1 or > WorkerCeiling || options.MaxConnections < 1 ||
             options.MaxInputBytes is < 1 or > InputCeilingBytes || options.MaxResponseBytes < 1 ||
             options.Quantum is < MinQuantumBytes or > MaxQuantumBytes ||
@@ -98,6 +105,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
     readonly bool shortReads;
 #endif
     readonly nint listener;
+    readonly CompletionPool? completions;
     // Linux wakes epoll on shutdown. Pollers without a shutdown signal need
     // a shorter recheck interval. Timers.Timeout assumes at most one second.
     const int ShutdownRecheckUs = 25_000;
@@ -122,13 +130,12 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         factory = createState;
         config = options ?? new();
         Options.Validate(config);
-        if (Protocols && config.UseIoUring)
-            throw new NotSupportedException("Connection protocols require a poller with synchronous disarm.");
+        if (config.UseIoUring || config.UseIocp) completions = new(config.MaxConnections);
 #if RILL_POLL_PAIR
         string? trial = config.PollTrial ?? Environment.GetEnvironmentVariable("RILL_POLL_TRIAL");
         if (trial != null)
         {
-            if (!OperatingSystem.IsLinux() || config.Policy != Scheduling.Balanced || !Protocols ||
+            if (completions != null || !OperatingSystem.IsLinux() || config.Policy != Scheduling.Balanced || !Protocols ||
                 config.Workers != 2 || config.MaxConnections >= PairedPoll.Terminal - 1)
                 throw new NotSupportedException("Poll trials require two Linux Balanced protocol workers");
             var mode = trial switch
@@ -188,12 +195,11 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
     void RequestStop()
     {
         stopping = true;
-        if (!OperatingSystem.IsLinux()) return;
+        if (!OperatingSystem.IsLinux() && !config.UseIocp) return;
         // Failure and Dispose can race. Join every thread that can signal
         // before closing any poller, including on partial startup.
         if (listenerPoll != null) Signal(listenerPoll);
-        if (!config.UseIoUring)
-            foreach (var shard in shards) Signal(shard.Poll);
+        foreach (var shard in shards) Signal(shard.Poll);
 
         void Signal(Poller poll)
         {
@@ -239,7 +245,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
                     int key = live.Add(in c, in state);
                     Interlocked.Increment(ref accepted);
                     var home = shards[c.Home];
-                    if (Protocols) home.Admit(key);
+                    if (Protocols || completions != null) home.Admit(key);
                     else home.Poll.Arm(fd, false, true, live.At(key).Tag(key));
                 }
                 if (!listenerPoll.Persistent) listenerPoll.Arm(listener, false, false);
@@ -261,6 +267,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
     {
         ref var entry = ref live.Entry(key);
         ref var c = ref entry.Transport;
+        if (completions != null && stopping) shards[c.Home].Completion!.Retire(key, c.Fd);
         if (Protocols)
         {
             var home = shards[c.Home];
@@ -273,7 +280,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         catch { Interlocked.Increment(ref faults); }
         Native.Close(c.Fd);
         c.Release();
-        if (Protocols && config.Policy == Scheduling.Steal) shards[c.Home].RemoveOwned(key);
+        if ((Protocols || completions != null) && config.Policy == Scheduling.Steal) shards[c.Home].RemoveOwned(key);
         else live.Remove(key);
     }
 
@@ -288,6 +295,13 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         listenerPoll.Dispose();
         Native.Close(listener);
         live.CloseAll(this);
+        // Native code only touches the staging cells. Keep them pinned
+        // across socket close until every outstanding target has retired.
+        if (completions != null)
+        {
+            foreach (var shard in shards) shard.Completion!.Drain();
+            completions.Dispose();
+        }
         foreach (var shard in shards) { shard.Timers.Stop(); shard.Poll.Dispose(); }
 #if RILL_POLL_PAIR
         pair?.Dispose();

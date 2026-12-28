@@ -58,6 +58,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
         FinishReadyBatch = Environment.GetEnvironmentVariable("RILL_FINISH_BATCH") == "1",
         BalancedPoll = Enum.Parse<EpollMode>(Environment.GetEnvironmentVariable("RILL_EPOLL") ?? "Level"),
         UseIoUring = Environment.GetEnvironmentVariable("RILL_RING") == "1",
+        UseIocp = Environment.GetEnvironmentVariable("RILL_IOCP") == "1",
         ConnectionTimers = Enum.Parse<TimerIndex>(Environment.GetEnvironmentVariable("RILL_TIMERS") ?? "Heap"),
         MaxConnections = int.Parse(Environment.GetEnvironmentVariable("RILL_LIMIT") ?? "4096")
     };

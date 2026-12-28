@@ -1,0 +1,53 @@
+name: Blinded WebSocket A/A
+
+on:
+  push:
+    branches: [perf/ready-prefix]
+    paths: [scripts/blind-baseline.sh]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  repeat:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install matched handshake dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nettle-dev
+      - name: Run eight blinded pairs
+        run: bash scripts/blind-baseline.sh
+      - name: Save measurements
+        if: always()
+        run: |
+          cd artifacts
+          for file in blind/{manifest.txt,binaries.sha256,scripts.sha256,pressure.csv,key.txt,summary.md}; do
+            if [[ -s $file ]]; then
+              echo "BEGIN $file"
+              cat "$file"
+              echo "END $file"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: blind-${{ matrix.runner }}
+          path: artifacts/blind/
+          if-no-files-found: warn

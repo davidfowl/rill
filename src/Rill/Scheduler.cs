@@ -54,6 +54,7 @@ public sealed partial class Server<TProtocol, TState>
         readonly Options config;
         readonly int index;
         internal readonly Poller Poll;
+        internal readonly CompletionPoller? Completion;
         internal readonly Thread Thread;
         internal long Events, Repeats;
         internal long Turns, Polls, Arms, Steals, Blocks, ReadBytes, WrittenBytes;
@@ -76,10 +77,12 @@ public sealed partial class Server<TProtocol, TState>
                 Poll = server.pair?.For(index) ?? Poller.Trial(config.BalancedPoll, config.PreciseTimers, server.shortReads);
             else
 #endif
-            Poll = config.UseIoUring ? new PollRing(config.MaxConnections) : Poller.Create(
+            Poll = config.UseIoUring ? new UringPoll(server.completions!, config.MaxConnections) :
+                config.UseIocp ? new IocpPoll(server.completions!) : Poller.Create(
                 config.Policy == Scheduling.Balanced ? config.BalancedPoll : EpollMode.OneShot, config.PreciseTimers);
+            Completion = Poll as CompletionPoller;
             this.index = index;
-            if (Protocols) admissions = new();
+            if (Protocols || Completion != null) admissions = new();
             canSteal = config.Policy == Scheduling.Steal;
             adaptive = canSteal || config.Policy == Scheduling.Adaptive;
             Thread = new Thread(Loop) { IsBackground = true, Name = $"Rill {index}" };
@@ -148,9 +151,23 @@ public sealed partial class Server<TProtocol, TState>
             else PublishOwned(id, ref c, result);
         }
 
+        internal bool FinishClose(int id, ref Connection c)
+        {
+            // Serialize the transition to waiting for the last completion
+            // with Notify on the home thread, including a stolen close.
+            lock (gate)
+            {
+                if (Completion!.Retire(id, c.Fd)) return true;
+                c.Pending = default;
+                c.Closing = true;
+                c.Dispatch = Dispatch.Idle;
+                return false;
+            }
+        }
+
         void PublishOwned(int id, ref Connection c, Outcome result)
         {
-            if (c.Dispatch == Dispatch.Repeat) c.TimerReady = true;
+            if (c.Dispatch == Dispatch.Repeat && Protocols) c.TimerReady = true;
             if (c.TimerReady && !c.Closing) result = Outcome.Runnable;
             c.Dispatch = Dispatch.Idle;
             if (result == Outcome.Runnable) { Append(id, ref c); return; }
@@ -160,6 +177,12 @@ public sealed partial class Server<TProtocol, TState>
                 return;
             }
             bool write = result == Outcome.Write;
+            if (Completion != null)
+            {
+                Arms++;
+                if (Completion.Start(id, ref c, write, config.MaxInputBytes)) Append(id, ref c);
+                return;
+            }
             if (c.Armed && write == c.WatchingWrite) return;
             if (c.Registered) Arms++;
             Poll.Arm(c.Fd, write, !c.Registered, c.Tag(id));
@@ -225,7 +248,7 @@ public sealed partial class Server<TProtocol, TState>
             first = c.Next;
             if (first == 0) last = 0;
             c.Next = 0;
-            c.Dispatch = Protocols && canSteal ? Dispatch.Owned : Dispatch.Idle;
+            c.Dispatch = (Protocols || Completion != null) && canSteal ? Dispatch.Owned : Dispatch.Idle;
             count--;
         }
 
@@ -275,7 +298,7 @@ public sealed partial class Server<TProtocol, TState>
                     int request = Volatile.Read(ref SampleRequest);
                     if (request != 0) RecordSample(request);
 #endif
-                    if (Protocols && !admissions!.IsEmpty)
+                    if ((Protocols || Completion != null) && !admissions!.IsEmpty)
                     {
                         for (int i = 0; i < AdmissionsPerPass && admissions.TryDequeue(out int opened); i++) Push(opened);
                     }
@@ -308,7 +331,7 @@ public sealed partial class Server<TProtocol, TState>
                             ready = ReadyPrefix(events[..n]);
                         else for (int i = 0; i < n; i++)
                         {
-                            if (Protocols) Notify(events[i], false);
+                            if (Protocols || Completion != null) Notify(events[i], false);
                             else if (server.live.IsCurrent(events[i])) Push((int)events[i]);
                         }
                     }
@@ -343,14 +366,18 @@ public sealed partial class Server<TProtocol, TState>
                     var home = canSteal ? server.shards[c.Home] : this;
                     try { status = Service(ref c, ref entry.ProtocolState, id, home); }
                     catch { Interlocked.Increment(ref server.faults); status = Outcome.Closed; }
-                    if (status == Outcome.Closed) { server.Drop(id); continue; }
+                    if (status == Outcome.Closed)
+                    {
+                        if (home.Completion == null || home.FinishClose(id, ref c)) server.Drop(id);
+                        continue;
+                    }
                     if (c.Start == c.End)
                     {
                         if (spare == null && c.Input is { Length: <= Connection.InitialInputBytes }) { spare = c.Input; c.Input = null; }
                         c.Release();
                     }
                     // Publication must be last: the slot may be serviced and reused immediately.
-                    if (Protocols) { home.Publish(id, ref c, status); continue; }
+                    if (Protocols || Completion != null) { home.Publish(id, ref c, status); continue; }
                     if (status == Outcome.Runnable) home.Push(id);
                     else
                     {

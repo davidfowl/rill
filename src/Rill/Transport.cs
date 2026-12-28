@@ -90,8 +90,9 @@ public sealed partial class Server<TProtocol, TState>
                 if (!c.Pending.IsEmpty)
                 {
                     int size = Math.Min(c.Pending.Length, drain ? DrainSendChunkBytes : budget);
-                    int n = c.Pending.Send(c.Fd, size);
-                    if (n < 0 && Native.Again(Native.Error)) { Blocks++; return Outcome.Write; }
+                    int n = home.Completion == null ? c.Pending.Send(c.Fd, size) : home.Completion.Write(id, ref c, size);
+                    if (n == CompletionPoller.Waiting) return Outcome.Write;
+                    if (n == -1 && Native.Again(Native.Error)) { Blocks++; return Outcome.Write; }
                     if (n <= 0) return Outcome.Closed;
                     WrittenBytes += n;
                     c.Pending.Advance(n);
@@ -132,8 +133,9 @@ public sealed partial class Server<TProtocol, TState>
                 Span<byte> tail = c.Tail(config.MaxInputBytes, ref spare);
                 if (tail.IsEmpty) return Outcome.Closed;
                 if (!drain && tail.Length > budget) tail = tail[..budget];
-                int read = Native.Read(c.Fd, tail);
-                if (read < 0 && Native.Again(Native.Error)) { Blocks++; return Outcome.Read; }
+                int read = home.Completion == null ? Native.Read(c.Fd, tail) : home.Completion.Read(id, c.Fd, tail);
+                if (read == CompletionPoller.Waiting) return Outcome.Read;
+                if (read == -1 && Native.Again(Native.Error)) { Blocks++; return Outcome.Read; }
                 if (read <= 0) return Outcome.Closed;
 #if RILL_POLL_PAIR
                 exhausted = server.shortReads && !c.RequireDrain && read < tail.Length;

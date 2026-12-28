@@ -82,11 +82,16 @@ internal sealed class RingMemory : IDisposable
         return address;
     }
 
-    internal RingMemory(int endpoints, uint flags = 0)
+    internal RingMemory(int endpoints, uint flags = 0, uint completionEntries = 0)
     {
         if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64) ||
            Marshal.SizeOf<Parameters>() != ParameterBytes || Marshal.SizeOf<Completion>() != CompletionBytes) throw new PlatformNotSupportedException();
         p.Flags = flags;
+        if (completionEntries != 0)
+        {
+            p.Flags |= 1u << 3; // IORING_SETUP_CQSIZE
+            p.CqCount = completionEntries;
+        }
         fd = (int)Setup(SetupSyscall, Math.Max(MinimumEntries, endpoints), ref p);
         if (fd < 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
         try
