@@ -1,0 +1,21 @@
+revision=acf71dc60af1ae3029b25ed1d2c2620a85646a42 client=0,1 server=2,3 policy=other workers=2 rounds=3 warm=2 seconds=4
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Vendor ID:                               ARM
+Model name:                              Neoverse-N2
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+10.0.405
+3.9.1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+13.3.0
+98d3b2b8e06c1cee5b6c8a79368202fd7021f2acf0146b13709e3a6ceeb32580  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+a46cdfbe4ef1e28a5a7737d117cff52379e83f44c522027d0d2c6949d263cdae  artifacts/peers/librill_wire.so
+b71e27d33ebf27a6891ee387438222b1c9b34990d955ef86581a22013f64bf1a  artifacts/peers/aot-speed/RillAot
+3d239a47db1bc76c868588abd396b847d56bcf7f111220cec5f027f2b25f57b4  artifacts/peers/cpp-matched
+5b540fb992ad15c6e9e106befebfbfbc1ab3f55786656dec0da303ba452b4d81  artifacts/peers/rust/release/tokio-matched
+ff6e6412c12f115b9d7d917a96ebd9fb61890ddc6d1432dc0afe9d72897a3e9e  stage/artifacts/peers/aot-speed/RillAot

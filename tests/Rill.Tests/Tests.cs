@@ -56,6 +56,7 @@ static class Tests
         }
         Console.WriteLine("Library and load generator have no managed networking assembly references");
         PollRing.LayoutTest();
+        if (!OperatingSystem.IsWindows()) ConnectTests.Run();
         BatchTests.Run();
 #if RILL_POLL_PAIR
         PairedPollTests.Run();

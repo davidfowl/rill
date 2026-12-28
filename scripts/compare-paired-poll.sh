@@ -99,3 +99,5 @@ for run in 1 2 3; do
   done
 done
 echo 'END TRIALS'
+node scripts/paired-poll-report.mjs "$out"
+cat "$out/summary.md"

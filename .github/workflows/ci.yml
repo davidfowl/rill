@@ -40,6 +40,11 @@ jobs:
         if: runner.os == 'Windows'
         run: dotnet benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll rio
       - run: dotnet pack src/Rill -c Release --no-build -o artifacts/packages
+      - name: Test experimental shared epoll and short reads
+        if: runner.os == 'Linux'
+        run: |
+          dotnet build tests/Rill.Tests -c Release -m:1 -p:DefineConstants=RILL_POLL_PAIR -p:UseSharedCompilation=false --artifacts-path "$PWD/artifacts/pair-tests"
+          timeout 120s dotnet artifacts/pair-tests/bin/Rill.Tests/release/Rill.Tests.dll
 
   check-model:
     runs-on: ubuntu-latest
@@ -91,6 +96,11 @@ jobs:
           bash -n scripts/compare-poll-batches.sh
           bash -n scripts/compare-verification.sh
           bash -n scripts/compare-ring-client.sh
+          bash -n scripts/compare-paired-poll.sh
+          for host in local x64 arm64; do
+            node scripts/paired-poll-report.mjs "benchmarks/results/paired-poll/$host"
+          done
+          git diff --exit-code -- benchmarks/results/paired-poll
           bash -n scripts/profile-tokio.sh
           node --check scripts/tokio-samples.mjs
           for host in local x64 arm64 v3; do

@@ -46,6 +46,10 @@ internal static unsafe class Native
     [DllImport(Lib, SetLastError = true)] static extern nint accept(nint s, nint address, nint length);
     [DllImport(Lib, SetLastError = true)] static extern int accept4(int s, nint address, nint length, int flags);
     [DllImport(Lib, SetLastError = true)] static extern int connect(nint s, ref Address address, int size);
+    [StructLayout(LayoutKind.Sequential)]
+    struct PollFd { public int Fd; public short Events, Returned; }
+    [DllImport(Lib, SetLastError = true)] static extern int poll(ref PollFd fd, nuint count, int timeout);
+    [DllImport(Lib, SetLastError = true)] static extern int getsockopt(int s, int level, int key, out int value, ref int len);
     [DllImport(Lib, SetLastError = true)] static extern int getsockname(nint s, ref Address address, ref int len);
     [DllImport(Lib, SetLastError = true)] static extern int setsockopt(nint s, int level, int key, void* value, int len);
     [DllImport(Lib, SetLastError = true)] static extern int ioctlsocket(nint s, uint code, ref uint mode);
@@ -164,11 +168,38 @@ internal static unsafe class Native
                 Check(setsockopt(fd, Mac ? 65535 : 1, Mac ? 0x1005 : 21, tv, 16));
                 Check(setsockopt(fd, Mac ? 65535 : 1, Mac ? 0x1006 : 20, tv, 16));
             }
-            Check(connect(fd, ref addr, 16));
+            long deadline = Environment.TickCount64 + 15_000;
+            if (connect(fd, ref addr, 16) < 0)
+            {
+                int code = Error;
+                if (Win || code != 4) throw new Win32Exception(code);
+                FinishConnect((int)fd, deadline);
+            }
             Option(fd, 6, 1, 1);
             return fd;
         }
         catch { Close(fd); throw; }
+    }
+    // POSIX leaves the connection attempt in progress after EINTR. Retrying
+    // connect or creating a second socket can duplicate a peer admission.
+    internal static void FinishConnect(int fd, long deadline)
+    {
+        var wait = new PollFd { Fd = fd, Events = 4 }; // POLLOUT
+        while (true)
+        {
+            long remaining = deadline - Environment.TickCount64;
+            if (remaining <= 0) throw new TimeoutException("Loopback connect timed out");
+            int result = poll(ref wait, 1, (int)remaining);
+            if (result < 0 && Error == 4) continue;
+            if (Check(result) == 0) throw new TimeoutException("Loopback connect timed out");
+            // A failed connection can also become writable. Read SO_ERROR.
+            int len = sizeof(int);
+            int rc = getsockopt(fd, Mac ? 65535 : 1, Mac ? 0x1007 : 4, out int error, ref len);
+            if (rc < 0 && Error == 4) continue;
+            Check(rc);
+            if (error != 0) throw new Win32Exception(error);
+            return;
+        }
     }
     internal static int Read(nint fd, Span<byte> bytes, int flags = 0)
     {

@@ -97,3 +97,18 @@ if java -Xmx256m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup \
 fi
 grep -F 'Invariant NoLostWake is violated' "$out/negative/idle.log"
 echo "Negative control detected a producer coalescing into a consumed wake"
+
+# One epoll driver, one possible monitor waiter. Exercise both sides of
+# the timer wake race and publication of a foreign event after the syscall.
+java -Xmx256m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup \
+  -metadir "$out/PairedPoll" -config model/PairedPoll.cfg model/PairedPoll.tla | tee "$out/PairedPoll.log"
+for bug in LosePulse LoseLatch LoseBatch; do
+  sed "s/$bug = FALSE/$bug = TRUE/" model/PairedPoll.cfg > "$out/negative/$bug.cfg"
+  if java -Xmx256m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup \
+      -metadir "$out/negative/$bug" -config "$out/negative/$bug.cfg" model/PairedPoll.tla \
+      > "$out/negative/$bug.log" 2>&1; then
+    echo "Paired poller passed unexpectedly with $bug" >&2
+    exit 1
+  fi
+  grep -E 'Invariant (NoStrandedPeer|NoLostWake) is violated' "$out/negative/$bug.log"
+done

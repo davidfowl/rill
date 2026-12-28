@@ -72,7 +72,7 @@ Rill spent **9.4% fewer server cycles per completed send at saturation** in this
 
 The [hosted x64 syscall tracepoints](../benchmarks/results/tokio-cpu/x64/hardware.csv) confirm the direction without ptrace stops. At saturation Rill made 323 epoll entries per 1,000 sends and Tokio made 68. Both made 1,000 receive entries. Tokio also made 59 futex entries versus 0.04 for Rill. In the 315K/s group schedule the epoll gap narrowed to 448 versus 231, while Tokio's futex entries climbed to 171 per thousand sends. Counting tracepoints has overhead. The first Arm64 attempt requested an x64 epoll_wait tracepoint that was absent on that ABI. Only x64 has these entry counts. The script now selects epoll_pwait on Arm64.
 
-At most 32 requests are pending in this test. Rill already has room for 64 events per worker. Increasing the event array size alone cannot combine readiness across workers. Consolidating polling also introduces synchronization and handoff costs. A useful next control holds arrival order and worker count fixed while varying event ownership.
+At most 32 requests are pending in this test. Rill already has room for 64 events per worker. Increasing the event array size alone cannot combine readiness across workers. The [shared epoll experiment](paired-poll.md) varies readiness ownership and short-read behavior while keeping two workers and the same sender policies.
 
 A fresh [three-workload Rill capture](../benchmarks/results/tokio-cpu/server-calls/calls.csv) shows one ordinary full-sized send per 1 MiB HTTP object and per 16-GET Redis batch in those windows. This is a loopback observation. Partial writes and backpressure are still required on real connections.
 

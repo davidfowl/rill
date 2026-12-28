@@ -1,9 +1,6 @@
 name: Paired epoll study
 
 on:
-  push:
-    branches: [perf/paired-poll]
-    paths: [.github/workflows/paired-poll.yml]
   workflow_dispatch:
 
 permissions:
@@ -44,6 +41,7 @@ jobs:
           name: paired-poll-${{ matrix.runner }}
           path: |
             artifacts/paired-poll/manifest.txt
+            artifacts/paired-poll/summary.md
             artifacts/paired-poll/*.csv
             artifacts/paired-poll/*.log
           if-no-files-found: warn
