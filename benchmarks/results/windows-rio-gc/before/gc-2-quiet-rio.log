@@ -1,0 +1,20 @@
+rill GC=server processors=4
+GCMEM,redis,quiet,0,0,0,0,0,0,0,0,1064960,0,0,True,Interactive
+rill GC=server processors=4
+GCMEM,http,quiet,1,1,1,1,935,3181296,0,264,1581056,8,0,True,Interactive
+GCLOG,http,quiet,1,2,4,0,36.6,993,713064,347944,0,0,3181296,348344,0,0,0,0,264,360
+GCPIN,http,quiet,1,System.Byte[],8215,258
+GCPIN,http,quiet,1,System.Byte[],56,2
+GCPIN,http,quiet,1,System.Byte[],4120,1
+GCPIN,http,quiet,1,System.Byte[],4632,1
+GCPIN,http,quiet,1,System.Object,24,1
+GCPIN,http,quiet,1,System.Byte[],120,1
+rill GC=server processors=4
+GCMEM,ws,quiet,1,1,1,1,1190,3153152,0,400,1572864,0,0,True,Interactive
+GCLOG,ws,quiet,1,2,4,0,241.4,1244,706912,548800,0,0,3153152,548816,0,0,0,0,400,493
+GCPIN,ws,quiet,1,System.Byte[],8215,367
+GCPIN,ws,quiet,1,System.Byte[],4632,28
+GCPIN,ws,quiet,1,System.Byte[],56,2
+GCPIN,ws,quiet,1,System.Byte[],4120,1
+GCPIN,ws,quiet,1,System.Object,24,1
+GCPIN,ws,quiet,1,System.Byte[],120,1

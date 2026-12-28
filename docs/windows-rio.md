@@ -46,7 +46,7 @@ The worker splits a registered page into disjoint 64-byte receive ranges. A sock
 
 Three internal options change these sizes in the [follow-up below](#receive-and-send-sizes). The defaults keep 64-byte receives, page sends and no prewarming.
 
-Registered bytes cover only the page-aligned ranges given to Winsock. Each page currently uses a pinned managed array of up to two pages minus one byte for alignment. Account separately for the regular completion cells, session dictionary, per-socket request queues, runtime and kernel memory. Each worker sizes its completion queue for twice the global connection cap to tolerate concentration on one worker. See the [Windows API notes](native.md#windows-registered-io) for the buffer lifetime rules. This path still copies payloads.
+Registered bytes cover only the page-aligned ranges given to Winsock. Each registration is a native aligned allocation outside the managed heaps. The measurements on this page used pinned managed arrays of up to two pages minus one byte. The [collector trace](rio-gc.md) explains the change. Account separately for the regular completion cells, session dictionary, per-socket request queues, runtime and kernel memory. Each worker sizes its completion queue for twice the global connection cap to tolerate concentration on one worker. See the [Windows API notes](native.md#windows-registered-io) for the buffer lifetime rules. This path still copies payloads.
 
 ## Isolate the client from the server
 
