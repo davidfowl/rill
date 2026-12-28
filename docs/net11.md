@@ -65,6 +65,8 @@ On the local EPYC, Rill used 0.68 µs of user CPU and 5.25 µs of system CPU per
 
 ## Separate allocation controls
 
+The [JIT follow-up](footprint.md#jit-allocation-checks-on-net-11) recorded intermittent 40-byte readings in the eight-client sample. The evidence below covers a separate Native AOT build.
+
 [Native AOT source](https://github.com/davidfowl/rill/commit/0c6e56595d153fa2b7168e292b5af1634382dacb) · [x64 counters](../benchmarks/results/net11-workers/x64) · [Arm64 counters](../benchmarks/results/net11-workers/arm64) · [Checks](../scripts/worker-snapshots-report.mjs)
 
 The diagnostic builds used .NET 11.0.1 and measured both workers between turns, separately from optimized throughput. They ran the matched protocol and the C# samples at the same connection counts on EPYC 9V45 and Neoverse N2. Each of the 36 full intervals checked 1,024 HTTP requests, 1,572,864 Redis GETs or 524,288 WebSocket updates, according to the workload. Each full interval had a separate empty control and eight shorter windows.

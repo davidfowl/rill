@@ -103,6 +103,7 @@ function report(files) {
     'Each trial has '+warm+' seconds of warm-up and four measured seconds. '+
     (isolated?'Client and server each have two separate logical CPUs under SCHED_OTHER. The two WebSocket senders are pinned individually. The server uses two workers with native scheduling.':
      shared?'The client and each server share four logical CPUs under SCHED_OTHER. Workers use their native scheduling.':
+      calls?'Four workers each share a logical CPU with their assigned client threads under SCHED_BATCH. WebSockets use one sender per worker.':
       'Four client and server pairs share four logical CPUs under SCHED_BATCH. Each pair is pinned to one CPU.'),
     '', 'Each server uses the same compiled application protocol. Rill uses speed-optimized Native AOT, Server GC, worker reply reuse, a timing wheel and readiness batching.'+
         (optimized?' Rill runs without diagnostic lifetime counters.':' Shutdown counters are enabled on Rill.'),'']

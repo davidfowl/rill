@@ -83,7 +83,7 @@ The [Rill x64 listing](../benchmarks/results/tokio-cpu/local/rill.asm) comes fro
 * Rill specializes the shard for the matched protocol. Service directly calls OnRead. OnRead calls the native wire bridge. The 256-byte recv and send wrappers each clear errno, save arguments, enter a GC transition, call the cached target, return from the transition and read errno. The slow symbol resolution branch runs only on first use. The native wire bridge also has a transition.
 * Tokio's connection future calls wire_step through a relocated pointer, resets and polls its timer and polls the TCP stream. Its read and write paths check readiness before calling Mio. The final Rust standard library wrappers are 53 and 68 bytes. They call recv and send and branch to read errno only on failure. The layers above those wrappers still cost CPU. The compiled send passes MSG_NOSIGNAL, as Rill does.
 
-There is a concrete interop cost to investigate. Suppressing GC transitions on arbitrary socket calls would expose the runtime to a thread stalled in the kernel. Any faster bridge must preserve error handling and GC progress.
+The [.NET 11 follow-up](socket-calls.md) measures direct linking and a native helper that reads errno on failure. Both keep the GC transitions. Suppressing them on arbitrary socket calls would expose the runtime to a thread stalled in the kernel.
 
 ## Reproduction
 

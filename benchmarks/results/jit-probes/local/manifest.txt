@@ -1,0 +1,11 @@
+revision=bbaa8161fe3d652cc7b89a7dbc5ca9800286eb97 gc=server clients=8 workers=2 rounds=4
+Linux 6.18.64 x86_64 GNU/Linux
+Architecture:                            x86_64
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+11.0.101
+Microsoft.NETCore.App 11.0.1
+d580a044f5e066d5e3a73245518028904cd41d289d833cf99553e4252f6788f5  timer/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
+7d0ab05e7952538c1ad765cf9ec29446223724a19944899256afbd43e73ecf0e  timer/bin/Rill.Benchmarks/release/Rill.dll
+85084edd625f628ea59824429569202f1b055e8ceed9d9ea1feb2687d58176e4  worker/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
+5bb0831daae88a76f2a878689e59def7cbca7888a9724eff55c3ca2b67a3be25  worker/bin/Rill.Benchmarks/release/Rill.dll

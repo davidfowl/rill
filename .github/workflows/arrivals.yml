@@ -1,9 +1,6 @@
 name: WebSocket arrival schedules
 
 on:
-  push:
-    branches: [perf/socket-calls]
-    paths: [.github/workflows/arrivals.yml]
   workflow_dispatch:
     inputs:
       study:
@@ -20,14 +17,10 @@ permissions:
 
 jobs:
   compare:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: ${{ github.event_name == 'push' && fromJSON('["ubuntu-latest","ubuntu-24.04-arm"]') || fromJSON(format('["{0}"]', inputs.runner)) }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 35
     env:
-      LAB: ${{ inputs.study || 'slack' }}
+      LAB: ${{ inputs.study }}
     steps:
       - uses: actions/checkout@v4
         with:

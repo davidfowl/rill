@@ -1,0 +1,43 @@
+source=3a11c722aa325d2b9959faea413903056cea3fa0 runtime=5634810586ecfb5fee19bf5899267536bf81cd24 cpus=0,1,2,3 layout=paired rounds=5 warm=2 seconds=4 policy=SCHED_BATCH
+study=socketcalls version=working workers=4 offer=315000 pacing=pooled-sleep
+build=optimized provider=nettle 3.10.1 probe_cpu=0
+Linux 6.18.64 x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 0:0:0:0
+  2    2      0 1:1:1:0
+  3    3      0 1:1:1:0
+  4    4      0 2:2:2:0
+400000 100000
+11.0.101
+Microsoft.NETCore.App 11.0.1
+rustc 1.90.0 (1159e78c4 2025-09-14)
+14.2.0
+13bd92eb1af842e0391f9d54a11ea3d3e9c4d8050aceea498edcbcd1b6b04ffe  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+01917417e40bfb7ee5a8884a60c6ab0857b8889b16f30fa47111f6b5332bfce8  artifacts/peers/cpp-matched
+c1d452a2f9f6141a503a9f3f21a13ca3d79fe2b9730726118bad9f6c8d29af9a  artifacts/peers/rust/release/tokio-matched
+5d2c997e9f6d41faa180e5168b7f89a81ba7ae96a73faac39aca707578f699eb  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+22c93895cff2c7673e86e1705910954838b6dad6173b80b9b678d2c530968171  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+33e276dc591b89263d389fd08e973a9e7cba78a678a7d3c8b85619254c3f0479  benchmarks/peers/SocketCalls/Calls.targets
+7aff3c300f2be7418947c3ca035657b4558323ab98c599471609e72bdb1e6370  benchmarks/peers/SocketCalls/Program.cs
+d59d87ce0b2ef0a23226a033ae433b972b56fa0793968b53c083280ecd29b17d  benchmarks/peers/SocketCalls/bridge.c
+5a856593d6d0af37b1efda38c5529c433ad7bdb81c99491bb5534a8817f380af  benchmarks/peers/SocketCalls/bridge.patch
+8a95ea47df9e4ef28c7d642429352580257d82c31744b973733e318ac68c619f  scripts/compare-socket-calls.sh
+47e427fcc71e4617592f31abad97ac7115a11c0dacfb88583eabaa0cd482a4e4  binder/probe/SocketCalls
+f486556e95942c62582d9a93836c9dc6325d04ee7ee7b39eaf35cfe9d6ddf8b5  binder/artifacts/peers/aot-speed/RillAot
+4affc178fb36911a1e5320b9af106e82451f9cedfa78d432b702d8c0060f3e0f  binder/src/Rill/Native.cs
+52fb7c9bf632d4a317ae52b7239d95e126233ffb5aabba1f6bdf941aa4f030fd  direct/probe/SocketCalls
+293743fb4b033278a9ec54cf6069dc6f2ebecebaa77d85c2cda6dfd7106be28e  direct/artifacts/peers/aot-speed/RillAot
+4affc178fb36911a1e5320b9af106e82451f9cedfa78d432b702d8c0060f3e0f  direct/src/Rill/Native.cs
+b34f57238b2ce2e4cae6c3d85894936df82066a615f57749f65a290f30cc1245  bridge/probe/SocketCalls
+a14506a615c27a2ed979eeeaffadfece1b99bef929b25c4f7bec75398eca895e  bridge/artifacts/peers/aot-speed/RillAot
+1dae68b2f24e6f722635a33ae76a9be724fe6bec2f3e8e072f2e8b01784645b0  bridge/src/Rill/Native.cs
+92156a99d636c6a1ae6455082446415896cb0ba5750a0c654aa832a635d06819  bridge.o

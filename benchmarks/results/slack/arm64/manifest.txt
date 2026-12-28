@@ -1,0 +1,37 @@
+revision=bbaa8161fe3d652cc7b89a7dbc5ca9800286eb97 client=0,1,2,3 server=0,1,2,3 workers=4 rounds=3 warm=2 seconds=4
+study=slack paired=0,1,2,3 policy=batch window=16 refill=16
+loaded_ns=1000 rate=315000 slack_ns=50000,1
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Vendor ID:                               ARM
+Model name:                              Neoverse-V3
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+3.9.1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+13.3.0
+openjdk version "21.0.13.1" 2026-11-17 LTS
+OpenJDK Runtime Environment Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS)
+OpenJDK 64-Bit Server VM Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS, mixed mode, sharing)
+00702c1aedc5ba3b7617bbc31c5093edc7c471176ffd12c8a8162f45df4de1f3  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+a46cdfbe4ef1e28a5a7737d117cff52379e83f44c522027d0d2c6949d263cdae  artifacts/peers/librill_wire.so
+a0cc67307812375995abffc45481637f98443dd23035c9b66a91ed839c98c90a  artifacts/peers/aot-speed/RillAot
+3d239a47db1bc76c868588abd396b847d56bcf7f111220cec5f027f2b25f57b4  artifacts/peers/cpp-matched
+5b540fb992ad15c6e9e106befebfbfbc1ab3f55786656dec0da303ba452b4d81  artifacts/peers/rust/release/tokio-matched
+0b20262c8983d8e8b4df71ac8587c02d3415882447b21416caad45a98b1825bd  benchmarks/Rill.Benchmarks/ArrivalBatch.cs
+33c4ff4bde371c0576dd4a901d34678acdbc4db9b4f6b30274a911b6b1a3fc9f  benchmarks/Rill.Benchmarks/RefreshLab.cs
+be7115a392251b65037a94943e6e06c4a1479b67eb3467aa45e3586a535019c1  scripts/compare-verification.sh

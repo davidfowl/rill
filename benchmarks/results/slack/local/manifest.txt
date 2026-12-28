@@ -1,0 +1,33 @@
+revision=bbaa8161fe3d652cc7b89a7dbc5ca9800286eb97 client=0,1,2,3 server=0,1,2,3 workers=4 rounds=3 warm=2 seconds=4
+study=slack paired=0,1,2,3 policy=batch window=16 refill=16
+loaded_ns=1000 rate=315000 slack_ns=50000,1
+Linux 6.18.64 x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 0:0:0:0
+  2    2      0 1:1:1:0
+  3    3      0 1:1:1:0
+  4    4      0 2:2:2:0
+400000 100000
+11.0.101
+Microsoft.NETCore.App 11.0.1
+3.10.1
+rustc 1.90.0 (1159e78c4 2025-09-14)
+14.2.0
+openjdk version "21.0.13" 2026-10-20
+OpenJDK Runtime Environment (build 21.0.13+9-1-deb13u2-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13+9-1-deb13u2-Debian, mixed mode, sharing)
+1cda975722268e6554c66acab00a428eefd1eaa3a8469014c9b09e051d582d94  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+13bd92eb1af842e0391f9d54a11ea3d3e9c4d8050aceea498edcbcd1b6b04ffe  artifacts/peers/librill_wire.so
+f619e5cf1d10c494d99805e918dcdfde988983bbac26b64efcb8a1b3280ee18f  artifacts/peers/aot-speed/RillAot
+01917417e40bfb7ee5a8884a60c6ab0857b8889b16f30fa47111f6b5332bfce8  artifacts/peers/cpp-matched
+c1d452a2f9f6141a503a9f3f21a13ca3d79fe2b9730726118bad9f6c8d29af9a  artifacts/peers/rust/release/tokio-matched
+0b20262c8983d8e8b4df71ac8587c02d3415882447b21416caad45a98b1825bd  benchmarks/Rill.Benchmarks/ArrivalBatch.cs
+33c4ff4bde371c0576dd4a901d34678acdbc4db9b4f6b30274a911b6b1a3fc9f  benchmarks/Rill.Benchmarks/RefreshLab.cs
+be7115a392251b65037a94943e6e06c4a1479b67eb3467aa45e3586a535019c1  scripts/compare-verification.sh

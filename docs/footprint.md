@@ -47,6 +47,14 @@ The same 6,192 bytes per Redis worker appeared in a [second .NET 10 CI run](http
 
 The client checks every HTTP byte, Redis value and WebSocket sequence and total. The server’s read and write counters must agree with the expected byte counts. The counters cover managed allocations on the two workers. Admission, connection setup, the control thread, native libraries, OS allocations, and behavior under more severe backpressure require separate measurement.
 
+### JIT allocation checks on .NET 11
+
+An [eight-client CI trial](https://github.com/davidfowl/rill/actions/runs/52236074078/job/161534534432) recorded **40 bytes on each Redis worker** during 524,288 GETs. The [intervals](../benchmarks/results/jit-probes/ci-161534534432.txt) show zero in the empty control and eight subsequent blocks of 65,536 GETs. The [unchanged retry](https://github.com/davidfowl/rill/actions/runs/52236074078/job/161536725111) passed. The [CI records](../benchmarks/results/footprint/outputs/ci-allocations.csv) keep the first result and the retry.
+
+The [local repeat](../benchmarks/results/jit-probes/local/summary.md) used .NET 11.0.1 with Server GC on EPYC 9V74. Four rounds rotated the JIT with tiered compilation on and off, and two ways of reading the counters. One posts a timer callback as in CI. The other samples the worker between turns. All 48 full intervals and all 48 empty controls measured zero. Of 384 shorter intervals, one measured **40 bytes on the second WebSocket worker** over 8,192 updates, with tiering on and a timer callback. Every positive control registered 4,120 bytes. No collection count changed during the measured intervals.
+
+The counts alone cannot attribute the 40 bytes to the protocol, runtime or measurement. The local repeat failed the strict zero-byte requirement. Treat the [Native AOT results](net11.md#separate-allocation-controls) separately. Run `bash scripts/compare-jit-allocations.sh` on Linux with at least two CPUs to repeat the rotation. The script writes all readings and the summary before returning a failure for any nonzero interval.
+
 ### Native AOT worker allocations
 
 [Linux x64](../benchmarks/results/worker-allocations/x64/allocations.csv) · [Linux Arm64](../benchmarks/results/worker-allocations/arm64/allocations.csv) · [Workflow run](https://github.com/davidfowl/rill/actions/runs/52168376819)

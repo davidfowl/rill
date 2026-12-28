@@ -109,9 +109,9 @@ On two [EPYC guests](docs/net11.md#results), Rill reached **71.04 and 81.03 Gbit
 
 Across all nine idle trials, Rill used less than 7 MiB of process RSS at 4,096 WebSockets. Host medians ranged from **4.52 to 5.95 MiB**, the lowest in each comparison. This includes shared libraries and excludes kernel buffers and the client. The benchmark uses Nettle for the opening handshake. [Handshake provider choice](docs/handshake.md) affects RSS.
 
-The [.NET 11 allocation checks](docs/net11.md#separate-allocation-controls) measured zero managed bytes on both warmed workers across 360 diagnostic intervals on x64 and Arm64. They cover both the C# samples and matched protocols at the workload connection counts. Startup, native memory and allocations on other threads are outside that measurement.
+The [.NET 11 Native AOT checks](docs/net11.md#separate-allocation-controls) measured zero managed bytes on both warmed workers across 360 diagnostic intervals on x64 and Arm64. They cover the C# samples and matched protocols at the workload connection counts. Separate [JIT checks](docs/footprint.md#jit-allocation-checks-on-net-11) recorded intermittent 40-byte readings. The counters exclude startup, native memory and allocations on other threads.
 
-[Reproduce these measurements](docs/net11.md#reproduce) · [Earlier .NET 10 results](docs/isolated315.md) · [Arm64 placements](docs/arm64.md) · [CPU profiles and assembly](docs/tokio-cpu.md) · [Linux system calls](docs/syscalls.md) · [All records](benchmarks/results/README.md)
+[Reproduce these measurements](docs/net11.md#reproduce) · [Earlier .NET 10 results](docs/isolated315.md) · [Arm64 placements](docs/arm64.md) · [CPU profiles and assembly](docs/tokio-cpu.md) · [Native socket calls](docs/socket-calls.md) · [Linux system calls](docs/syscalls.md) · [All records](benchmarks/results/README.md)
 
 ### C# WebSocket counter
 

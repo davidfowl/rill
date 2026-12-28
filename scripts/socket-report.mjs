@@ -33,9 +33,23 @@ function csv(name){
 }
 const asm=read('wrappers.asm')
 const sizes=new Map()
-for(const [,build,method,bytes] of asm.matchAll(/^; (\w+) (\w+) (\d+) bytes$/gm)){
+for(const block of asm.split(/\n(?=; )/)){
+  const [,build,method,bytes]=/^; (\w+) (\w+) (\d+) bytes\n/.exec(block)
   assert.ok(+bytes>0)
+  assert.ok(!sizes.has(build+'/'+method))
   sizes.set(build+'/'+method,+bytes)
+  const call=method.endsWith('recv')?'recv':'send'
+  const native=method==='rill_'+call
+  if(native){
+    assert.equal(build,'bridge')
+    assert.ok(block.includes('<__errno_location@plt>'))
+  }else{
+    assert.ok(block.includes('<RhpPInvoke>') && block.includes('<RhpPInvokeReturn>'),method)
+    assert.equal(block.includes('<SystemNative_SetErrNo>'),build!=='bridge')
+    assert.equal(block.includes('<SystemNative_GetErrNo>'),build!=='bridge')
+    if(build==='bridge')assert.ok(block.includes('<rill_'+call+'>'))
+  }
+  assert.equal(block.includes('<'+call+'@plt>'),build==='direct'||native,method)
 }
 assert.equal(sizes.size,8)
 const lines=['# Native socket calls','',
@@ -45,12 +59,18 @@ const lines=['# Native socket calls','',
   '|---|---:|---:|---:|---:|---:|---:|---:|']
 const probe=csv('probe')
 assert.equal(probe.length,144)
+const orders=['012','120','201','210','102','021']
+for(let i=0;i<probe.length;i++){
+  const t=probe[i], round=Math.floor(i/12), position=Math.floor(i/4)%3
+  assert.equal(t.run,round+1)
+  assert.equal(t.profile,builds[orders[round%orders.length][position]])
+}
 const median=a=>{
   assert.ok(a.length && a.every(Number.isFinite))
   a.sort((x,y)=>x-y)
   return (a[Math.floor((a.length-1)/2)]+a[Math.floor(a.length/2)])/2
 }
-const names={binder:'Rill',direct:'Direct',bridge:'Bridge'}
+const names={binder:'Rill',direct:'Direct',bridge:'Bridge',cpp:'C++ epoll',tokio:'Tokio'}
 for(const build of builds){
   const times=[]
   for(const op of ['empty','send0','peek','tcp']){
@@ -68,7 +88,7 @@ for(const build of builds){
   lines.push('| '+[names[build],...times,size(stub+'recv'),size(stub+'send'),bridge].join(' | ')+' |')
 }
 lines.push('','## Application results against normal binding','',
-  'Median percentage change within the same round. Positive rates mean more verified work, negative CPU means less CPU per operation. CPU and p99 for scheduled arrivals include drain. The scheduled rate counts only replies verified by four seconds. At a capped offer small rate differences can reflect the last handful of replies.','',
+  'Median percentage change within the same round. Positive rates mean more verified work, negative CPU means less CPU per operation. CPU and p99 for scheduled arrivals include drain. The scheduled rate counts only replies verified by four seconds. At a capped offer small rate differences can reflect the last handful of replies. Rate changes for this row use four decimal places.','',
   '| Workload | Build | Rate | Rate wins | Server CPU | CPU wins | Server user CPU | Client CPU | p99 |',
   '|---|---|---:|---:|---:|---:|---:|---:|---:|')
 const pressure=csv('pressure'),network=csv('network')
@@ -88,9 +108,33 @@ for(const [mode,rows] of [['Saturated WS',pressure.filter(r=>r.rate===0)],['315K
   }
   for(const build of builds.slice(1)){
     const base=group('binder'), test=group(build)
-    const delta=fn=>median(test.map((t,i)=>100*(fn(t)/fn(base[i])-1))).toFixed(2)+'%'
+    function delta(fn){
+      const percent=median(test.map((t,i)=>100*(fn(t)/fn(base[i])-1)))
+      const digits=fixed && fn===rate?4:2
+      return (Math.abs(percent)<0.5*10**(-digits)?0:percent).toFixed(digits)+'%'
+    }
     const wins=(fn,sign)=>test.filter((t,i)=>sign*(fn(t)-fn(base[i]))>0).length+'/5'
     lines.push('| '+[mode,names[build],delta(rate),wins(rate,1),delta(cost),wins(cost,-1),delta(user),delta(client),delta(latency)].join(' | ')+' |')
   }
+}
+lines.push('','## Where the scheduled updates missed','',
+  'Each server has 6,300,000 scheduled updates across five trials. An update is late once 500 µs have elapsed since its scheduled arrival. For updates late at verification, split the total elapsed time at the instant the sender starts encoding each one. The sums include overlapping waits. Backpressure from earlier replies can delay dispatch.','',
+  '| Server | Already late at dispatch | Late at verification | Before dispatch, s | After dispatch, s | Share before dispatch |',
+  '|---|---:|---:|---:|---:|---:|')
+for(const [id,name] of Object.entries(names)){
+  const rows=pressure.filter(t=>t.profile===id && t.rate===315000)
+  for(const t of rows){
+    const before=t.late_dispatch_s, after=t.late_after_dispatch_s
+    assert.ok(Number.isFinite(before) && Number.isFinite(after) && before>=0 && after>=0)
+    assert.ok(Number.isSafeInteger(t.dispatch_miss_500us) && t.dispatch_miss_500us>=0)
+    assert.ok(Number.isSafeInteger(t.scheduled_miss_500us) && t.scheduled_miss_500us>=t.dispatch_miss_500us)
+    assert.ok(before+1e-9>=t.dispatch_miss_500us*0.0005)
+    assert.ok(before+after+1e-9>=t.scheduled_miss_500us*0.0005)
+    if(t.scheduled_miss_500us===0)assert.equal(before+after,0)
+  }
+  const sum=key=>rows.reduce((a,t)=>a+t[key],0)
+  const before=sum('late_dispatch_s'),after=sum('late_after_dispatch_s')
+  const share=before+after?(100*before/(before+after)).toFixed(2)+'%':'—'
+  lines.push('| '+[name,sum('dispatch_miss_500us'),sum('scheduled_miss_500us'),before.toFixed(3),after.toFixed(3),share].join(' | ')+' |')
 }
 writeFileSync(join(dir,'calls.md'),lines.join('\n')+'\n')

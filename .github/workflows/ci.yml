@@ -98,6 +98,11 @@ jobs:
           bash -n scripts/compare-ring-client.sh
           bash -n scripts/compare-paired-poll.sh
           bash -n scripts/trace-paired-poll.sh
+          bash -n scripts/build-socket-calls.sh
+          bash -n scripts/compare-socket-calls.sh
+          node --check scripts/socket-assembly.mjs
+          gcc -std=c11 -Wall -Wextra -Werror -fsyntax-only benchmarks/peers/SocketCalls/bridge.c
+          git apply --check benchmarks/peers/SocketCalls/bridge.patch
           bash -n scripts/compare-counter-bursts.sh
           bash -n scripts/counter-callbacks.sh
           for host in local x64 arm64; do
@@ -116,6 +121,8 @@ jobs:
             node scripts/tokio-cpu-report.mjs "benchmarks/results/tokio-cpu/$host"
           done
           bash -n scripts/compare-allocations.sh
+          bash -n scripts/compare-jit-allocations.sh
+          node scripts/jit-allocations-report.mjs benchmarks/results/jit-probes/local
           for host in x64 arm64; do
             node scripts/ring-client-report.mjs "benchmarks/results/ring-client/$host"
             node scripts/worker-snapshots-report.mjs "benchmarks/results/worker-snapshots/$host"
@@ -125,10 +132,13 @@ jobs:
           done
           for host in local x64 arm64; do
             net11="benchmarks/results/net11/$host"
+            node scripts/receive-report.mjs "benchmarks/results/socket-calls/$host"
+            node scripts/socket-report.mjs "benchmarks/results/socket-calls/$host"
             node scripts/receive-report.mjs "$net11"
             grep -q '^Allocation diagnostics for ws on .NET 11\.' "$net11/intervals.txt"
             awk -F, 'NF!=12 || $9!=0 || $10!=0 || $11<4096 || $12<4096 {exit 1} END {if(NR!=3) exit 1}' "$net11/allocations.csv"
             node scripts/verification-report.mjs "benchmarks/results/capacity/$host"
+            node scripts/verification-report.mjs "benchmarks/results/slack/$host"
           done
           bash -n scripts/trace-websockets.sh
           bash -n scripts/idle-waits.sh
