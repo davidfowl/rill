@@ -1,0 +1,3 @@
+CLOSE,1960.9 ms, socket 10 of batch, 3.4 ms into its closes: error 10054 before any reply byte
+GCMEM,ws,quiet,2,2,1,0,1443,26944,0,2,16384,0,0,True,Interactive
+RIOCLOSE,92800,0,0

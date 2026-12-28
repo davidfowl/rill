@@ -1,0 +1,4 @@
+source=55f34ff1aee7d3a20562857605f4ad35f29f6296 server_gc=1 tiered=0 seconds=30
+AMD EPYC 7763 64-Core Processor                
+cpus=4
+11.0.101

@@ -1,0 +1,13 @@
+CLOSE,170.2 ms, socket 13 of batch, 4.1 ms into its closes: error 10054 before any reply byte
+CLOSE,12175.3 ms, socket 27 of batch, 3.8 ms into its closes: error 10054 after the full reply
+CLOSE,12785.8 ms, socket 36 of batch, 5.0 ms into its closes: error 10054 before any reply byte
+CLOSE,18155.0 ms, socket 126 of batch, 17.5 ms into its closes: error 10054 after the full reply
+CLOSE,20060.4 ms, socket 77 of batch, 10.5 ms into its closes: error 10054 after the full reply
+CLOSE,21532.1 ms, socket 57 of batch, 7.8 ms into its closes: error 10054 before any reply byte
+CLOSE,23070.0 ms, socket 50 of batch, 6.9 ms into its closes: error 10054 before any reply byte
+CLOSE,24907.6 ms, socket 115 of batch, 15.8 ms into its closes: error 10054 after the full reply
+CLOSE,26672.6 ms, socket 52 of batch, 7.1 ms into its closes: error 10054 after the full reply
+CLOSE,28621.5 ms, socket 114 of batch, 15.4 ms into its closes: error 10054 after the full reply
+CLOSE,28843.7 ms, socket 40 of batch, 6.5 ms into its closes: error 10054 after the full reply
+GCMEM,ws,quiet,1,1,0,0,940,26944,0,2,16384,0,0,True,Interactive
+RIOCLOSE,64768,0,0

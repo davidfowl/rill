@@ -1,0 +1,2 @@
+seconds,closes,clean_eof,reset_after_reply,reset_before_reply,reset_mid_reply,failed_before_close,other,server_faults,server_active
+30.6,92800,92799,0,1,0,0,0,0,0

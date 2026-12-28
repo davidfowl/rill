@@ -1,0 +1,7 @@
+CLOSE,1630.9 ms, socket 11 of batch, 4.1 ms into its closes: error 10054 after the full reply
+CLOSE,3751.5 ms, socket 112 of batch, 14.9 ms into its closes: error 10054 after the full reply
+CLOSE,4447.0 ms, socket 95 of batch, 12.8 ms into its closes: error 10054 after the full reply
+CLOSE,11877.8 ms, socket 59 of batch, 8.2 ms into its closes: error 10054 after the full reply
+CLOSE,20400.0 ms, socket 50 of batch, 6.6 ms into its closes: error 10054 after the full reply
+GCMEM,ws,quiet,1,1,0,0,874,26944,0,2,20480,0,0,True,Interactive
+RIOCLOSE,65408,0,0

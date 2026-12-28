@@ -1,0 +1,4 @@
+source=b02a66a9f1b331afef01da05aec0da27f8d7046d server_gc=1 tiered=0 seconds=30
+AMD EPYC 9V74 80-Core Processor                
+cpus=4
+11.0.101

@@ -87,8 +87,7 @@ Median pauses were alike for the two backends on each host. On the EPYC, induced
 
 ## Still open
 
-* **One RIO trial failed with a connection reset.** A re-run of the Windows job at aec175f, with RIO sources unchanged since the second trace, failed its first attempt. In the WebSocket check under induced collections, a client received a reset while waiting for the reply to its close frame. The [next attempt](https://github.com/davidfowl/rill/actions/runs/52389337702) passed. That is one failure in six runs of that trial and none in the other RIO WebSocket trials recorded so far. The cause is unknown. It may be a race in the RIO close path that a collection pause exposes.
-
+* One RIO WebSocket trial failed with a connection reset during the close handshake. It was unrelated to the collector. [The close study](rio-close.md) reproduced it at about one close in ten thousand and fixed it.
 * On IOCP, every young collection reported one 1,048-byte connection table page pinned, and the WebSocket check also reported 2,072-byte dictionary entry arrays. RIO did not. These look like references held across a blocking native call. They predate this work and were not investigated.
 * Receive ranges and send pages are still registered one page at a time. Registering a few large native blocks and carving ranges from them would reduce the number of registrations. That is a kernel cost, not a collector one, and is unmeasured.
 * The archived records have no offline validator yet. The numbers above were computed from the `GCMEM`, `GCLOG` and `GCPIN` lines in the logs.
