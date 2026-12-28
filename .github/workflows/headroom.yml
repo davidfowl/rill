@@ -1,0 +1,67 @@
+name: WebSocket sender headroom
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Linux runner label with at least six logical CPUs (five add one sender)
+        type: string
+        required: true
+      smoke:
+        description: Allow a four-CPU runner and exercise the launcher with two senders only
+        type: boolean
+        default: false
+      require_headroom:
+        description: Fail unless some sender count delivers 99% of the offer in every trial
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  headroom:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: Install matched handshake dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nettle-dev
+      - name: Build the wire library, driver, server and launcher
+        run: |
+          case $(uname -m) in x86_64) rid=linux-x64 ;; aarch64) rid=linux-arm64 ;; *) exit 1 ;; esac
+          MATCH_HANDSHAKE=nettle bash scripts/build-wire.sh
+          dotnet build benchmarks/Rill.Benchmarks -c Release -m:1 -p:UseSharedCompilation=false
+          dotnet benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll fixtures artifacts/peers
+          dotnet publish benchmarks/peers/RillAot -c Release -r "$rid" -m:1 -p:UseSharedCompilation=false \
+            -p:CppCompilerAndLinker=gcc -p:OptimizationPreference=Speed -p:DefineConstants=RILL_REUSE_OUTPUT \
+            --artifacts-path artifacts/aot-build -o artifacts/peers/aot-speed
+          dotnet build scripts/Headroom.cs -c Release -o artifacts/tools
+      - name: Run four rounds per sender count with and without extra client work
+        run: dotnet artifacts/tools/Headroom.dll run artifacts/headroom ${{ inputs.smoke && '--smoke' || '' }}
+      - name: Check the records and require delivery
+        run: dotnet artifacts/tools/Headroom.dll report artifacts/headroom ${{ inputs.require_headroom && '--require-headroom' || '' }}
+      - name: Save measurements
+        if: always()
+        run: |
+          cd artifacts
+          for file in headroom/*; do
+            if [[ -s $file ]]; then
+              echo "BEGIN $file"
+              cat "$file"
+              echo "END $file"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: headroom-${{ inputs.runner }}
+          path: artifacts/headroom/
+          if-no-files-found: warn

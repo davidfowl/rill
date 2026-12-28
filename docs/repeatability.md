@@ -76,6 +76,19 @@ The [hosted control](https://github.com/davidfowl/rill/actions/runs/52352358503)
 
 Server and client CPU together cost about 20 µs per update on the EPYC and 15 µs on the N2. At 315K/s that needs roughly 6.3 and 4.7 logical CPUs, above the four these runners expose. The three 150K/s diagnostics delivered the offer on both, with scheduled p99 of 21,816–55,030 µs on the [EPYC](../benchmarks/results/refill/fec8b97-x64/refills.md) and 2,141–8,577 µs on the [N2](../benchmarks/results/refill/fec8b97-arm64/refills.md). Giving senders more CPUs while the server keeps its two requires a host with more than four.
 
+### Does a third or fourth sender CPU restore delivery?
+
+The [headroom launcher](../scripts/Headroom.cs) keeps two pinned workers on the control's server CPUs and the control's two senders on theirs. It adds a third and a fourth sender on further CPUs. Every sender is pinned alone and its mask is checked during warm-up. Each sender count runs four rounds at 315K/s with and without 1 µs of extra sender CPU per update. The order alternates between rounds. Senders sleep until a group is due with 1 ns of timer slack, which the work accounting requires. The control spins. Compare sender counts within this study.
+
+The report recomputes file hashes, reconciles lane counters with process totals and checks placement for every trial. It prints verified rate, CPU on both sides, dispatch and scheduled p99 and the late share, with the range across the four trials. A sender count qualifies only if all eight trials deliver 99% of the offer by cutoff.
+
+This needs at least five allowed CPUs, six for both extra senders. It is **unmeasured**. On the four-CPU guest the two-sender smoke layout verified a median 180,988.5 updates/s plain and 163,563.875 with 1,033.3 ns of measured extra work. Run the [workflow](../.github/workflows/headroom.yml) on a larger runner, or build as that workflow does and then:
+
+```sh
+dotnet artifacts/tools/Headroom.dll run artifacts/headroom
+dotnet artifacts/tools/Headroom.dll report artifacts/headroom --require-headroom
+```
+
 ### Was the next update already late when the previous group finished?
 
 After hashing the control results and revealing the key, the script builds a separate client with `RILL_REFILL_TRACE`. The server executable stays fixed. Each sender verifies in FIFO order and empties its window before claiming more work. For each missed deadline, the [probe](../benchmarks/Rill.Benchmarks/RefillTrace.cs) finds the first timestamp at least 500 µs past that update's intended arrival. It uses the start and finish of the previous group on that sender, the first active send of this group, the update's own dispatch and its verification. Each miss enters one category. A [second check](../scripts/refill-report.mjs) reconciles both lanes with the independent dispatch and scheduled histograms.
