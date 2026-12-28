@@ -27,6 +27,15 @@ The script runs TLC on [one-shot with stealing](Steal.cfg) and [persistent level
 | TX lifetime | 24,040 | 4,547 | 21 | Passed |
 | [Receive handoff](https://github.com/davidfowl/rill/actions/runs/52160850130/job/161293174521) | 17,257 | 2,895 | 13 | Safety passed |
 | [WebSocket verification](https://github.com/davidfowl/rill/actions/runs/52198291170/job/161413908281) | 1,038 | 674 | 37 | Passed |
+| [Pooled arrivals](DueArrival.tla) | 10,183 | 3,704 | 16 | Passed |
+
+## When can a sleeping sender claim a group?
+
+[DueArrival.tla](DueArrival.tla) models [pooled sender claims](../benchmarks/Rill.Benchmarks/ArrivalBatch.cs). Two senders observe the same cursor, wait and race to acquire groups of one to three arrivals. Five arrivals allow a short final group. A failed compare-and-exchange invalidates the earlier observation. The losing sender takes a fresh reservation and waits for its new deadline. Only the part of the reservation within the arrival limit counts.
+
+`DueOnce` requires that each released arrival is due and that every reservation up to the cursor belongs to exactly one group, with no gaps. `Finishes` requires all five arrivals to be released and all attempts to end under weak fairness of the clock and aggregate sender actions.
+
+The two negative controls accept a stale observation or release the group when only its first arrival is due. This model checks claim ownership. It leaves socket delivery, verification, and progress of individual senders to the TCP tests.
 
 ## When can the next update reuse a socket?
 

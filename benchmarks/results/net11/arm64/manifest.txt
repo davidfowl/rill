@@ -1,0 +1,42 @@
+baseline=23095c30b8f69016d5724eebe095b8a7e2e285c0 candidate=e57dc0eccb7b4e1129d8a9f3bea563e2973faf65 version=working harness=e57dc0eccb7b4e1129d8a9f3bea563e2973faf65 cpus=0,1,2,3 layout=isolated rounds=3 warm=4 seconds=4 policy=SCHED_OTHER
+study=isolated315 client=0,1 server=2,3 workers=2
+build=optimized rid=linux-arm64 provider=nettle 3.9.1
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Vendor ID:                               ARM
+Model name:                              Neoverse-V3
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+13.3.0
+a46cdfbe4ef1e28a5a7737d117cff52379e83f44c522027d0d2c6949d263cdae  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+3d239a47db1bc76c868588abd396b847d56bcf7f111220cec5f027f2b25f57b4  artifacts/peers/cpp-matched
+5b540fb992ad15c6e9e106befebfbfbc1ab3f55786656dec0da303ba452b4d81  artifacts/peers/rust/release/tokio-matched
+ac1b811addb32b7a0b4d2b46c3ee452ca6650ffbe3fac3d4d901b18447967513  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+9f497c7b1aaaeee24b50715325c5494abb0a0a908d7cb75389edbeb902938f53  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+b406cbee43df4808f86428d7081efaf8259a936fcb82f73da2f48085b18683ab  candidate/artifacts/peers/aot-speed/RillAot
+openjdk version "21.0.13.1" 2026-11-17 LTS
+OpenJDK Runtime Environment Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS)
+OpenJDK 64-Bit Server VM Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS, mixed mode, sharing)
+1.48.0
+54ff02c58afed1e5e6f165555b0f5e5fab498b3f2ba6f45cbe1fbfc1084ceda6  artifacts/peers/uv-matched
+79585dd5367f76980eb54552420872e0b1e5fa844044eb40e2d1e01087ee0c8a  artifacts/peers/libnetty_wire.so
+137032dfe9dbbe78f60d56e7df5797992a49b5eaaa8d2e9640d5b687ccdb8457  artifacts/peers/netty/MatchedPeer$1.class
+4ae3292784157d148c00517e283a96e7d676617f3ed7e0cb333c2b83819bed0b  artifacts/peers/netty/MatchedPeer.class
+cdc0816a6b8e2ad3a2dada43be1620c7048f5456bbcbc3ad94696d3ff05a8aa4  benchmarks/peers/Kestrel/bin/Release/net11.0/Rill.KestrelPeer.dll

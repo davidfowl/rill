@@ -1,0 +1,39 @@
+baseline=23095c30b8f69016d5724eebe095b8a7e2e285c0 candidate=e57dc0eccb7b4e1129d8a9f3bea563e2973faf65 version=working harness=e57dc0eccb7b4e1129d8a9f3bea563e2973faf65 cpus=0,1,2,3 layout=isolated rounds=3 warm=4 seconds=4 policy=SCHED_OTHER
+study=isolated315 client=0,1 server=2,3 workers=2
+build=optimized rid=linux-x64 provider=nettle 3.10.1
+Linux 6.18.64 x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 0:0:0:0
+  2    2      0 1:1:1:0
+  3    3      0 1:1:1:0
+  4    4      0 2:2:2:0
+400000 100000
+11.0.101
+Microsoft.NETCore.App 11.0.1
+rustc 1.90.0 (1159e78c4 2025-09-14)
+14.2.0
+13bd92eb1af842e0391f9d54a11ea3d3e9c4d8050aceea498edcbcd1b6b04ffe  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+01917417e40bfb7ee5a8884a60c6ab0857b8889b16f30fa47111f6b5332bfce8  artifacts/peers/cpp-matched
+c1d452a2f9f6141a503a9f3f21a13ca3d79fe2b9730726118bad9f6c8d29af9a  artifacts/peers/rust/release/tokio-matched
+52fda8c9ab85642c078052f5e462397fce36d981797b06eb3e8d0d7219a13093  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+7b421f8942db47bf5cfd04e35227e32ed7841639e4a21ec77b253216a4fa85d1  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+01834f4a6551b5643f6aae0e8c67f6aea20a2a53eb9531c7b59cd9b3a7a3ec14  candidate/artifacts/peers/aot-speed/RillAot
+openjdk version "21.0.13" 2026-10-20
+OpenJDK Runtime Environment (build 21.0.13+9-1-deb13u2-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13+9-1-deb13u2-Debian, mixed mode, sharing)
+libuv static 1.51.0
+c6827db40ee340ffff96de424d8eedc91be52056261f1e4d974d89920761c4a8  libuv.a
+bb6d2a8696cf005c4690b0519b97504147a5d0dcafcb4e4e6ffd2846ff1e6926  artifacts/peers/uv-matched
+fd8d93f21f9e581643604d4dc76df51b38c1e69e964af8c2b950295c475f6a03  artifacts/peers/libnetty_wire.so
+27f27c6cafbe0bb8d7d6af76d775f8e838a0b1ff25571b490654e8b9d566ed30  artifacts/peers/netty/MatchedPeer$1.class
+8f45c3abb9c51acb526b26048d74e621d27d522ba6684343c55a170cd431832a  artifacts/peers/netty/MatchedPeer.class
+3ca87a11561133a1d217dbd0ffdee5747e0a65f1df33e76f81b23d19819d33fd  benchmarks/peers/Kestrel/bin/Release/net11.0/Rill.KestrelPeer.dll

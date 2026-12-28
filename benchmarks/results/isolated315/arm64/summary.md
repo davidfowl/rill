@@ -64,6 +64,19 @@ Throughput counts replies verified before the four-second deadline. CPU and late
 | Netty | 136.72 | 12.70 | 10.23 | 192 | 5071.900 | 5072.000 | 4954.800–5174.800 | 100.00% | 100.00% |
 | Kestrel | 96.72 | 19.34 | 13.06 | 418 | 8767.900 | 8768.100 | 7802.900–8954.300 | 100.00% | 100.00% |
 
+## Scheduled WebSocket CPU by process
+
+CPU times are µs per update through drain. System time is total process CPU less user time. Each column is a separate median. A pass requires over 300K verified/s by cutoff, under 4.5 µs server CPU and under 500 µs scheduled p99 in the same trial.
+
+| Server | Server cores | Server user | Server system | Client cores | Client user | Client system | Passes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rill | 1.50 | 0.70 | 6.47 | 1.91 | 0.71 | 8.37 | 0/3 |
+| Tokio | 1.57 | 1.49 | 7.69 | 1.62 | 0.78 | 8.71 | 0/3 |
+| C++ epoll | 1.47 | 0.48 | 6.51 | 1.93 | 0.73 | 8.42 | 0/3 |
+| libuv | 1.52 | 0.64 | 6.75 | 1.90 | 0.73 | 8.56 | 0/3 |
+| Netty | 1.75 | 2.84 | 9.86 | 1.40 | 0.84 | 9.34 | 0/3 |
+| Kestrel | 1.91 | 6.25 | 13.10 | 1.26 | 0.94 | 12.07 | 0/3 |
+
 ## Idle WebSockets
 
 Linux smaps in MiB after an upgrade and verified update per socket, with a five-minute deadline and 500 ms to settle. Each connection must answer another update before shutdown. The threshold uses total RSS at 4,096 connections.

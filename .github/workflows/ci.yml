@@ -119,6 +119,16 @@ jobs:
           for host in x64 arm64; do
             node scripts/ring-client-report.mjs "benchmarks/results/ring-client/$host"
             node scripts/worker-snapshots-report.mjs "benchmarks/results/worker-snapshots/$host"
+            node scripts/worker-snapshots-report.mjs "benchmarks/results/net11-workers/$host"
+            grep -q '^Allocation diagnostics for ws on .NET 11\.' "benchmarks/results/net11-workers/$host/intervals.txt"
+            node scripts/verification-report.mjs "benchmarks/results/capacity/pilot-$host"
+          done
+          for host in local x64 arm64; do
+            dir="benchmarks/results/net11/$host"
+            node scripts/receive-report.mjs "$dir"
+            grep -q '^Allocation diagnostics for ws on .NET 11\.' "$dir/intervals.txt"
+            awk -F, 'NF!=12 || $9!=0 || $10!=0 || $11<4096 || $12<4096 {exit 1} END {if(NR!=3) exit 1}' "$dir/allocations.csv"
+            node scripts/verification-report.mjs "benchmarks/results/capacity/$host"
           done
           bash -n scripts/trace-websockets.sh
           bash -n scripts/idle-waits.sh

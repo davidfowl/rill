@@ -150,6 +150,22 @@ function report(files) {
         stat(a,t=>t.scheduled_p99_us/1000,3,true),stat(a,t=>100*t.dispatch_miss_500us/t.updates)+'%',
         stat(a,t=>100*t.scheduled_miss_500us/t.updates)+'%')
   }
+  if (isolated && pooled) {
+    out.push('','## Scheduled WebSocket CPU by process','',
+      'CPU times are µs per update through drain. System time is total process CPU less user time. Each column is a separate median. A pass requires over 300K verified/s by cutoff, under 4.5 µs server CPU and under 500 µs scheduled p99 in the same trial.','')
+    row('Server','Server cores','Server user','Server system','Client cores','Client user','Client system','Passes')
+    row('---',...Array(7).fill('---:'))
+    for (const id of profiles) {
+      const a=group(pressure,id,t=>t.rate===offer)
+      const cost=seconds=>stat(a,t=>seconds(t)*1e6/t.updates)
+      const passes=a.filter(t=>t.verified_by_end>1200000 && t.cpu_us_update<4.5 && t.scheduled_p99_us<500)
+      check(a.every(t=>t.server_cores>0 && Math.abs(t.server_cores*t.seconds-t.cpu_s)<.001 &&
+        t.client_cores*t.seconds>=t.client_user_s),id+' scheduled CPU')
+      row(names[id],stat(a,'server_cores'),cost(t=>t.server_user_s),cost(t=>t.cpu_s-t.server_user_s),
+        stat(a,'client_cores'),cost(t=>t.client_user_s),cost(t=>t.client_cores*t.seconds-t.client_user_s),
+        passes.length+'/'+rounds)
+    }
+  }
   out.push('','## Idle WebSockets','',
     'Linux smaps in MiB after an upgrade and verified update per socket, with a five-minute deadline and 500 ms to settle. Each connection must answer another update before shutdown. The threshold uses total RSS at 4,096 connections.','')
   row('Server','RSS at 1','RSS at 1,024','RSS at 4,096','Range at 4,096','Under 7 MiB','PSS at 4,096','Private at 4,096')

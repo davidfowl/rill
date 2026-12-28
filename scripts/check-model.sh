@@ -86,6 +86,20 @@ grep -F 'Invariant LiveSlots is violated' "$out/negative/EarlyRelease.log"
 grep -F 'Deadlock reached' "$out/negative/LoseTail.log"
 echo "Negative controls detected early credit release and an unpublished tail"
 
+# A sleeping sender's view of the next arrival may go stale.
+java -Xmx256m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup \
+  -metadir "$out/DueArrival" -config model/DueArrival.cfg model/DueArrival.tla | tee "$out/DueArrival.log"
+for bug in IgnoreRace ReleaseFirst; do
+  sed "s/$bug = FALSE/$bug = TRUE/" model/DueArrival.cfg > "$out/negative/$bug.cfg"
+  if java -Xmx256m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup \
+      -metadir "$out/negative/$bug" -config "$out/negative/$bug.cfg" model/DueArrival.tla \
+      > "$out/negative/$bug.log" 2>&1; then
+    echo "Arrival claims passed unexpectedly with $bug" >&2
+    exit 1
+  fi
+  grep -F 'Invariant DueOnce is violated' "$out/negative/$bug.log"
+done
+
 java -Xmx256m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup \
   -metadir "$out/IdleWake" -config model/IdleWake.cfg model/IdleWake.tla | tee "$out/IdleWake.log"
 sed 's/ClearLate = FALSE/ClearLate = TRUE/' model/IdleWake.cfg > "$out/negative/IdleWake.cfg"

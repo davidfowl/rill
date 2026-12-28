@@ -4,6 +4,9 @@ Transport throughput runs use TCP loopback on Linux. The poller diagnostics also
 
 | Study | Data | How to repeat |
 |---|---|---|
+| Six transports on .NET 11 | [Local EPYC](net11/local/summary.md) · [Hosted EPYC](net11/x64/summary.md) · [Neoverse V3](net11/arm64/summary.md) | [Throughput, scheduled CPU, latency and RSS](../../docs/net11.md) |
+| .NET 11 worker allocation controls | [EPYC](net11-workers/x64) · [Neoverse N2](net11-workers/arm64) | [Native AOT at full connection counts](../../docs/net11.md#separate-allocation-controls) |
+| WebSocket sender reservations and CPU work | [Local x64](capacity/local/summary.md) · [Hosted x64](capacity/x64/summary.md) · [Arm64](capacity/arm64/summary.md) | [Deadlines, verified progress and per-sender CPU](../../docs/capacity.md) |
 | C# WebSocket counter bursts | [Local x64](counter-bursts/local/summary.md) · [Hosted x64](counter-bursts/x64/summary.md) · [Arm64](counter-bursts/arm64/summary.md) | [Buffered replies and single-update controls](../../docs/counter-bursts.md) |
 | Private and shared epoll, edge and short reads | [Local x64](paired-poll/local/summary.md) · [Hosted x64](paired-poll/x64/summary.md) · [Arm64](paired-poll/arm64/summary.md) | [Readiness, handoffs, GC and verified updates](../../docs/paired-poll.md) |
 | Rill and Tokio CPU profiles | [Local x64](tokio-cpu/local/summary.md) · [Hosted x64](tokio-cpu/x64/summary.md) · [N2](tokio-cpu/arm64/summary.md) · [V3 counters](tokio-cpu/v3/summary.md) | [CPU samples, syscall mix and generated assembly](../../docs/tokio-cpu.md) |

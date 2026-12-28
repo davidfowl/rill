@@ -86,61 +86,36 @@ The [protocol contract](docs/protocol.md) covers pause, resume, yield, close, ab
 
 ## Benchmarks
 
-The [.NET 11 WebSocket study](docs/counter-bursts.md) measures the C# counter when clients send updates individually or in bursts. With seven updates already buffered per connection, the sample sent seven separate replies in one write. On the local EPYC, throughput rose from **491K to 759K updates/s** and server CPU fell from **2.57 to 0.94 µs/update**. The one-outstanding-update workload saw mixed results and still missed the scheduled latency target.
-
-### Earlier cross-runtime measurements on .NET 10
-
-The [latest six-stack comparison](docs/isolated315.md) gives the client and server two logical CPUs each. Rill delivered **100.72 Gbit/s on EPYC and 102.62 Gbit/s on Neoverse N2**, with the lowest idle WebSocket RSS on both machines. Tokio led saturated WebSocket throughput on both. No stack reached 4M GETs/s or sustained the 315K/s WebSocket schedule in these runs. See the [Linux syscall and idle measurements](docs/syscalls.md) for the cost of accepting and maintaining connections.
-
-In a [paired WebSocket comparison](docs/tokio-cpu.md), changing when the sender refilled a 16-request window reversed the ranking. Tokio led with continuous refills and Rill led with full-group refills. The study includes CPU profiles for both processes, generated assembly and Linux syscall counts. The [shared epoll experiment](docs/paired-poll.md) measures the cost of handing readiness to another worker. A separate [io_uring client study](docs/ring-client.md) tests whether lower sender CPU translates into more verified replies.
-
-The [Arm64 study](docs/arm64.md) runs six TCP servers with the same compiled application protocol and verified loopback clients. Each table shows the median of three trials on one machine. The machines have different CPUs, so compare rows **within** a table. These early results describe specific workloads and builds.
-
-HTTP uses ordinary writes of 1 MiB bodies. Redis pipelines 16 GETs. WebSocket clients check sequence numbers and running totals across 4,096 stateful sessions. Four silent sessions must expire. WebSocket throughput, server CPU and send p99 come from saturation tests. The idle column comes from a separate test with five-minute deadlines.
+The [.NET 11 comparison](docs/net11.md) runs six TCP servers against the same verified Linux loopback clients. It covers ordinary 1 MiB HTTP writes, Redis pipelines of 16 GETs and 4,096 stateful WebSockets. Every server uses the [same application code](benchmarks/peers/matched/wire.c) with its own networking and scheduling. Rill uses speed-optimized Native AOT, Server GC and a hierarchical timing wheel. Each result is the median of three runs on one machine.
 
 ### Neoverse V3 with separate client and server CPUs
 
-Two cores run the client and two run the server. Rill had the highest median HTTP and Redis throughput in this [rotation](benchmarks/results/arm64/isolated/summary.md). The Redis ranges overlap. C++ epoll led on WebSocket throughput and CPU per update.
+Two cores run the client and two run the server. Saturation refills a window after each verified reply. The scheduled run offers 315K updates/s, with one outstanding update per connection. It counts replies verified before cutoff and measures CPU and latency through the final drain.
 
-| Server | HTTP Gbit/s | Redis M GET/s | WebSocket k/s | Server µs/update | Send p99 µs | Idle RSS MiB |
-|---|---:|---:|---:|---:|---:|---:|
-| Rill | 160.46 | 5.60 | 444.52 | 4.27 | 107 | 5.24 |
-| Tokio | 155.12 | 5.18 | 375.56 | 4.88 | 112 | 9.19 |
-| C++ epoll | 129.85 | 5.55 | 472.22 | 4.03 | 100 | 6.75 |
-| libuv | 158.10 | 5.58 | 441.08 | 4.31 | 108 | 7.59 |
-| Netty | 156.62 | 5.26 | 357.68 | 5.24 | 135 | 96.25 |
-| Kestrel | 58.08 | 2.97 | 226.31 | 8.81 | 222 | 80.44 |
+| Server | HTTP Gbit/s | Redis M GET/s | Saturated WS k/s | Scheduled WS k/s | Scheduled CPU µs/update | Scheduled p99 ms | Idle RSS MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Rill | 154.91 | 5.615 | 396.17 | 314.99 | 5.01 | 39.305 | 5.36 |
+| Tokio | 153.44 | 5.119 | 334.91 | 258.36 | 6.07 | 895.000 | 9.19 |
+| C++ epoll | 149.23 | 5.548 | 394.81 | 314.98 | 4.90 | 7.628 | 6.75 |
+| libuv | 151.29 | 5.620 | 397.67 | 298.18 | 5.36 | 239.700 | 7.59 |
+| Netty | 153.84 | 5.184 | 317.68 | 262.67 | 6.31 | 820.800 | 97.21 |
+| Kestrel | 58.77 | 3.246 | 201.75 | 156.41 | 11.13 | 4036.000 | 87.97 |
 
-All three Rill saturation trials cleared 300K updates/s at under 4.5 µs server CPU/update and under 500 µs send p99. **Scheduled latency remains a gap.** With 300K arrivals/s, p99 measured from the intended arrival was 885 µs. The client was already 781 µs late at dispatch at p99.
+Rill cleared 80 Gbit/s and 4M GETs/s in all three runs on this host. The Redis and saturated WebSocket ranges overlap with libuv. **Scheduled latency remains a gap.** Rill's p99 was 84 µs after dispatch and 39.305 ms from intended arrival. The [sender study](docs/capacity.md) measures the effect of scheduling and added client CPU work.
 
-### Neoverse N2 with four shared CPUs
-
-The client and server compete for the same four cores. In this [rotation](benchmarks/results/arm64/shared/summary.md) Rill missed both the Redis and WebSocket throughput targets. No server sustained 300K verified updates/s.
-
-| Server | HTTP Gbit/s | Redis M GET/s | WebSocket k/s | Server µs/update | Send p99 µs | Idle RSS MiB |
-|---|---:|---:|---:|---:|---:|---:|
-| Rill | 96.87 | 2.83 | 197.63 | 8.64 | 660 | 5.40 |
-| Tokio | 92.38 | 2.53 | 198.02 | 7.82 | 997 | 9.22 |
-| C++ epoll | 97.43 | 2.94 | 195.05 | 8.55 | 585 | 6.78 |
-| libuv | 97.77 | 2.90 | 182.46 | 8.59 | 650 | 7.82 |
-| Netty | 92.72 | 2.43 | 138.60 | 13.15 | 1040 | 114.78 |
-| Kestrel | 57.61 | 1.85 | 117.14 | 19.53 | 1229 | 81.17 |
-
-Rill used speed-optimized Native AOT, Server GC, a timing wheel, ready batch completion and reply reuse. Both rotations preceded the [relative timer optimization](docs/deadlines.md#relative-deadlines-on-the-connection-api). The [before-and-after TCP comparison](docs/arm64.md#measuring-the-timer-change-over-tcp) found no clear throughput change.
-
-[Raw V3 trials](benchmarks/results/arm64/isolated) · [Raw N2 trials](benchmarks/results/arm64/shared) · [Earlier x64 study](docs/receive.md) · [Client CPU budgets](docs/arm64.md#does-the-client-have-headroom) · [All measurements](benchmarks/results/README.md)
-
-### Scheduled WebSocket latency
-
-In a [four-worker Neoverse V3 rotation](docs/context.md#baseline-on-neoverse-v3), Rill verified **314,992 updates/s** at 2.87 µs of server CPU per update and **138 µs p99** from scheduled arrival. Each worker shared a CPU with one client sender. At saturation Rill reached 662.7K updates/s, ahead of Tokio at 649.6K and behind C++ epoll at 687.5K.
-
-Placement matters. In the [three-host sender study](docs/reserve.md), Rill met the rate, CPU and scheduled latency targets in all 15 paired Xeon trials. It missed the combination on EPYC and Neoverse N2. None of the six stacks met all three with separate client and server CPU pairs in that study.
+On two [EPYC guests](docs/net11.md#results), Rill reached **71.04 and 81.03 Gbit/s** and missed 4M GETs/s on both. Tokio led Rill on Redis on both guests. These [270 trials](benchmarks/results/net11) show how placement and CPU topology affect results. Loopback rates describe the local TCP path.
 
 ### Memory
 
-Idle RSS counts the entire server process, including shared libraries. The client and kernel socket memory are outside that total. Both Arm64 rotations used Nettle in the shared WebSocket handshake. In a [separate x64 comparison](docs/handshake.md), Rill used **5.97 MiB** with Nettle and **10.23 MiB** with OpenSSL. Both measurements include 4,096 live WebSockets. The Rill library itself has no dependency on either provider.
+Across all nine idle trials, Rill used less than 7 MiB of process RSS at 4,096 WebSockets. Host medians ranged from **4.52 to 5.95 MiB**, the lowest in each comparison. This includes shared libraries and excludes kernel buffers and the client. The benchmark uses Nettle for the opening handshake. [Handshake provider choice](docs/handshake.md) affects RSS.
 
-The [Native AOT allocation probe](docs/footprint.md#native-aot-worker-allocations) measured zero managed bytes on both warmed workers across 36 intervals on x64 and Arm64. It covers both the C# samples and the matched application with eight clients. Setup, native memory and behavior under heavier backpressure require separate measurements.
+The [.NET 11 allocation checks](docs/net11.md#separate-allocation-controls) measured zero managed bytes on both warmed workers across 360 diagnostic intervals on x64 and Arm64. They cover both the C# samples and matched protocols at the workload connection counts. Startup, native memory and allocations on other threads are outside that measurement.
+
+[Reproduce these measurements](docs/net11.md#reproduce) · [Earlier .NET 10 results](docs/isolated315.md) · [Arm64 placements](docs/arm64.md) · [CPU profiles and assembly](docs/tokio-cpu.md) · [Linux system calls](docs/syscalls.md) · [All records](benchmarks/results/README.md)
+
+### C# WebSocket counter
+
+The [.NET 11 counter study](docs/counter-bursts.md) measures the C# sample with individual updates and bursts. With seven updates already buffered per connection, the sample sent seven separate replies in one write. On the local EPYC, throughput rose from **491K to 759K updates/s** and server CPU fell from **2.57 to 0.94 µs/update**. This workload permits several outstanding updates on a connection.
 
 ### C# sample measurements
 
