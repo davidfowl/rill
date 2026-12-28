@@ -40,3 +40,5 @@ for side in server client; do
   wait "$client"
   [[ $rc == 124 ]]
 done
+node scripts/syscall-report.mjs "$out"
+cat "$out/calls.csv"

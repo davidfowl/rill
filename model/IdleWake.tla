@@ -7,7 +7,7 @@ vars == <<phase, work, pending, event, owner>>
 \* One eventfd reader. No rescue by an unrelated fd or a timeout.
 Init ==
     /\ phase = [i \in Senders |-> "idle"]
-    /\ work = {} /\ ~pending /\ ~event /\ owner = "wait"
+    /\ work = {} /\ pending = FALSE /\ event = FALSE /\ owner = "wait"
 
 Publish(i) ==
     /\ phase[i] = "idle"
@@ -19,24 +19,24 @@ Publish(i) ==
 Exchange(i) ==
     /\ phase[i] = "posted"
     /\ phase' = [phase EXCEPT ![i] = IF pending THEN "done" ELSE "owe"]
-    /\ pending'
+    /\ pending' = TRUE
     /\ UNCHANGED <<work, event, owner>>
 
 Signal(i) ==
     /\ phase[i] = "owe"
     /\ phase' = [phase EXCEPT ![i] = "done"]
-    /\ event'
+    /\ event' = TRUE
     /\ UNCHANGED <<work, pending, owner>>
 
 Read ==
     /\ owner = "wait" /\ event
-    /\ ~event'
+    /\ event' = FALSE
     /\ owner' = IF ClearLate THEN "inspect" ELSE "clear"
     /\ UNCHANGED <<phase, work, pending>>
 
 Clear ==
     /\ owner = "clear"
-    /\ ~pending'
+    /\ pending' = FALSE
     /\ owner' = IF ClearLate THEN "wait" ELSE "inspect"
     /\ UNCHANGED <<phase, work, event>>
 

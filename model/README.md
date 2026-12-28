@@ -2,6 +2,8 @@
 
 The [model](Rill.tla) asks what can happen between a timer leaving the deadline index and a connection being scheduled for its callback. Those operations take different locks. A thief can finish its turn, change a deadline or close a connection in between them. The connection owner must publish exactly once. An old notification must never give another worker concurrent access.
 
+The [idle wake model](IdleWake.tla) checks three producers sharing an eventfd with one reader. Admissions, earlier timers and shutdown each publish work before claiming the signal. A second producer may join a pending wake. The reader drains the counter, clears the pending bit and checks the work before sleeping. With no timeout or unrelated I/O to rescue it, a sleeping reader with work must have a signal or a producer committed to delivering one. Moving the reset after the work check must violate `NoLostWake`. This is a bounded safety check. It assumes reliable eventfd operations and abstracts the work queue and memory ordering.
+
 ## Reproduce
 
 Use Java 21 and the [TLA+ tools jar from v1.7.4](https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar). The SHA-256 of the tested jar is `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`.

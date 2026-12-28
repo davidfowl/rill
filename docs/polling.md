@@ -12,7 +12,7 @@ The design question is **who remembers unfinished work when a worker yields?** T
 | Edge-triggered, one owner | After would-block. When the budget runs out first, put the connection on the local FIFO immediately. | Returning to the wait after a partial drain may strand data. A speculative read after a short exchange can cost another syscall. |
 | One-shot, explicit rearm | After publishing the next interest with `EPOLL_CTL_MOD`. A runnable slot can move between workers while disarmed. | Rearming on every exchange costs syscalls. Rearming before finishing all slot mutations creates a race with the next owner. |
 
-Rill uses level-triggered epoll for Linux Balanced by default. Steal and the other policies retain one-shot registrations. For all three Balanced variants, the listener is one-shot. Balanced allows up to 64 input handler calls per turn, up to 256 KiB of reads plus writes at low depth, 64 KiB at depth eight or above, and checks for new readiness every eight turns or on an empty queue. The byte limits assume the default quantum. [Measured results and reproduction](benchmarks.md).
+Rill uses level-triggered epoll for Linux Balanced by default. Steal and the other policies retain one-shot registrations on connected sockets. The Linux listener always has a single owner and uses level readiness. Balanced allows up to 64 input handler calls per turn, up to 256 KiB of reads plus writes at low depth, 64 KiB at depth eight or above, and checks for new readiness every eight turns or on an empty queue. The byte limits assume the default quantum. [Measured results and reproduction](benchmarks.md).
 
 ## When to poll again
 
@@ -58,6 +58,8 @@ Rill puts a 32-bit generation and a 32-bit slot index in the kernel's 64-bit use
 Rill handles already connected streams. It completes any pending reply, consumes buffered frames and uses a zero-byte receive to recognize orderly EOF. A hard error can still prevent delivery. The regression client sends two requests, calls `shutdown(SHUT_WR)`, checks both responses and then expects closure. This was run for every policy and all three Balanced pollers on Linux.
 
 ### Waking a sleeping worker is a separate scheduling operation
+
+On Linux, shutdown sets the stop flag before signalling the acceptor and epoll workers. The server joins every thread that can issue a wake before closing the first poller. The ordinary idle wait is capped at one second and shortened to the next timer, with a two-millisecond cap for stealing. The experimental io_uring workers keep their 25 ms cap. The [wake model](../model/IdleWake.tla) checks the order of draining the counter, clearing the pending bit and inspecting work.
 
 [Go](https://github.com/golang/go/blob/go1.24.0/src/runtime/netpoll_epoll.go#L68-L88) coalesces eventfd writes. Its [poll loop](https://github.com/golang/go/blob/go1.24.0/src/runtime/netpoll_epoll.go#L140-L155) avoids consuming a wake in a nonblocking poll that might race with a sleeping poller. Rill has exactly one consumer per poller. It can drain that counter on either kind of wait and check deadlines before sleeping again. An external insertion that advances the earliest deadline signals the worker. Later deadlines need no wake. Cancellation can cause a harmless early return. A wake counts as no connection work.
 
