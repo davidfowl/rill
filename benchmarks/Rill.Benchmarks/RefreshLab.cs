@@ -608,6 +608,8 @@ static class RefreshLab
                 peers[i * 1024].Update(0);
                 peers[i * 1024].Verify();
             }
+            var tcp = details && Environment.GetEnvironmentVariable("RILL_WS_TCPINFO") == "1"
+                ? TcpSegments.Capture(peers, timedIdle) : null;
             if (managed) server.Single.ManagedSample();
             var first = managed ? server.Single.ManagedSample() : null;
             var serverSwitches = details ? Switches.Capture(server.Pids) : null;
@@ -661,6 +663,7 @@ static class RefreshLab
             var last = managed ? server.Single.ManagedSample() : null;
             if (failure != null) throw failure;
             long ops = histogram.Count;
+            if (tcp != null) TcpSegments.Report(peers, timedIdle, tcp, counts);
 #if RILL_ARRIVALS
             arrivals.Report(ops, lateCount, lateDispatch, lateAfter);
 #endif

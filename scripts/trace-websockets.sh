@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Run on Linux after building the shared protocol and the speed AOT host.
+# Keep raw traces under artifacts/. Never use traced timings for comparison.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out=artifacts/syscalls
+mkdir -p "$out"
+out=$(mktemp -d "$out/trace.XXXXXXXX")
+echo "$out"
+app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+export RILL_GC=server RILL_GC_REPORT=1 RILL_AOT_FINISH_BATCH=1 RILL_WS_IDLE_MS=3000
+export RILL_WS_ORDER=shuffle RILL_WS_COMPLETIONS=fifo
+unset RILL_WS_WORKER_CPUS RILL_WS_SENDER_CPUS RILL_WS_READ_PROBES RILL_WS_TCPINFO RILL_WS_PACED_WARMUP
+engine=match-aot-speed-wheel
+command=(dotnet "$app" pressure "$engine" 4096 4 2 1 2 2 16 16 buffer)
+{
+  echo "revision=$(git rev-parse HEAD)"
+  uname -srmo
+  strace --version | head -1
+  dotnet --version
+  sha256sum "$app" artifacts/peers/{aot-speed/RillAot,librill_wire.so}
+} > "$out/manifest.txt"
+# A ptrace stop per setup call can stretch serial admission past the
+# three-second deadline. Only disable idle expiry for the setup trace.
+RILL_WS_IDLE_MS=0 strace -ff -qq -s 0 --seccomp-bpf -e trace=socket,connect,accept,accept4,setsockopt,fcntl,ioctl,epoll_ctl \
+  -o "$out/setup" "${command[@]}" > "$out/setup.row" 2> "$out/setup.log"
+for side in server client; do
+  "${command[@]}" > "$out/$side.row" 2> "$out/$side.log" &
+  client=$!
+  for _ in {1..500}; do
+    if grep -q '^MEASURE ' "$out/$side.log"; then break; fi
+    if ! kill -0 "$client" 2>/dev/null; then cat "$out/$side.log" >&2; wait "$client"; exit 1; fi
+    sleep .05
+  done
+  server=$(awk '/^MEASURE /{print $2;exit}' "$out/$side.log")
+  [[ $server =~ ^[0-9]+$ && $(ps -o ppid= -p "$server" | tr -d ' ') == "$client" ]]
+  # A separate file per thread avoids ambiguous unfinished/resumed pairs.
+  rc=0
+  timeout -s INT 1s strace -ff -qq -s 0 -p "${!side}" -o "$out/$side" || rc=$?
+  wait "$client"
+  [[ $rc == 124 ]]
+done

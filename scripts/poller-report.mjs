@@ -16,6 +16,8 @@ function report(manifest, data) {
   const sizes=[0,1,64,512]
   const cases=[['idle',sizes,32],['wake',sizes,1],['socket',sizes.slice(1),1]]
   if (platform==='linux') for (const test of ['accept','accept4']) cases.push([test,[16],16])
+  if (platform==='linux' && lines.some(line=>line.startsWith('accept4-inherit,')))
+    cases.push(['accept4-inherit',[16],16])
   if (platform==='macos') {
     for (const test of ['kevent-single','kevent-batch']) cases.push([test,[64],64])
     for (const test of ['kevent-zero','kevent64-zero','kevent64-now']) cases.push([test,[0],32])

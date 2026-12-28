@@ -85,7 +85,9 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         Port = port;
         try
         {
-            listenerPoll = Poller.Create();
+            // The acceptor is the only listener owner. Level readiness
+            // survives a retryable accept error without an EPOLL_CTL_MOD.
+            listenerPoll = Poller.Create(EpollMode.Level);
             listenerPoll.Arm(listener, false, true);
             for (int i = 0; i < config.Workers; i++) shards.Add(new Shard(this, i));
             listenerThread = new Thread(AcceptLoop) { IsBackground = true, Name = "Rill accept" };
@@ -146,7 +148,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
                     if (Protocols) home.Admit(key);
                     else home.Poll.Arm(fd, false, true, live.At(key).Tag(key));
                 }
-                listenerPoll.Arm(listener, false, false);
+                if (!listenerPoll.Persistent) listenerPoll.Arm(listener, false, false);
             }
         }
         catch (Exception ex) { Fail(ex); }

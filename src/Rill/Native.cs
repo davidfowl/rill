@@ -10,7 +10,8 @@ internal static unsafe class Native
     internal static readonly bool Win = OperatingSystem.IsWindows();
     internal static readonly bool Mac = OperatingSystem.IsMacOS();
     const string Lib = "rill-sockets";
-    const int LinuxFlags = 0x800 | 0x80000; // SOCK_NONBLOCK | SOCK_CLOEXEC
+    const int LinuxCloseOnExec = 0x80000;
+    const int LinuxFlags = 0x800 | LinuxCloseOnExec; // SOCK_NONBLOCK | SOCK_CLOEXEC
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct Address
@@ -95,7 +96,10 @@ internal static unsafe class Native
         if (fd == -1) throw new Win32Exception(Error);
         try
         {
-            if (!OperatingSystem.IsLinux()) Configure(fd, true);
+            // Linux copies TCP_NODELAY into each child. Configure it before
+            // the first SYN so even the first accepted stream inherits it.
+            if (OperatingSystem.IsLinux()) Option(fd, 6, 1, 1);
+            else Configure(fd, true);
             if (!Win) Option(fd, Mac ? 65535 : 1, Mac ? 4 : 2, 1);
             Check(bind(fd, ref addr, 16));
             Check(listen(fd, 512));
@@ -130,9 +134,10 @@ internal static unsafe class Native
             if (RetryAccept(code)) return -1;
             throw new Win32Exception(code);
         }
+        if (OperatingSystem.IsLinux()) return fd;
         try
         {
-            if (!OperatingSystem.IsLinux()) Configure(fd, true);
+            Configure(fd, true);
             Option(fd, 6, 1, 1); // TCP_NODELAY
             return fd;
         }
@@ -143,11 +148,11 @@ internal static unsafe class Native
     internal static nint Connect(int port)
     {
         var addr = new Address(port);
-        nint fd = Handle(socket(2, 1, 6));
+        nint fd = Handle(socket(2, OperatingSystem.IsLinux() ? 1 | LinuxCloseOnExec : 1, 6));
         if (fd == -1) throw new Win32Exception(Error);
         try
         {
-            Configure(fd, false);
+            if (!OperatingSystem.IsLinux()) Configure(fd, false);
             if (Win)
             {
                 Option(fd, 65535, 0x1005, 15000);

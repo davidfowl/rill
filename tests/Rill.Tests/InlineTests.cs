@@ -152,11 +152,14 @@ static class InlineTests
                 Require(Native.RetryAccept(code));
             foreach (int code in new[] { 9, 12, 22, 23, 24, 88, 105 })
                 Require(!Native.RetryAccept(code));
-            nint listener = Native.Listen(0, false, out _);
+            nint listener = Native.Listen(0, false, out int port);
             try
             {
                 CheckFlags(listener);
                 Require(Native.Accept(listener) == -1 && Native.Again(Native.Error));
+                using var client = new Peer(port);
+                Require((Native.Check(fcntl((int)client.Fd, 1)) & 1) != 0);     // FD_CLOEXEC
+                Require((Native.Check(fcntl((int)client.Fd, 3)) & 0x800) == 0); // blocking
             }
             finally { Native.Close(listener); }
         }

@@ -4,15 +4,15 @@ using static System.Diagnostics.Stopwatch;
 
 static unsafe partial class PollerStudy
 {
-    // Linux. Compare only the work done after the handshake, including TCP_NODELAY.
+    // Linux. Compare the work done after the handshake. The last case
+    // moves TCP_NODELAY to the listener before establishing connections.
     [DllImport("libc", SetLastError = true)] static extern int accept(int fd, nint addr, nint len);
     [DllImport("libc", SetLastError = true)] static extern int fcntl(int fd, int cmd, int value);
     [DllImport("libc", SetLastError = true)] static extern int ioctl(int fd, nuint cmd, ref uint value);
     [DllImport("libc", SetLastError = true)] static extern int fcntl(int fd, int cmd);
     [DllImport("libc", SetLastError = true)] static extern int getsockopt(int fd, int level, int name, out int value, ref int len);
 
-    // Preserve the old Linux setup as a control. The accept4 case runs
-    // the library entry point so both cases cannot silently converge.
+    // Preserve the original accept + fcntl + ioctl control.
     static int SeparateAccept(int listener)
     {
         int fd = Native.Check(accept(listener, 0, 0));
@@ -32,14 +32,15 @@ static unsafe partial class PollerStudy
         const int Count = 16;
         nint listener = Native.Listen(0, false, out int port);
         const int NonBlocking = 0x800;
-        long[][] ticks = [new long[Samples], new long[Samples]];
+        long[][] ticks = [new long[Samples], new long[Samples], new long[Samples]];
         try
         {
             for (int i = -Warm; i < Samples; i++)
             {
-                for (int j = 0; j < 2; j++)
+                for (int j = 0; j < 3; j++)
                 {
-                    int method = (i + j + run) & 1;
+                    int method = (i + Warm + j + run) % 3;
+                    Native.Option(listener, 6, 1, method == 2 ? 1 : 0);
                     var clients = new List<nint>(Count);
                     var sockets = new List<nint>(Count);
                     try
@@ -51,6 +52,7 @@ static unsafe partial class PollerStudy
                             nint fd = method == 0 ? SeparateAccept((int)listener) : Native.Accept(listener);
                             Check(fd != -1);
                             sockets.Add(fd);
+                            if (method == 1) Native.Option(fd, 6, 1, 1);
                         }
                         if (i >= 0) ticks[method][i] = GetTimestamp() - start;
                         foreach (nint socket in sockets)
@@ -73,6 +75,7 @@ static unsafe partial class PollerStudy
         finally { Native.Close(listener); }
         Print("accept", Count, run, Count, 0, ticks[0]);
         Print("accept4", Count, run, Count, 0, ticks[1]);
+        Print("accept4-inherit", Count, run, Count, 0, ticks[2]);
     }
 
     // Darwin. Replay the same one-shot read registrations, changing only
