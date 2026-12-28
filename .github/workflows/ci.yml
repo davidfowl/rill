@@ -168,6 +168,7 @@ jobs:
       - name: Check paced WebSocket deadlines, FIFO reads and independent hosts
         run: |
           node tests/pacing.mjs
+          node tests/split.mjs
           node tests/shards.mjs
       - name: Check paced warm-up, partial refills and progress at each cutoff
         run: |

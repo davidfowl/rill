@@ -15,8 +15,8 @@ static class RefreshLab
     internal static void Pressure(string[] args)
     {
         if (args is [_, "header"]) { Console.WriteLine(Header + Extra); return; }
-        if (args.Length is not (11 or 12) && !(args.Length == 13 && args[12] is "eager" or "pooled" or "batch" or "sleep" or "pooled-batch" or "pooled-elastic"))
-            throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s [eager|pooled|batch|sleep|pooled-batch|pooled-elastic]]");
+        if (args.Length is not (11 or 12) && !(args.Length == 13 && args[12] is "eager" or "pooled" or "batch" or "sleep" or "pooled-batch" or "pooled-elastic" or "split"))
+            throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s [eager|pooled|batch|sleep|pooled-batch|pooled-elastic|split]]");
         int N(int i) => int.Parse(args[i]);
         Run(args[1], N(2), N(3), N(4), N(5), N(6), N(7), N(8), N(9), args[10], args.Length >= 12 ? N(11) : 0, true,
             args[0] == "pressure-shards", args.Length == 13 ? args[12] : "fixed");
@@ -171,6 +171,20 @@ static class RefreshLab
             throw new ArgumentException("The arrival timeline needs a paced run and a nanosecond clock");
 #endif
         var senderCpus = details ? ThreadPlacement.Read("RILL_WS_SENDER_CPUS", senders) : null;
+        int[]? verifier = null;
+        if (pacing == "split")
+        {
+#if RILL_SENDER_TRACE || RILL_PACE_TIMELINE || RILL_TIMING
+            throw new ArgumentException("Run split verification with the plain client");
+#else
+            verifier = ThreadPlacement.Read("RILL_WS_VERIFIER_CPUS", 1);
+            if (!OperatingSystem.IsLinux() || !Environment.Is64BitProcess || Frequency != 1_000_000_000 ||
+                senders != 1 || !prime || !timedIdle || shards || readyFirst || probes != 0 ||
+                window > clients - clients / 1024 || masks != "buffer" || (long)rate * seconds > int.MaxValue ||
+                senderCpus == null || verifier == null || senderCpus[0] == verifier[0])
+                throw new ArgumentException("Split needs two distinct pinned Linux CPUs, one sender, FIFO, buffered masks, an active-session window, idle expiry and a paced primer");
+#endif
+        }
         bool managed = RuntimePeer.Controlled(engine);
         if (ThreadPlacement.Read("RILL_WS_WORKER_CPUS", workers) != null &&
             (shards || !engine.StartsWith("match-", StringComparison.Ordinal)))
@@ -224,10 +238,13 @@ static class RefreshLab
                     bool signalled = false, completed = false;
                     try
                     {
-                        if (senderCpus != null) ThreadPlacement.Pin(senderCpus[lane]);
                         var h = new Histogram();
                         var due = rate == 0 ? null : new Histogram();
                         var lag = rate == 0 ? null : new Histogram();
+                        // Create the verifier before narrowing this thread's inherited CPU mask.
+                        using var split = verifier == null ? null :
+                            new SplitSender(peers, counts, window, verifier[0], h, due!, lag!);
+                        if (senderCpus != null) ThreadPlacement.Pin(senderCpus[lane]);
                         // An out-of-order reply is identified by its socket. FIFO
                         // needs only one timestamp per slot in the rolling window.
                         using var poller = readyFirst ? Poller.Create(EpollMode.Level) : null;
@@ -257,6 +274,16 @@ static class RefreshLab
 
                         void Drive(bool timed, long origin, long stop, long limit)
                         {
+                            if (timed && split != null)
+                            {
+                                offset = split.Drive(offset, origin, stop, checked((int)limit), rate, refill);
+                                starts = split.Starts;
+                                completionsInWindow = split.Verified;
+                                late = split.Late;
+                                beforeSend = split.BeforeSend;
+                                afterSend = split.AfterSend;
+                                return;
+                            }
                             int read = 0, write = 0, pending = 0;
                             int head = 0, length = 0;
                             long ordinal = lane;
@@ -474,6 +501,7 @@ static class RefreshLab
                             h.Reset();
                             lag.Reset();
                             due.Reset();
+                            split?.Reset();
                             Array.Clear(counts, start, end - start);
                             starts = completionsInWindow = hits = empty = 0;
                             late = beforeSend = afterSend = 0;
@@ -494,6 +522,7 @@ static class RefreshLab
                         lock (histogram)
                         {
                             trace.Report(lane);
+                            split?.Report();
 #if RILL_PACE_TIMELINE
                             sent.Report("sent", lane, firstLag, starts);
                             checkedReplies.Report("verified", lane, firstLag, completionsInWindow);
