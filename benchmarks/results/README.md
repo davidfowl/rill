@@ -4,6 +4,10 @@ Transport throughput runs use TCP loopback on Linux. The poller diagnostics also
 
 | Study | Data | How to repeat |
 |---|---|---|
+| .NET 11 inline arrays in the WebSocket decoder | [x64](inline-mask/x64) · [Arm64](inline-mask/arm64) | [Layout and generated code](../../docs/span-interop.md#fixed-storage-and-borrowed-spans) |
+| Loop-owned event buffers | [Local x64](wait-storage/local/summary.md) · [JIT](wait-storage/local/jit/wait.md) · [Hosted x64](wait-storage/x64/summary.md) · [Arm64](wait-storage/arm64/summary.md) | [Wait cost, code size and TCP workloads](../../docs/wait-storage.md) |
+| Six transports with overlapping WebSocket refills | [Hosted x64](isolated-overlap/x64/summary.md) · [Arm64](isolated-overlap/arm64/summary.md) | [Separate CPU masks](../../docs/wait-storage.md#six-servers) |
+| Keeping eight FIFO positions in flight | [Local x64](overlap/local/summary.md) · [Hosted x64](overlap/x64/summary.md) · [Arm64](overlap/arm64/summary.md) | [Partial refills, CPU headroom and deadlines](../../docs/overlap.md) |
 | Spans at the native boundary | [x64 JIT](span-interop/local/summary.md) · [x64 AOT](span-interop/x64/summary.md) · [Arm64 AOT](span-interop/arm64/summary.md) | [Buffer lifetime, code size, allocation and TCP workloads](../../docs/span-interop.md) |
 | WebSocket client reply order | [Local x64](reply-waits/local/summary.md) · [Hosted x64](reply-waits/x64/summary.md) · [Arm64](reply-waits/arm64/summary.md) | [Sender wakeups and scheduled traffic](../../docs/reply-waits.md) |
 | Order of events returned from epoll | [Hosted x64](event-order/x64/summary.md) · [Arm64](event-order/arm64/summary.md) | [Server experiment](../../docs/reply-waits.md#changing-the-server) |

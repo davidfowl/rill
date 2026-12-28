@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {read,sum,median,table} from './trial-tables.mjs'
-import {rill,natural,config,target,checkTrial,checkTasks,kernel,rate,latency,switches} from './reply-checks.mjs'
+import {rill,natural,config,target,checkTrial,checkLanes,checkTasks,kernel,rate,latency,switches} from './reply-checks.mjs'
 
 const dir=process.argv[2], {revision,cpu}=config(dir,true)
 const trials=read(dir,'pressure'), replies=read(dir,'replies'), tasks=read(dir,'tasks'), lanes=read(dir,'lanes')
@@ -38,9 +38,13 @@ for (const [i,t] of trials.entries()) {
   t.order=expected[i].order
   checkTrial(t,t.order)
   const same=r=>key(t)===key(r)
-  if (one(t)) checkTasks(tasks.filter(same),cpu)
-  if (one(t)&&!diagnostic(t)) continue
-  const a=(diagnostic(t)?replies:lanes).filter(same)
+  if (!one(t)) {
+    checkLanes(t,lanes.filter(same))
+    continue
+  }
+  checkTasks(tasks.filter(same),cpu)
+  if (!diagnostic(t)) continue
+  const a=replies.filter(same)
   assert.deepEqual(a.map(l=>l.lane).sort(),Array.from({length:t.senders},(_,i)=>i))
   assert.equal(sum(a,'updates'),t.updates)
   const progress=[]
@@ -49,41 +53,22 @@ for (const [i,t] of trials.entries()) {
     const start=Math.floor(l.lane*4096/t.senders), end=Math.floor((l.lane+1)*4096/t.senders)
     const active=end-start-Math.ceil(end/1024)+Math.ceil(start/1024)
     progress.push(l.updates/active)
-    if (diagnostic(t)) {
-      assert.ok(l.groups>0 && l.groups<=l.updates && l.groups*t.window>=l.updates &&
-        l.first_switched<=l.switched_groups && l.switched_groups<=l.groups &&
-        l.switched_groups<=l.switched && l.switched<=l.updates && l.voluntary>=l.switched &&
-        l.switched-l.first_switched<=l.updates-l.groups && natural(l.involuntary))
-      // A rolling sender drains its last outstanding positions together.
-      if (t.order==='single') assert.ok(l.updates-l.groups<t.window)
-      else assert.ok(l.updates<=l.groups*t.window && l.updates>=l.groups*(t.window-1))
-      continue
-    }
-    assert.ok(l.cpu_ns>0 && l.verified<=l.dispatched && l.dispatched<=l.updates &&
-      l.dispatched-l.verified<=16 && l.dispatch_misses<=l.scheduled_misses &&
-      l.scheduled_misses<=l.updates && l.scheduled_p99_us>=Math.max(l.p99_us,l.dispatch_p99_us))
-    assert.ok(l.prior_slack_ns>0 && l.slack_ns===1)
-    assert.equal(l.extra_ns,t.mode.endsWith('-loaded')?1000:0)
-    assert.ok(l.work_ns<=l.cpu_ns && l.work_ns>=l.extra_ns*l.updates)
-    if (!l.extra_ns) assert.equal(l.work_ns,0)
+    assert.ok(l.groups>0 && l.groups<=l.updates && l.groups*t.window>=l.updates &&
+      l.first_switched<=l.switched_groups && l.switched_groups<=l.groups &&
+      l.switched_groups<=l.switched && l.switched<=l.updates && l.voluntary>=l.switched &&
+      l.switched-l.first_switched<=l.updates-l.groups && natural(l.involuntary))
+    // A rolling sender drains its last outstanding positions together.
+    if (t.order==='single') assert.ok(l.updates-l.groups<t.window)
+    else assert.ok(l.updates<=l.groups*t.window && l.updates>=l.groups*(t.window-1))
   }
   assert.equal(t.least,Math.floor(Math.min(...progress)))
   assert.equal(t.most,Math.ceil(Math.max(...progress)))
-  if (diagnostic(t)) {
-    t.reads=sum(a,'switched')
-    t.first=sum(a,'first_switched')
-    t.voluntary=sum(a,'voluntary')
-    t.groups=sum(a,'groups')
-    t.waitGroups=sum(a,'switched_groups')
-    assert.ok(t.voluntary<=t.client_voluntary)
-  } else {
-    for(const [lane,field] of [['verified','verified_by_end'],['dispatched','dispatch_by_end'],
-      ['dispatch_misses','dispatch_miss_500us'],['scheduled_misses','scheduled_miss_500us']])
-      assert.equal(sum(a,lane),t[field])
-    assert.ok(sum(a,'cpu_ns')/1e9<=t.seconds*t.client_cores+.025)
-    t.work=sum(a,'work_ns')/t.updates/1000
-    t.busy=Math.max(...a.map(l=>l.cpu_ns))/1e9/t.seconds
-  }
+  t.reads=sum(a,'switched')
+  t.first=sum(a,'first_switched')
+  t.voluntary=sum(a,'voluntary')
+  t.groups=sum(a,'groups')
+  t.waitGroups=sum(a,'switched_groups')
+  assert.ok(t.voluntary<=t.client_voluntary)
 }
 
 const out=['# WebSocket reply order','',

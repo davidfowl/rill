@@ -4,6 +4,8 @@ Rill accepts TCP connections on one thread. Each worker owns one poller and one 
 
 See [Linux call costs and readiness batching](kernel.md) for a burst test and two controls that reduce repeated level-triggered notifications.
 
+Each listener and worker [owns its event storage](wait-storage.md). A returned count bounds the records decoded on that wait. An earlier, larger batch can leave valid-looking cookies in the rest of the span.
+
 The design question is **who remembers unfinished work when a worker yields?** The choice determines the syscall cost, the number of speculative reads and whether another worker can safely take the connection.
 
 | Mode in the Linux experiment | When the worker can sleep | Cost or failure to guard against |

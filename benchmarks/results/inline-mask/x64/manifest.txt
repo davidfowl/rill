@@ -1,0 +1,11 @@
+baseline=bfff8846036f5526ff39a40273ec5fae7e1a66d9 rid=linux-x64 tiered=0 gc=server
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Model name:                              AMD EPYC 7763 64-Core Processor
+11.0.101
+Microsoft.NETCore.App 11.0.1
+61580435a5626c8042e56630701ed7fb1a713ad7599cc0f2bfe66d9cd6f62899  baseline/samples/Rill.WebSockets/WebSocketFrame.cs
+cc0e4286bb4ded4e6d6bf4898a17857f8528508ef38f6eb2d1fbdf961dad8484  baseline/jit/Rill.Benchmarks.dll
+f039bb89d1ff5204438fc78d1819860f1cebdf5facf720060177d881e99a8e65  baseline/aot/RillAot
+b80b8342600b324d3b4f9d3e281f448524938d2c1e64b236079060c6a361bbe3  candidate/samples/Rill.WebSockets/WebSocketFrame.cs
+6d6dc4809213dad1c4faf7fc08b636a52c72911bb18cdd7f992af9e71b48ada8  candidate/jit/Rill.Benchmarks.dll
+f650cb793d0478132d582f8aa7204588010e0873bd3c41ef1557494104f22a98  candidate/aot/RillAot

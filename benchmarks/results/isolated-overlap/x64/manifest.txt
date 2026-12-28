@@ -1,0 +1,44 @@
+baseline=23095c30b8f69016d5724eebe095b8a7e2e285c0 candidate=bfff8846036f5526ff39a40273ec5fae7e1a66d9 version=working harness=bfff8846036f5526ff39a40273ec5fae7e1a66d9 cpus=0,1,2,3 layout=isolated rounds=3 warm=4 seconds=4 policy=SCHED_OTHER
+study=isolated-overlap client=0,1 server=2,3 workers=2
+build=optimized rid=linux-x64 provider=nettle 3.10.2
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+15.2.0
+6c23117dd8d879409457679e21f251795a5d17da18ad2e13da9659e8c683b59e  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+49913ec11a48dc15b3f56989a4d33c3660f39586244c019ffa4fefd063540912  artifacts/peers/cpp-matched
+76f0a17dcf734d3f481462a18d66ff504633b2ed04b65d6b87f8931b867861b2  artifacts/peers/rust/release/tokio-matched
+1a28ccef4ff768bd143cebe21b9e2683f5b23cc0d9c7862711e2db1f658e17af  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+5533c10b75076134811872fc2d1d4870ce17c9f72fd644a47381dd5d07406cb7  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+86b95ab2b027080aac586cac0222524e5ae3e2445529a583cc5656e7f09709d8  candidate/artifacts/peers/aot-speed/RillAot
+openjdk version "21.0.13.1" 2026-11-17 LTS
+OpenJDK Runtime Environment Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS)
+OpenJDK 64-Bit Server VM Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS, mixed mode, sharing)
+1.51.0
+9438795c5adf737d4923886bedcea50d1f531a07b314d9924d9e097ea168334d  artifacts/peers/uv-matched
+6199d181461040b0c5cb20329eb0869fe70f842600e284e1e69b9bf085d55145  artifacts/peers/libnetty_wire.so
+137032dfe9dbbe78f60d56e7df5797992a49b5eaaa8d2e9640d5b687ccdb8457  artifacts/peers/netty/MatchedPeer$1.class
+4ae3292784157d148c00517e283a96e7d676617f3ed7e0cb333c2b83819bed0b  artifacts/peers/netty/MatchedPeer.class
+20a5255c8f160a0c0aa5474cb06f760c1482511caf9cb546a434dc568d57d01e  benchmarks/peers/Kestrel/bin/Release/net11.0/Rill.KestrelPeer.dll

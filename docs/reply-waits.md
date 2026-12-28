@@ -24,6 +24,8 @@ With either two senders of 24 or three of 16, the server process and all its thr
 
 ## Paced traffic at 315K updates/s
 
+The [overlap study](overlap.md) keeps FIFO and changes how many replies can remain outstanding during the next send.
+
 Each Linux host ran 126 ordinary trials and 12 diagnostic trials. All 414 trials used 4,096 connections, four idle expirations and verified state on all 4,092 active connections. The three stacks used the same wire code and Nettle handshake. Rill used .NET 11 speed-optimized Native AOT, Server GC, the hierarchical wheel, reply reuse and batch completion. Each process warmed for two seconds and measured for four. The paced runs included a 39,375-update primer. Rate counts verifications by cutoff. CPU and scheduled latency include draining the remaining replies. Scheduled p99 starts at intended arrival.
 
 The split layout used two dedicated sender CPUs and two separate server CPUs under SCHED_OTHER. The shared layout paired one sender with one worker on each of four CPUs under SCHED_BATCH. The policies, number of lanes and placement changed together. Both layouts used groups of 16 and 1 ns sender timer slack. Loaded trials added at least 1 µs of measured sender CPU per update.

@@ -1,14 +1,11 @@
 name: Matched transport comparison
 
 on:
-  push:
-    branches: [perf/overlap-credits]
-    paths: [scripts/receive-lab.sh]
   workflow_dispatch:
     inputs:
       runner:
         type: choice
-        options: [ubuntu-latest, ubuntu-24.04-arm]
+        options: [ubuntu-latest, ubuntu-24.04-arm, both]
         default: ubuntu-latest
       handshake:
         type: choice
@@ -16,7 +13,7 @@ on:
         default: openssl
       layout:
         type: choice
-        options: [paired, shared, isolated, isolated315, isolated-overlap, refresh, turn, write, dequeue, readwait, waitbatch, context, scratch]
+        options: [paired, shared, isolated, isolated315, isolated-overlap, refresh, turn, write, dequeue, readwait, waitbatch, context, scratch, scratch-both]
         default: paired
 
 permissions:
@@ -27,12 +24,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest","ubuntu-24.04-arm"]' || format('["{0}"]', inputs.runner)) }}
+        runner: ${{ fromJSON(inputs.runner == 'both' && '["ubuntu-latest","ubuntu-24.04-arm"]' || format('["{0}"]', inputs.runner)) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     env:
-      LAYOUT: ${{ inputs.layout || 'scratch' }}
-      MATCH_HANDSHAKE: ${{ inputs.handshake || 'nettle' }}
+      LAYOUT: ${{ inputs.layout == 'scratch-both' && 'scratch' || inputs.layout }}
+      MATCH_HANDSHAKE: ${{ inputs.handshake }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,7 +61,7 @@ jobs:
       - name: Compare on one runner
         run: bash scripts/receive-lab.sh
       - name: Repeat with six servers on disjoint CPU masks
-        if: github.event_name == 'push'
+        if: inputs.layout == 'scratch-both'
         run: |
           mv artifacts/receive artifacts/scratch
           LAYOUT=isolated-overlap bash scripts/receive-lab.sh

@@ -1,0 +1,241 @@
+CPU 0
+db56e196b0b3a71cae660e775e80efebd211a0529ccab8035a6e676c0a30d059  probe-baseline/Rill.dll
+08c8878edaed6b36a0b84b908ee0e3eca7825e286eaa78be3006811e0cacb5eb  probe-baseline/Rill.Benchmarks.dll
+f7cee25fee697d27aae95a2bf4b43919c2048b3f7ad175ecbf3d1be2e82f7e27  probe-baseline/Rill.Benchmarks
+; Assembly listing for method Rill.Poller+Epoll:Wait(System.Span`1[long],int):int:this (FullOpts)
+; Emitting BLENDED_CODE for x64 + VEX + EVEX on Unix
+; FullOpts code
+; optimized code
+; rbp based frame
+; fully interruptible
+; No PGO data
+; 3 inlinees with PGO data; 4 single block inlinees; 0 inlinees without PGO data
+G_M000_IG01:                ;; offset=0x0000
+       push     rbp
+       push     r15
+       push     r14
+       push     r13
+       push     r12
+       push     rbx
+       sub      rsp, 24
+       lea      rbp, [rsp+0x40]
+       mov      rax, 0x487BD87605012CFE
+       mov      qword ptr [rbp-0x30], rax
+       mov      rbx, rdi
+       mov      r8d, ecx
+G_M000_IG02:                ;; offset=0x0027
+       mov      r15, rsi
+       mov      r14d, edx
+       imul     r13d, r14d, 16
+       jo       G_M000_IG16
+       test     r13d, r13d
+       jl       G_M000_IG14
+       mov      esi, r13d
+       mov      r12, rsi
+       test     r12, r12
+       je       SHORT G_M000_IG04
+       mov      rdx, r12
+       add      rdx, 15
+       and      rdx, -16
+       neg      rdx
+       add      rdx, rsp
+       jb       SHORT G_M000_IG03
+       xor      edx, edx
+G_M000_IG03:                ;; offset=0x0060
+       test     dword ptr [rsp], esp
+       sub      rsp, 0x1000
+       cmp      rsp, rdx
+       jae      SHORT G_M000_IG03
+       mov      rsp, rdx
+       lea      r12, [rsp]
+G_M000_IG04:                ;; offset=0x0076
+       mov      rsi, r12
+       mov      edx, r13d
+       mov      rdi, rbx
+       mov      ecx, r14d
+       call     [Rill.Poller+Epoll:WaitNative(System.Span`1[byte],int,int):int:this]
+       mov      dword ptr [rbp-0x34], eax
+       xor      edi, edi
+       xor      ecx, ecx
+       test     eax, eax
+       jg       SHORT G_M000_IG12
+G_M000_IG05:                ;; offset=0x0093
+       mov      dword ptr [rbp-0x38], edi
+G_M000_IG06:                ;; offset=0x0096
+       mov      eax, dword ptr [rbp-0x38]
+       mov      r9, 0x487BD87605012CFE
+       cmp      qword ptr [rbp-0x30], r9
+       je       SHORT G_M000_IG07
+       call     CORINFO_HELP_FAIL_FAST
+G_M000_IG07:                ;; offset=0x00AE
+       nop
+G_M000_IG08:                ;; offset=0x00AF
+       lea      rsp, [rbp-0x28]
+       pop      rbx
+       pop      r12
+       pop      r13
+       pop      r14
+       pop      r15
+       pop      rbp
+       ret
+G_M000_IG09:                ;; offset=0x00BE
+       mov      dword ptr [rbp-0x38], edi
+       mov      edi, dword ptr [rbx+0x14]
+       xor      esi, esi
+       call     [Rill.Poller:Signal(int,bool)]
+       xor      eax, eax
+       mov      dword ptr [rbx+0x08], eax
+G_M000_IG10:                ;; offset=0x00D1
+       mov      ecx, dword ptr [rbp-0x3C]
+       mov      eax, dword ptr [rbp-0x34]
+       cmp      ecx, eax
+       jge      SHORT G_M000_IG06
+G_M000_IG11:                ;; offset=0x00DB
+       mov      edi, dword ptr [rbp-0x38]
+G_M000_IG12:                ;; offset=0x00DE
+       inc      ecx
+       mov      dword ptr [rbp-0x3C], ecx
+       mov      esi, ecx
+       imul     esi, dword ptr [rbx+0x10]
+       add      esi, -8
+       cmp      esi, r13d
+       ja       SHORT G_M000_IG14
+       mov      edx, esi
+       add      rdx, r12
+       mov      r8d, r13d
+       sub      r8d, esi
+       cmp      r8d, 8
+       jl       SHORT G_M000_IG15
+       mov      rsi, qword ptr [rdx]
+       cmp      rsi, -1
+       je       SHORT G_M000_IG09
+G_M000_IG13:                ;; offset=0x010B
+       lea      edx, [rdi+0x01]
+       mov      dword ptr [rbp-0x38], edx
+       cmp      edi, r14d
+       jae      SHORT G_M000_IG17
+       mov      edi, edi
+       mov      qword ptr [r15+8*rdi], rsi
+       jmp      SHORT G_M000_IG10
+G_M000_IG14:                ;; offset=0x011E
+       call     [System.ThrowHelper:ThrowArgumentOutOfRangeException()]
+       int3
+G_M000_IG15:                ;; offset=0x0125
+       mov      edi, 40
+       call     [System.ThrowHelper:ThrowArgumentOutOfRangeException(int)]
+       int3
+G_M000_IG16:                ;; offset=0x0131
+       call     CORINFO_HELP_OVERFLOW
+       int3
+G_M000_IG17:                ;; offset=0x0137
+       call     CORINFO_HELP_RNGCHKFAIL
+       int3
+; Total bytes of code 317
+ac1a1aa543d34c5774f5ca235f9d1d8fe2335fd1f6c8bfa6490bcc9d81d49375  probe-candidate/Rill.dll
+05099c7e3254a9d671ed6c8d8aba5ff31d7dc154c5fc04ca6aaa4eeb16ff7bb4  probe-candidate/Rill.Benchmarks.dll
+f7cee25fee697d27aae95a2bf4b43919c2048b3f7ad175ecbf3d1be2e82f7e27  probe-candidate/Rill.Benchmarks
+; Assembly listing for method Rill.Poller+Epoll:Wait(System.Span`1[long],int,System.Span`1[byte]):int:this (FullOpts)
+; Emitting BLENDED_CODE for x64 + VEX + EVEX on Unix
+; FullOpts code
+; optimized code
+; rbp based frame
+; fully interruptible
+; No PGO data
+; 3 inlinees with PGO data; 6 single block inlinees; 0 inlinees without PGO data
+G_M000_IG01:                ;; offset=0x0000
+       push     rbp
+       push     r15
+       push     r14
+       push     r13
+       push     r12
+       push     rbx
+       sub      rsp, 24
+       lea      rbp, [rsp+0x40]
+       mov      rbx, rdi
+       mov      r14, rsi
+       mov      r15d, edx
+       mov      eax, ecx
+G_M000_IG02:                ;; offset=0x001E
+       mov      r13d, r15d
+       imul     r13d, dword ptr [rbx+0x10]
+       jo       G_M000_IG13
+       cmp      r13d, r9d
+       ja       G_M000_IG11
+       mov      r12, r8
+       mov      rsi, r12
+       mov      edx, r13d
+       mov      rdi, rbx
+       mov      ecx, r15d
+       mov      r8d, eax
+       call     [Rill.Poller+Epoll:WaitNative(System.Span`1[byte],int,int):int:this]
+       mov      dword ptr [rbp-0x2C], eax
+       xor      edi, edi
+       xor      ecx, ecx
+       test     eax, eax
+       jg       SHORT G_M000_IG09
+G_M000_IG03:                ;; offset=0x0058
+       mov      dword ptr [rbp-0x30], edi
+G_M000_IG04:                ;; offset=0x005B
+       mov      eax, dword ptr [rbp-0x30]
+G_M000_IG05:                ;; offset=0x005E
+       add      rsp, 24
+       pop      rbx
+       pop      r12
+       pop      r13
+       pop      r14
+       pop      r15
+       pop      rbp
+       ret
+G_M000_IG06:                ;; offset=0x006D
+       mov      dword ptr [rbp-0x30], edi
+       mov      edi, dword ptr [rbx+0x14]
+       xor      esi, esi
+       call     [Rill.Poller:Signal(int,bool)]
+       xor      eax, eax
+       mov      dword ptr [rbx+0x08], eax
+G_M000_IG07:                ;; offset=0x0080
+       mov      ecx, dword ptr [rbp-0x34]
+       mov      eax, dword ptr [rbp-0x2C]
+       cmp      ecx, eax
+       jge      SHORT G_M000_IG04
+G_M000_IG08:                ;; offset=0x008A
+       mov      edi, dword ptr [rbp-0x30]
+G_M000_IG09:                ;; offset=0x008D
+       inc      ecx
+       mov      dword ptr [rbp-0x34], ecx
+       mov      esi, ecx
+       imul     esi, dword ptr [rbx+0x10]
+       add      esi, -8
+       cmp      esi, r13d
+       ja       SHORT G_M000_IG11
+       mov      edx, esi
+       add      rdx, r12
+       mov      r8d, r13d
+       sub      r8d, esi
+       cmp      r8d, 8
+       jl       SHORT G_M000_IG12
+       mov      rsi, qword ptr [rdx]
+       cmp      rsi, -1
+       je       SHORT G_M000_IG06
+G_M000_IG10:                ;; offset=0x00BA
+       lea      edx, [rdi+0x01]
+       mov      dword ptr [rbp-0x30], edx
+       cmp      edi, r15d
+       jae      SHORT G_M000_IG14
+       mov      edi, edi
+       mov      qword ptr [r14+8*rdi], rsi
+       jmp      SHORT G_M000_IG07
+G_M000_IG11:                ;; offset=0x00CD
+       call     [System.ThrowHelper:ThrowArgumentOutOfRangeException()]
+       int3
+G_M000_IG12:                ;; offset=0x00D4
+       mov      edi, 40
+       call     [System.ThrowHelper:ThrowArgumentOutOfRangeException(int)]
+       int3
+G_M000_IG13:                ;; offset=0x00E0
+       call     CORINFO_HELP_OVERFLOW
+       int3
+G_M000_IG14:                ;; offset=0x00E6
+       call     CORINFO_HELP_RNGCHKFAIL
+       int3
+; Total bytes of code 236

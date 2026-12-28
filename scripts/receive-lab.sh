@@ -58,7 +58,7 @@ elif [[ $study == context ]]; then
   version=archived
 elif [[ $study == scratch ]]; then
   base=178e12b8ef8758a33ced38c0eb619f138e5354bc
-  version=working
+  version=archived
 elif [[ -z $version ]]; then
   if [[ $layout == paired ]]; then version=scratch; else version=working; fi
 fi
@@ -73,6 +73,7 @@ case $version in
       readwait) revision=d98d7cfddca0d1cbb7ad80662b96e7a2626d034c ;;
       waitbatch) revision=700164da1c9b146360a8a38562c6543e01500ece ;;
       context) revision=c0c42c3b8a8534d24a86bcf551d52c1670ac9c97 ;;
+      scratch) revision=bfff8846036f5526ff39a40273ec5fae7e1a66d9 ;;
       *) exit 1 ;;
     esac ;;
   scratch) revision=3b25bd18c31e10526d4fc0677e27caa284812a1e ;;
@@ -190,13 +191,8 @@ unset RILL_WS_CLIENT_WORK_NS RILL_WS_TIMER_SLACK_NS RILL_WS_GC RILL_POLL_TRIAL
       benchmarks/peers/Kestrel/bin/Release/net11.0/Rill.KestrelPeer.dll
   fi
 } | tee "$out/manifest.txt"
-if [[ $study == waitbatch ]]; then
+if [[ $study == waitbatch || $study == scratch ]]; then
   bash scripts/compare-poll-batches.sh "$stage" "$out" "$rid" "${cpus%%,*}" "$stage/candidate"
-  node scripts/poll-batch-report.mjs "$out"
-  cat "$out/wait.md"
-fi
-if [[ $study == scratch ]]; then
-  bash scripts/compare-poll-batches.sh "$stage" "$out" "$rid" "${cpus%%,*}" "$root"
   node scripts/poll-batch-report.mjs "$out"
   cat "$out/wait.md"
 fi

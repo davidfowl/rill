@@ -7,10 +7,17 @@ const read=name=>readFileSync(join(dir,name),'utf8').trim()
 const [header,...lines]=read('wait.csv').split('\n')
 assert.equal(header,'profile,run,capacity,active,iterations,ns1,ns2,ns3,ns4,ns5,ns6,ns7,ns8,ns9')
 assert.equal(lines.length,132)
-assert.match(read('manifest.txt'),/study=(waitbatch|scratch) /)
+const manifest=read('manifest.txt')
+assert.match(manifest,/study=(waitbatch|scratch) /)
+const jit=manifest.includes('compiler=JIT')
 const code=read('wait-code.txt')
+if(jit) {
+  assert.match(manifest,/tiered=0 gc=server/)
+  assert.equal((code.match(/Assembly listing for method Rill.Poller.Epoll:Wait\(/g)||[]).length,2)
+  assert.equal((code.match(/; Total bytes of code \d+/g)||[]).length,2)
+}
 for(const profile of ['baseline','candidate']){
-  assert.ok(code.includes(profile+' Rill_Rill_Poller_Epoll__Wait\n'))
+  if(!jit) assert.ok(code.includes(profile+' Rill_Rill_Poller_Epoll__Wait\n'))
   assert.ok(code.includes('probe-'+profile+'/Rill.Benchmarks'))
 }
 function median(ns){
@@ -29,7 +36,7 @@ for(const line of lines){
   assert.ok(!samples.has(key))
   samples.set(key,median(ns)/iterations)
 }
-const out=['# Linux epoll wait in Native AOT','',
+const out=['# Linux epoll wait in '+(jit?'the .NET 11 JIT with tiering disabled':'Native AOT'),'',
   'Six process pairs with alternating order on one pinned CPU. Each process reports nine timed blocks for each cell. The table uses the median block per process, then the median across processes. Every wait has a zero timeout and the same 64 registered TCP sockets. The readable sockets keep their byte pending.','',
   '| Capacity | Ready | Before ns/wait | After ns/wait | Change | Faster pairs |',
   '|---:|---:|---:|---:|---:|---:|']

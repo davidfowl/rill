@@ -1,0 +1,13 @@
+profile,mode,engine,run,refill,completions,window,turns,polls,events,repeats,blocks,read_B,written_B,allocated_B,gen0,gen1,gen2,pause_ticks,control_B
+probe,direct,match-aot-speed-wheel,1,16,fifo,16,1260004,889168,1260000,0,0,27720000,22680000,0,0,0,0,0,4120
+probe,direct,match-aot-speed-wheel,1,16,fifo,24,1260004,778228,1260000,0,0,27720000,22680000,0,0,0,0,0,4120
+probe,crossed,match-aot-speed-wheel,1,16,fifo,16,1260004,712973,1260000,0,0,27720000,22680000,0,0,0,0,0,4120
+probe,crossed,match-aot-speed-wheel,1,16,fifo,24,1260004,712296,1260000,0,0,27720000,22680000,0,0,0,0,0,4120
+probe,control,match-aot-speed-wheel,1,16,fifo,16,720004,481416,720000,0,0,15840000,12960000,0,0,0,0,0,4120
+probe,control,match-aot-speed-wheel,1,16,fifo,24,720004,483751,720000,0,0,15840000,12960000,0,0,0,0,0,4120
+probe,direct,match-aot-speed-wheel,2,16,fifo,24,1260004,844396,1260000,0,0,27720000,22680000,0,0,0,0,0,4120
+probe,direct,match-aot-speed-wheel,2,16,fifo,16,1260004,1132015,1260000,0,0,27720000,22680000,0,0,0,0,0,4120
+probe,crossed,match-aot-speed-wheel,2,16,fifo,24,1260004,869742,1260000,0,0,27720000,22680000,0,0,0,0,0,4120
+probe,crossed,match-aot-speed-wheel,2,16,fifo,16,1260004,796929,1260000,0,0,27720000,22680000,0,0,0,0,0,4120
+probe,control,match-aot-speed-wheel,2,16,fifo,24,720004,488101,720000,0,0,15840000,12960000,0,0,0,0,0,4120
+probe,control,match-aot-speed-wheel,2,16,fifo,16,720004,538120,720000,0,0,15840000,12960000,0,0,0,0,0,4120

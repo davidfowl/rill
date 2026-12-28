@@ -1,12 +1,14 @@
 # The cost of clearing the Linux epoll buffer
 
+This experiment measured a per-call stack allocation. The [follow-up](wait-storage.md) moves that allocation to the event loop and removes `SkipLocalsInit`.
+
 **Keep the smaller amount of work on each wait.** With the normal capacity of 64 events, both hosts saved 16–21 ns per call for zero, one or eight ready sockets. The candidate won all six pairs in each of those cells. That saving did not produce a consistent throughput gain on TCP. In particular, median saturated WebSocket throughput on Arm64 fell by 4.1%.
 
 [EPYC 9V74 job](https://github.com/davidfowl/rill/actions/runs/52197660633/job/161411840993) · [Neoverse V3 job](https://github.com/davidfowl/rill/actions/runs/52197660633/job/161411841193) · [Original poller](https://github.com/davidfowl/rill/blob/16bed54c5deaec70d1626ff39d8faa8a59a2bcd7/src/Rill/Poller.cs)
 
 ## Why is there work before the system call?
 
-The Linux [poller](../src/Rill/Poller.cs) reserves 16 bytes per requested event on the stack. The kernel ABI packs an x64 event into 12 bytes. Arm64 uses a 16-byte stride. For the worker's 64-event batch, the original x64 Native AOT code pushed two zero words in a loop 64 times. Even a zero-timeout poll returning no events did that work.
+The Linux poller in this experiment reserved 16 bytes per requested event on the stack. The kernel ABI packs an x64 event into 12 bytes. Arm64 uses a 16-byte stride. For the worker's 64-event batch, the original x64 Native AOT code pushed two zero words in a loop 64 times. Even a zero-timeout poll returning no events did that work.
 
 The [candidate](https://github.com/davidfowl/rill/commit/700164da1c9b146360a8a38562c6543e01500ece) scopes `[SkipLocalsInit]` to `Epoll.Wait`. Both [epoll_wait and epoll_pwait2](https://man7.org/linux/man-pages/man2/epoll_wait.2.html) supply the first `n` records. The loop reads only each returned record's eight-byte cookie. It skips ABI padding and never reads the rest of the batch. An interrupted wait returns zero to the caller. Other failures throw. The listener and connection generation checks, the wake cookie and the poll interval are unchanged. The optimization does not apply to Windows or macOS.
 

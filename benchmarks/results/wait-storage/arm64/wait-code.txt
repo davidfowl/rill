@@ -1,0 +1,101 @@
+CPU 0
+d94359e4d1f30abdebf7ecaa9e9c6bad12723468d2ffe0fe530dc57250c78ecb  probe-baseline/Rill.Benchmarks
+02dc6a01c21d034057e6c0a851d00053afcf26267b5bb4533528bd84a51735e2  probe-candidate/Rill.Benchmarks
+baseline Rill_Rill_Poller_Epoll__Wait
+d0300: sub sp, sp, #0x60
+d0304: stp x19, x20, [sp, #8]
+d0308: stp x21, x22, [sp, #24]
+d030c: stp x23, x24, [sp, #40]
+d0310: stp x25, x26, [sp, #56]
+d0314: str x27, [sp, #72]
+d0318: stp x29, x30, [sp, #80]
+d031c: add x29, sp, #0x50
+d0320: adrp x4, 1d6000
+d0324: add x4, x4, #0x2e0
+d0328: ldr x4, [x4]
+d032c: stur x4, [x29, #-80]
+d0330: mov x19, x0
+d0334: mov w4, w3
+d0338: mov x20, x1
+d033c: mov w21, w2
+d0340: mov w1, #0x10 // #16
+d0344: smull x22, w21, w1
+d0348: lsr x2, x22, #32
+d034c: cmp w2, w22, asr #31
+d0350: b.ne d0494
+d0354: tbnz w22, #31, d0480
+d0358: mov w1, w22
+d035c: mov x23, x1
+d0360: tst x23, x23
+d0364: b.eq d03a0
+d0368: mov x0, x23
+d036c: add x0, x0, #0xf
+d0370: and x0, x0, #0xfffffffffffffff0
+d0374: subs x0, sp, x0
+d0378: b.vc d0380
+d037c: mov x0, xzr
+d0380: ldr wzr, [sp]
+d0384: sub x2, sp, #0x1, lsl #12
+d0388: cmp x2, x0
+d038c: b.cc d0398
+d0390: mov sp, x2
+d0394: b d0380
+d0398: mov sp, x0
+d039c: mov x23, sp
+d03a0: mov x1, x23
+d03a4: mov w2, w22
+d03a8: mov x0, x19
+d03ac: mov w3, w21
+d03b0: bl d0110
+d03b4: mov w24, w0
+d03b8: mov w25, wzr
+d03bc: mov w2, wzr
+candidate Rill_Rill_Poller_Epoll__Wait
+d0300: stp x29, x30, [sp, #-96]!
+d0304: stp x19, x20, [sp, #24]
+d0308: stp x21, x22, [sp, #40]
+d030c: stp x23, x24, [sp, #56]
+d0310: stp x25, x26, [sp, #72]
+d0314: str x27, [sp, #88]
+d0318: mov x29, sp
+d031c: mov x19, x0
+d0320: mov x21, x1
+d0324: mov w20, w2
+d0328: mov w6, w3
+d032c: ldr w1, [x19, #16]
+d0330: smull x22, w1, w20
+d0334: lsr x2, x22, #32
+d0338: cmp w2, w22, asr #31
+d033c: b.ne d0420
+d0340: cmp w22, w5
+d0344: b.hi d040c
+d0348: mov x23, x4
+d034c: mov x1, x23
+d0350: mov w2, w22
+d0354: mov x0, x19
+d0358: mov w3, w20
+d035c: mov w4, w6
+d0360: bl d0110
+d0364: mov w24, w0
+d0368: mov w25, wzr
+d036c: mov w2, wzr
+d0370: cmp w24, #0x0
+d0374: b.le d03ec
+d0378: add w26, w2, #0x1
+d037c: ldr w0, [x19, #16]
+d0380: mul w0, w26, w0
+d0384: sub w0, w0, #0x8
+d0388: cmp w0, w22
+d038c: b.hi d040c
+d0390: mov w1, w0
+d0394: add x1, x23, x1
+d0398: sub w0, w22, w0
+d039c: cmp w0, #0x8
+d03a0: b.lt d0414
+d03a4: ldr x0, [x1]
+d03a8: cmn x0, #0x1
+d03ac: b.eq d03cc
+d03b0: add w1, w25, #0x1
+d03b4: mov w27, w1
+d03b8: cmp w25, w20
+d03bc: b.cs d0428

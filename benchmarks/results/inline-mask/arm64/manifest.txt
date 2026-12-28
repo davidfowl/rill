@@ -1,0 +1,11 @@
+baseline=bfff8846036f5526ff39a40273ec5fae7e1a66d9 rid=linux-arm64 tiered=0 gc=server
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Model name:                              Neoverse-N2
+11.0.101
+Microsoft.NETCore.App 11.0.1
+61580435a5626c8042e56630701ed7fb1a713ad7599cc0f2bfe66d9cd6f62899  baseline/samples/Rill.WebSockets/WebSocketFrame.cs
+3befed5675a1f889a4816be0c422fae059c42ad4252a445349eebaa1b6976370  baseline/jit/Rill.Benchmarks.dll
+76627745147e78cb9b74ddb261a81b58c15e84c914a0aae6c515562ad7fc25d7  baseline/aot/RillAot
+b80b8342600b324d3b4f9d3e281f448524938d2c1e64b236079060c6a361bbe3  candidate/samples/Rill.WebSockets/WebSocketFrame.cs
+36a10bdbcd07cd7b6ba2b9ed4b19064784d3a4979b16c3c9e36e38f963dc2789  candidate/jit/Rill.Benchmarks.dll
+44de61ab75180da6bb6f61b577983a87ba9ccb12f0e2ac9bcc9cdd471955dee4  candidate/aot/RillAot

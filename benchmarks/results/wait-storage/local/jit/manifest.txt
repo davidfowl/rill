@@ -1,0 +1,5 @@
+study=scratch compiler=JIT cpu=0 tiered=0 gc=server baseline=178e12b8ef8758a33ced38c0eb619f138e5354bc candidate=bfff8846036f5526ff39a40273ec5fae7e1a66d9
+Linux 6.18.64 x86_64 GNU/Linux
+Model name:                              AMD EPYC 9V74 80-Core Processor
+11.0.101
+Microsoft.NETCore.App 11.0.1

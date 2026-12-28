@@ -1,9 +1,6 @@
 name: WebSocket reply order and overlap
 
 on:
-  push:
-    branches: [perf/overlap-credits]
-    paths: [scripts/compare-replies.sh]
   workflow_dispatch:
     inputs:
       study:
@@ -22,7 +19,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     env:
-      STUDY: ${{ inputs.study || 'overlap' }}
+      STUDY: ${{ inputs.study }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,6 +49,9 @@ jobs:
       - name: Validate the rotation and reconcile sender counters
         if: env.STUDY == 'reply-waits'
         run: node scripts/reply-report.mjs artifacts/reply-waits
+      - name: Validate partial refills and reconcile sender counters
+        if: env.STUDY == 'overlap'
+        run: node scripts/overlap-report.mjs artifacts/overlap
       - name: Preserve process, task and sender counters
         if: always()
         run: |

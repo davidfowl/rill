@@ -38,6 +38,11 @@ function report(files) {
   const currentOrArchived = manifest.includes('version=working') || (paired && manifest.includes('version=archived'))
   check(!optimized || (shared || paired) && currentOrArchived, 'optimized configuration')
   if (paired) check(optimized && !shared && rounds===(calls?5:4) && warm===2, 'paired comparison')
+  if (overlap) check(optimized && isolated && rounds===3 && warm===4 &&
+    manifest.includes('seconds=4 policy=SCHED_OTHER'), 'overlap comparison')
+  if (scratch) check(manifest.includes('seconds=4 policy=SCHED_BATCH') &&
+    manifest.startsWith('baseline=178e12b8ef8758a33ced38c0eb619f138e5354bc candidate=bfff8846036f5526ff39a40273ec5fae7e1a66d9 '),
+    'event storage comparison')
   const profiles = calls ? ['binder','direct','bridge','cpp','tokio'] :
     shared ? ['candidate','tokio','cpp','libuv','netty','kestrel'] : ['baseline','candidate','tokio','cpp']
   const names = {baseline:'Rill before', candidate:currentOrArchived?'Rill':'Rill scratch', tokio:'Tokio', cpp:'C++ epoll',
@@ -56,6 +61,21 @@ function report(files) {
   const pressure = csv('pressure'), network = csv('network'), idle = csv('resident'), loops = csv('lifetime')
   const n = profiles.length*rounds
   check(rounds>0 && network.length===2*n && pressure.length===2*n && idle.length===3*n, 'rotation')
+  if (scratch || overlap) {
+    const order = overlap ? [0,1,5,2,4,3] : [0,1,3,2]
+    const expected = {network:[],pressure:[],idle:[]}
+    for (let r=0;r<rounds;r++) for (let w=0;w<5;w++) {
+      const mode=(r+w)%5
+      for (const pos of order) {
+        const id=profiles[(r*(overlap?2:1)+pos)%profiles.length]
+        if (mode<2) expected.pressure.push(id+'/'+(mode?offer:0))
+        else if (mode<4) expected.network.push(id+'/'+(mode===2?'http':'redis'))
+        else for (const count of [1,1024,4096]) expected.idle.push(id+'/'+count)
+      }
+    }
+    for (const [kind,rows,field] of [['pressure',pressure,'rate'],['network',network,'work'],['idle',idle,'connections']])
+      check(rows.every((t,i)=>expected[kind][i]===t.profile+'/'+t[field]),kind+' trial order')
+  }
   check(loops.length===(optimized?0:shared?1:2)*rounds*5, 'loop counts')
   function group(rows,id,filter) {
     const a = rows.filter(t=>t.profile===id && filter(t))
@@ -184,6 +204,42 @@ function report(files) {
     const end=groups[2], rss=t=>t.rss_KiB/1024
     row(names[id],...groups.map(g=>stat(g,rss)),stat(end,rss,2,true),
         end.filter(t=>rss(t)<7).length+'/'+rounds,stat(end,t=>t.pss_KiB/1024),stat(end,t=>t.private_KiB/1024))
+  }
+  if (scratch || overlap) {
+    // These samples use the JIT and eight connections, separately from
+    // the timed AOT runs. Retain nonzero measurements and every follow-up.
+    const lines=file=>readFileSync(join(dir,file),'utf8').trim().split(/\r?\n/)
+    const totals=lines('allocations.csv'), intervals=lines('intervals.txt')
+    const counters=(s,n)=>{
+      const fields=s.split(',')
+      check(fields.length===n && fields.every(x=>/^\d+$/.test(x)),'allocation counters')
+      return fields.map(Number)
+    }
+    out.push('','## Separate .NET 11 JIT allocation checks','',
+      'Two workers, eight clients and the C# samples. The follow-ups include an empty interval and eight shorter runs. Each control deliberately allocates on one worker. GC counts cover all ten intervals.','')
+    row('Protocol','Operations','Worker 0 B','Worker 1 B','Follow-up B','GC 0/1/2','Control 0 B','Control 1 B')
+    row('---',...Array(7).fill('---:'))
+    for (const [work,count,ops,input,output] of [
+      ['http',128,1024,41984,1073827840],['redis',4096,524288,11534336,37224448],['ws',8192,65536,1441792,1179648]
+    ]) {
+      const entry=totals.shift(), prefix=[1,work,2,8,count,ops,input,output,''].join(',')
+      check(entry?.startsWith(prefix),work+' allocation volume')
+      const [a,b,c,d]=counters(entry.slice(prefix.length),4)
+      check(c>=4096 && d>=4096 && intervals.shift()?.startsWith('Allocation diagnostics for '+work+' on .NET 11.') &&
+        intervals.shift()==='interval,rounds,worker0_B,worker1_B,gen0,gen1,gen2',work+' allocation controls')
+      const gc=[0,0,0]
+      let extra=0
+      for(let i=-1;i<=8;i++) {
+        const [index,...rest]=intervals.shift().split(',')
+        const [rounds,x,y,...collections]=counters(rest.join(','),6)
+        check(index===(i<0?'original':String(i)) && rounds===(i<0?count:i===0?0:count/8),work+' interval')
+        if(i<0) check(a===x && b===y,work+' original')
+        else extra+=x+y
+        collections.forEach((v,j)=>gc[j]+=v)
+      }
+      row(work,ops,a,b,extra,gc.join('/'),c,d)
+    }
+    check(!totals.length && !intervals.length,'allocation trial count')
   }
   if (optimized) return out.join('\n')+'\n'
   out.push('','## Rill readiness counters','',
