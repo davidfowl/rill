@@ -145,7 +145,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
     readonly Slots live;
     readonly List<Shard> shards = [];
     readonly Thread listenerThread;
-    readonly Poller listenerPoll;
+    readonly Poller? listenerPoll;
 #if RILL_POLL_PAIR
     readonly PairedPoll? pair;
     readonly bool shortReads;
@@ -232,7 +232,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         config = options ?? new();
         Options.Validate(config);
         if (config.UseIoUring || config.UseIocp || config.UseRio)
-            completions = new(config.MaxConnections, config.IocpZeroByteReads);
+            completions = new(config.MaxConnections, config.IocpZeroByteReads, externalWrites: config.UseRio);
 #if RILL_POLL_PAIR
         string? trial = config.PollTrial ?? Environment.GetEnvironmentVariable("RILL_POLL_TRIAL");
         if (trial != null)
@@ -267,8 +267,11 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         {
             // The acceptor is the only listener owner. Level readiness
             // survives a retryable accept error without an EPOLL_CTL_MOD.
-            listenerPoll = Poller.Create(EpollMode.Level);
-            listenerPoll.Arm(listener, false, true);
+            if (!config.UseRio)
+            {
+                listenerPoll = Poller.Create(EpollMode.Level);
+                listenerPoll.Arm(listener, false, true);
+            }
 #if RILL_POLL_PAIR
             if (trial?.StartsWith("pair-", StringComparison.Ordinal) == true)
                 pair = new(config.MaxConnections, config.BalancedPoll, config.PreciseTimers, shortReads);
@@ -325,7 +328,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
             using var registered = config.UseRio ? new RioAccept(listener, () => stopping) : null;
             while (!stopping)
             {
-                if (registered == null && listenerPoll.Wait(events, IdleWaitUs, scratch) == 0) continue;
+                if (listenerPoll != null && listenerPoll.Wait(events, IdleWaitUs, scratch) == 0) continue;
                 while (!stopping)
                 {
                     nint fd = registered == null ? Native.Accept(listener) : registered.Next();
@@ -355,7 +358,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
                     if (Protocols || completions != null) home.Admit(key);
                     else home.Poll.Arm(fd, false, true, live.At(key).Tag(key));
                 }
-                if (!listenerPoll.Persistent) listenerPoll.Arm(listener, false, false);
+                if (listenerPoll is { Persistent: false }) listenerPoll.Arm(listener, false, false);
             }
         }
         catch (Exception ex) { Fail(ex); }
@@ -392,10 +395,14 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
             if (c.TimerHead != 0) home.Timers.CancelAll(ref c.TimerHead);
             if (c.Armed && !home.Poll.Persistent) home.Poll.Disarm(c.Fd, c.WatchingWrite);
         }
+        // RIO cancels outstanding operations by closing the socket. Never
+        // hand a potentially recycled SOCKET to OnClose after cancellation.
+        var rio = shards[c.Home].Completion as RioPoll;
+        if (rio != null && rio.WasClosed(key)) c.Fd = -1;
         var context = new ConnectionContext(ref c, key, shards[c.Home].Timers, config.MaxResponseBytes);
         try { TProtocol.OnClose(ref context, ref entry.ProtocolState); }
         catch (Exception ex) { RecordFault(FaultSource.Close, ex, c.Tag(key)); }
-        if (shards[c.Home].Completion is RioPoll rio) rio.Detach(key, c.Fd, stopping);
+        if (rio != null) rio.Detach(key, c.Fd, stopping);
         else Native.Close(c.Fd);
         c.Release();
         if ((Protocols || completions != null) && config.Policy == Scheduling.Steal) shards[c.Home].RemoveOwned(key);
@@ -410,7 +417,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         RequestStop();
         listenerThread.Join();
         foreach (var shard in shards) shard.Thread.Join();
-        listenerPoll.Dispose();
+        listenerPoll?.Dispose();
         Native.Close(listener);
         try
         {

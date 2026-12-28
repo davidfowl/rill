@@ -8,7 +8,7 @@ internal enum CompletionKind : byte { Receive, Send, PollWrite, PollRead }
 // One page per 64 global slots, allocated on first use. Read and write
 // pages are independent. Idle connections ordinarily need only a read.
 // A thief submits to the home port using the same slot and same address.
-internal sealed class CompletionPool(int capacity, bool zeroByteReads = false) : IDisposable
+internal sealed class CompletionPool(int capacity, bool zeroByteReads = false, bool externalWrites = false) : IDisposable
 {
     const int PageShift = 6, PageSize = 1 << PageShift;
     internal const int InlineBytes = 64;
@@ -78,7 +78,7 @@ internal sealed class CompletionPool(int capacity, bool zeroByteReads = false) :
     {
         var pages = write ? writes : reads;
         int index = (id - 1) >> PageShift, slot = (id - 1) & (PageSize - 1);
-        var page = Volatile.Read(ref pages[index]) ?? Get(pages, index, !write && zeroByteReads ? 0 : InlineBytes);
+        var page = Volatile.Read(ref pages[index]) ?? Get(pages, index, (write ? externalWrites : zeroByteReads) ? 0 : InlineBytes);
         return page.At(slot, out data);
     }
 
@@ -125,6 +125,11 @@ internal abstract class CompletionPoller(CompletionPool pool, bool postOnly = fa
         ref var op = ref slot.Header;
         if (Volatile.Read(ref op.State) != Idle) return;
         op.Kind = c.Pending.IsFile ? CompletionKind.PollWrite : CompletionKind.Send;
+        if (this is RioPoll rio)
+        {
+            op.Length = rio.Stage(c.Pending.Span);
+            return;
+        }
         op.Length = c.Pending.IsFile ? 0 : Math.Min(c.Pending.Length, CompletionPool.InlineBytes);
         if (op.Length > 0) c.Pending.Span[..op.Length].CopyTo(slot.Data);
     }

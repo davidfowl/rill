@@ -80,7 +80,7 @@ static partial class WindowsRioLab
             catch { Dispose(); throw; }
         }
 
-        Span<byte> Frame(int slot) => queue == null ? buffers.AsSpan(slot * FrameSize, FrameSize) : ranges[slot].Data;
+        Span<byte> Frame(int slot) => queue == null ? buffers.AsSpan(slot * FrameSize, FrameSize) : ranges[slot].Data[..FrameSize];
 
         void SubmitPart(int slot)
         {
@@ -200,6 +200,7 @@ static partial class WindowsRioLab
     // after all echo writes retire and every socket is waiting for input.
     internal static void Serve(string engine, int batch, int capacity)
     {
+        Lab.ServerRuntime.Verify("rio-serve");
         if (engine is not ("iocp" or "posted" or "rio")) throw new ArgumentException(nameof(engine));
         using var server = new Server<Echo, State>(new()
         {
@@ -234,7 +235,9 @@ static partial class WindowsRioLab
                 rio?.Batches ?? iocp!.Batches, rio?.Queue.Waits ?? server.Stats.Polls,
                 rio?.Queue.Notifications ?? 0, rio?.Queue.RegisteredBytes ?? 0, server.Stats.Turns));
         }
-        if (server.Failure != null || server.Stats.Faults != 0) throw new IOException("Server fault", server.Failure);
+        server.Dispose();
+        if (server.Failure != null || server.Stats is not { Active: 0, Faults: 0 } || poll.Outstanding != 0)
+            throw new IOException($"Server shutdown {server.Stats}, outstanding {poll.Outstanding}", server.Failure);
     }
 
     sealed class Host : IDisposable
@@ -249,6 +252,7 @@ static partial class WindowsRioLab
                 RedirectStandardInput = true, RedirectStandardOutput = true
             };
             start.Environment["DOTNET_gcServer"] = "1";
+            start.Environment["RILL_EXPECT_GC"] = "server";
             child = Process.Start(start)!;
             try { Port = int.Parse(Read()); }
             catch { Dispose(); throw; }

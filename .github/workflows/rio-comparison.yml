@@ -45,13 +45,37 @@ jobs:
       - name: Compare post-only IOCP, ordinary IOCP and RIO with both client drivers
         run: dotnet $env:APP rio-batch > records/echo.csv
       - name: Measure idle process and registration costs, then close with receives pending
-        run: dotnet $env:APP rio-idle ${{ matrix.idle }} > records/idle.csv
+        run: |
+          $first = '${{ matrix.idle }}'
+          $second = if ($first -eq 'rio') { 'iocp' } else { 'rio' }
+          foreach ($backend in $first,$second) {
+            dotnet $env:APP rio-idle $backend > "records/idle-$backend.csv"
+            if ($LASTEXITCODE) { throw "Idle shutdown failed for $backend" }
+          }
       - name: Run HTTP, Redis and WebSocket checks through RIO
         run: node tests/interop.mjs
         env:
           RILL_RIO: 1
           RILL_API: inline-timed
           RILL_TIMERS: HierarchicalWheel
+      - name: Alternate the two servers with identical application clients
+        env:
+          RILL_API: inline-timed
+          RILL_TIMERS: HierarchicalWheel
+          RILL_GC: server
+          RILL_GC_REPORT: 1
+        run: |
+          $first = '${{ matrix.idle }}'
+          $second = if ($first -eq 'rio') { 'iocp' } else { 'rio' }
+          foreach ($pair in 1..4) {
+            foreach ($backend in $first,$second) {
+              $env:RILL_RIO = [int]($backend -eq 'rio')
+              $env:RILL_IOCP = [int]($backend -eq 'iocp')
+              dotnet $env:APP bench 1 3 4 2 all Balanced > "records/app-$pair-$backend.csv"
+              if ($LASTEXITCODE) { throw "Application trial failed for $backend" }
+            }
+            $first,$second = $second,$first
+          }
       - name: Preserve measurements
         if: always()
         run: |

@@ -21,6 +21,12 @@ internal static class CompletionTests
             throw new Exception("Conflicting backends accepted");
         }
         catch (ArgumentException) { }
+        foreach (var invalid in new[] { new Options { UseRio = true, Policy = Scheduling.Steal },
+            new Options { UseRio = true, UseIocp = true }, new Options { UseRio = true, UseIoUring = true } })
+        {
+            try { Options.Validate(invalid); throw new Exception("Invalid RIO ownership accepted"); }
+            catch (ArgumentException) { }
+        }
         bool windows = OperatingSystem.IsWindows();
         if (windows && RuntimeInformation.ProcessArchitecture == Architecture.X64)
         {
@@ -384,6 +390,8 @@ internal static class CompletionTests
         server.Dispose();
         Tests.Closed(idle);
         Check(server.Failure == null && server.Stats is { Faults: 0, Active: 0 } &&
-            report is { Opened: 4, Timers: 2, Writes: 1, Closed: 4 }, "Completion lifetime mismatch");
+            report is { Opened: 4, Timers: 2, Writes: 1, Closed: 4 },
+            $"Completion lifetime mismatch. {server.Stats}, opened={report.Opened} timers={report.Timers} " +
+            $"writes={report.Writes} closed={report.Closed} failure={server.Failure}");
     }
 }

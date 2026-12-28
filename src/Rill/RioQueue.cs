@@ -143,9 +143,9 @@ internal sealed class RioQueue : IDisposable
         }
     }
 
-    internal readonly record struct Slice(Page Page, int Offset)
+    internal readonly record struct Slice(Page Page, int Offset, int Capacity)
     {
-        internal Span<byte> Data => Page.Bytes.AsSpan(Page.Start + Offset, CompletionPool.InlineBytes);
+        internal Span<byte> Data => Page.Bytes.AsSpan(Page.Start + Offset, Capacity);
     }
 
     internal Slice Rent(bool write)
@@ -157,15 +157,15 @@ internal sealed class RioQueue : IDisposable
         pages.Add(page);
         if (!write)
             for (int offset = CompletionPool.InlineBytes; offset < Environment.SystemPageSize; offset += CompletionPool.InlineBytes)
-                reads.Push(new(page, offset));
-        return new(page, 0);
+                reads.Push(new(page, offset, CompletionPool.InlineBytes));
+        return new(page, 0, write ? Environment.SystemPageSize : CompletionPool.InlineBytes);
     }
 
     internal void Return(bool write, Slice slice) => (write ? sends : reads).Push(slice);
 
     internal int Post(nint rq, bool write, Slice slice, int offset, int length, ulong request)
     {
-        if (length <= 0 || (uint)offset > CompletionPool.InlineBytes || length > CompletionPool.InlineBytes - offset)
+        if (length <= 0 || (uint)offset > slice.Capacity || length > slice.Capacity - offset)
             throw new ArgumentOutOfRangeException(nameof(length));
         var range = new Buffer { Id = slice.Page.Id, Offset = (uint)(slice.Offset + offset), Length = (uint)length };
         if ((write ? send : receive)(rq, range, 1, 0, request) != 0) return 0;

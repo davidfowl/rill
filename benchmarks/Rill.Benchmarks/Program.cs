@@ -119,6 +119,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
     server.Dispose();
     CallTiming.Report("server");
 #endif
+    server.Dispose();
     if (server.Failure is { } failure) throw failure;
     return;
 }

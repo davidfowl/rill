@@ -42,7 +42,8 @@ static class ThreadCensus
         var owners = new Dictionary<string, int>();
         var peers = new List<Peer>(Capacity);
         string backend = OperatingSystem.IsWindows()
-            ? Environment.GetEnvironmentVariable("RILL_IOCP_ZERO") == "1" ? "iocp-zero" :
+            ? Environment.GetEnvironmentVariable("RILL_RIO") == "1" ? "rio" :
+                Environment.GetEnvironmentVariable("RILL_IOCP_ZERO") == "1" ? "iocp-zero" :
                 Environment.GetEnvironmentVariable("RILL_IOCP") == "1" ? "iocp" : "wsapoll"
             : Environment.GetEnvironmentVariable("RILL_RING") == "1" ? "io_uring" : "epoll";
         bool collect = Environment.GetEnvironmentVariable("RILL_CENSUS_GC") == "1";
