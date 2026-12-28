@@ -50,7 +50,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Check scheduler and TX lifetime models with negative controls
+      - name: Check scheduler, buffer and WebSocket client models with negative controls
         run: |
           export TLA_JAR="$RUNNER_TEMP/tla2tools.jar"
           curl --fail --location --retry 3 --output "$TLA_JAR" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
@@ -80,6 +80,8 @@ jobs:
           bash -n scripts/repeat-dequeue.sh
           bash -n scripts/compare-rates.sh
           bash -n scripts/compare-websockets.sh
+          bash -n scripts/compare-poll-batches.sh
+          bash -n scripts/compare-verification.sh
           bash -n scripts/autobahn.sh
           node --check scripts/autobahn-report.mjs
           node --check scripts/dequeue-codegen.mjs
@@ -165,6 +167,11 @@ jobs:
           DOTNET_gcServer=1 RILL_API=inline-timed dotnet "$app" allocations 1 > artifacts/allocations.csv
           cat artifacts/allocations.csv
           awk -F, 'NF != 12 || $9 != 0 || $10 != 0 { exit 1 } END { if (NR != 3) exit 1 }' artifacts/allocations.csv
+      - name: Check empty, partial and full epoll output ranges
+        run: |
+          dotnet build benchmarks/Rill.Benchmarks -c Release -p:PollBatchProbe=true --artifacts-path "$PWD/artifacts/poll-batch"
+          dotnet artifacts/poll-batch/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll > artifacts/batches.csv
+          awk -F, 'NF!=12 {exit 1} END {if(NR!=11) exit 1}' artifacts/batches.csv
       - name: Check paced WebSocket deadlines, FIFO reads and independent hosts
         run: |
           node tests/pacing.mjs

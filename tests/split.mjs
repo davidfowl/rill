@@ -36,5 +36,5 @@ for(const [window,group] of [[1,1],[1023,13]]){
   assert.ok(v.dispatch_miss_500us<=miss && miss<=v.scheduled_miss_500us)
   assert.ok(peak>=group && peak<=window && waits<=n && total>=max && max>=0)
   assert.ok(wcpu>0 && rcpu>0 && write>0 && longest>=p99 && p99>=0)
-  console.log('Verified '+n+' updates with '+window+' credits and publication groups of '+group)
+  console.log('Verified '+n+' updates with a window of '+window+' and publication groups of '+group)
 }

@@ -68,3 +68,20 @@ if java -XX:+UseParallelGC -Xmx768m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup 
 fi
 grep -F 'Invariant InputSafety is violated' "$out/negative/retain.log"
 echo "Negative control detected a worker retaining a published array"
+
+# The client must release credit only after checking the peer's state,
+# and publish even a short final group. Test both broken versions.
+java -XX:+UseParallelGC -Xmx512m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup \
+  -metadir "$out/SplitSender" -config model/SplitSender.cfg model/SplitSender.tla | tee "$out/SplitSender.log"
+for bug in EarlyRelease LoseTail; do
+  sed "s/$bug = FALSE/$bug = TRUE/" model/SplitSender.cfg > "$out/negative/$bug.cfg"
+  if java -XX:+UseParallelGC -Xmx512m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup \
+      -metadir "$out/negative/$bug" -config "$out/negative/$bug.cfg" model/SplitSender.tla \
+      > "$out/negative/$bug.log" 2>&1; then
+    echo "Split sender passed unexpectedly with $bug" >&2
+    exit 1
+  fi
+done
+grep -F 'Invariant LiveSlots is violated' "$out/negative/EarlyRelease.log"
+grep -F 'Deadlock reached' "$out/negative/LoseTail.log"
+echo "Negative controls detected early credit release and an unpublished tail"
