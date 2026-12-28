@@ -1,9 +1,6 @@
 name: Windows I/O probes
 on:
   workflow_dispatch:
-  push:
-    branches: [perf/iocp-reads]
-    paths: [benchmarks/Rill.Benchmarks/WindowsRioLab.cs, .github/workflows/windows-io.yml]
 
 permissions:
   contents: read

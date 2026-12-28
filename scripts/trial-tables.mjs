@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 
 export const lines = (dir,file) => readFileSync(join(dir,file),'utf8').trim().split(/\r?\n/)
-const tags = new Set(['profile','index','mode','engine','runtime','masks','ordering','completions','pacing','side','layout','work'])
+const tags = new Set(['profile','index','mode','engine','runtime','masks','ordering','completions','pacing','side','layout','work','policy'])
 export function read(dir,file) {
   const [header,...data]=lines(dir,file+'.csv')
   const names=header.split(',')

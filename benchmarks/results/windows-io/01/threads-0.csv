@@ -1,0 +1,6 @@
+engine,workers,mode,active,verified,process_threads,rill_threads,rss_bytes,process_ms,accept_ms,workers_ms,heap_bytes,gen0
+iocp,2,start,0,0,15,3,32690176,93.75,0,15.625,414088,3
+iocp,2,idle,1024,0,15,3,35565568,187.5,31.25,78.125,713680,5
+iocp,2,idle,4096,0,15,3,42979328,578.125,93.75,234.375,1566136,7
+iocp,2,updated,4096,131072,15,3,43200512,1609.375,93.75,1250,1574360,7
+iocp,2,closed,0,0,15,3,43016192,1656.25,93.75,1296.875,1598000,7

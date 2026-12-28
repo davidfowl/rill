@@ -147,6 +147,7 @@ jobs:
           bash -n scripts/compare-event-order.sh
           bash -n scripts/compare-dispatch-replay.sh
           bash -n scripts/blind-baseline.sh
+          node scripts/windows-io-report.mjs
           node scripts/repeatability.mjs benchmarks/results/net11/arm64
           bash -n scripts/compare-span-calls.sh
           node scripts/span-calls-report.mjs benchmarks/results/span-interop/local
@@ -181,6 +182,8 @@ jobs:
           node scripts/jit-allocations-report.mjs benchmarks/results/jit-probes/local
           for host in x64 arm64; do
             node scripts/blind-baseline-report.mjs "benchmarks/results/blind/$host"
+            node scripts/blind-baseline-report.mjs "benchmarks/results/refill/$host"
+            node scripts/refill-report.mjs "benchmarks/results/refill/$host"
             node scripts/receive-report.mjs "benchmarks/results/poll-constants/$host"
             node scripts/event-order-report.mjs "benchmarks/results/event-order/$host"
             node scripts/event-order-report.mjs "benchmarks/results/span-interop/$host"

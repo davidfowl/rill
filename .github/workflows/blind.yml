@@ -1,9 +1,6 @@
 name: Blinded WebSocket A/A
 
 on:
-  push:
-    branches: [perf/iocp-reads]
-    paths: [scripts/refill-report.mjs]
   workflow_dispatch:
     inputs:
       current:
@@ -42,7 +39,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y nettle-dev
       - name: Run eight blinded pairs
-        run: bash scripts/blind-baseline.sh ${{ (github.event_name == 'push' || inputs.current) && '--current' || '' }}
+        run: bash scripts/blind-baseline.sh ${{ inputs.current && '--current' || '' }}
       - name: Check identical-binary variation
         if: inputs.require_repeatable
         run: node scripts/blind-baseline-report.mjs artifacts/${{ inputs.current && 'blind-current' || 'blind' }} --require-repeatable
@@ -50,8 +47,7 @@ jobs:
         if: always()
         run: |
           cd artifacts
-          for file in blind*/*; do
-            [[ $file == blind/* || $file == blind-current/* ]] || continue
+          for file in blind/* blind-current/*; do
             if [[ -s $file ]]; then
               echo "BEGIN $file"
               cat "$file"

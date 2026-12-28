@@ -92,6 +92,15 @@ public sealed record Options
 public readonly record struct Statistics(long Accepted, long Rejected, int Active, long Faults,
     long Turns, long Polls, long Arms, long Steals, long WouldBlock, long ReadBytes, long WrittenBytes);
 
+/// <summary>Approximate sample of one event loop. Runnable excludes the current
+/// callback and new admissions. OutstandingIo counts submitted operations still
+/// awaiting a completion packet, or null on readiness backends. NextTimerTimestamp
+/// is the next wake in Stopwatch ticks, or long.MaxValue when none is scheduled.
+/// Other fields are cumulative. The fields can change between reads.</summary>
+public readonly record struct WorkerStatistics(int Runnable, int? OutstandingIo, long NextTimerTimestamp,
+    long Turns, long Polls, long Events, long Repeats, long Arms, long Steals,
+    long WouldBlock, long ReadBytes, long WrittenBytes);
+
 /// <summary>IPv4 TCP server. Dispose from a control thread to stop and close all sessions.</summary>
 public sealed partial class Server<TProtocol, TState> : IDisposable, IServerControl
     where TProtocol : struct, IProtocol<TState>
@@ -121,12 +130,45 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
     Exception? fatal;
     public Exception? Failure => Volatile.Read(ref fatal);
     public int Port { get; }
-    (long Events, long Repeats) IServerControl.Readiness =>
-        (shards.Sum(s => s.Events), shards.Sum(s => s.Repeats));
-    public Statistics Stats => new(Interlocked.Read(ref accepted), Interlocked.Read(ref rejected),
-        live.Count, Interlocked.Read(ref faults), shards.Sum(s => s.Turns), shards.Sum(s => s.Polls),
-        shards.Sum(s => s.Arms), shards.Sum(s => s.Steals), shards.Sum(s => s.Blocks),
-        shards.Sum(s => s.ReadBytes), shards.Sum(s => s.WrittenBytes));
+    public int WorkerCount => shards.Count;
+
+    /// <summary>Sample an event loop without posting work or waiting for a callback.</summary>
+    public WorkerStatistics GetWorkerStatistics(int worker) => shards[worker].Sample();
+
+    (long Events, long Repeats) IServerControl.Readiness
+    {
+        get
+        {
+            long events = 0, repeats = 0;
+            foreach (var shard in shards)
+            {
+                events += Volatile.Read(ref shard.Events);
+                repeats += Volatile.Read(ref shard.Repeats);
+            }
+            return (events, repeats);
+        }
+    }
+
+    public Statistics Stats
+    {
+        get
+        {
+            // Keep monitoring independent of LINQ enumerator boxing and JIT tier.
+            long turns = 0, polls = 0, arms = 0, steals = 0, blocks = 0, read = 0, written = 0;
+            foreach (var shard in shards)
+            {
+                turns += Volatile.Read(ref shard.Turns);
+                polls += Volatile.Read(ref shard.Polls);
+                arms += Volatile.Read(ref shard.Arms);
+                steals += Volatile.Read(ref shard.Steals);
+                blocks += Volatile.Read(ref shard.Blocks);
+                read += Volatile.Read(ref shard.ReadBytes);
+                written += Volatile.Read(ref shard.WrittenBytes);
+            }
+            return new(Interlocked.Read(ref accepted), Interlocked.Read(ref rejected), live.Count,
+                Interlocked.Read(ref faults), turns, polls, arms, steals, blocks, read, written);
+        }
+    }
 
     /// <summary>Start the listener. Optional state creation runs on the acceptor
     /// once per admission. The worker passes that state by reference to callbacks.</summary>

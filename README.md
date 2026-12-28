@@ -17,7 +17,7 @@ Rill lets you choose how long a busy connection keeps a worker. During a **turn*
 - **Backpressure.** Set connection, input and response limits. Each connection has one pending write. Short sends retain their place and suppress further reads until the write drains.
 - **[Timers](docs/protocol.md#timers-and-cancellation).** Schedule a callback on a chosen worker or give a connection a deadline. Connection timers run in the same serialized turns as reads and writes. Closing the connection cancels its deadlines.
 
-[Follow a connection through the scheduler](docs/architecture.md) or [inspect the worker loop](src/Rill/Scheduler.cs).
+[Follow a connection through the scheduler](docs/architecture.md), [sample individual workers](docs/architecture.md#inspect-a-running-server) or [inspect the worker loop](src/Rill/Scheduler.cs).
 
 ## Try it
 

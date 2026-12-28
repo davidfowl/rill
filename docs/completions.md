@@ -56,7 +56,7 @@ flowchart LR
     P[Admission or earlier deadline] -->|wake| K
 ```
 
-* **Read.** A worker posts a receive for up to 64 bytes when it needs more input. A completion carries the actual count. The next turn copies that many bytes into connection input and preserves any part that does not fit yet. The same turn can drain additional data with nonblocking reads under the normal byte and frame budgets.
+* **Read.** By default a worker posts a receive for up to 64 bytes when it needs more input. A completion carries the actual count. The next turn copies that many bytes into connection input and preserves any part that does not fit yet. The same turn can drain additional data with nonblocking reads under the normal byte and frame budgets.
 * **Write.** Try the ordinary nonblocking send first. When a write must wait, copy up to 64 bytes into a separate cell and submit it. Only completed bytes advance the pending range. Linux file-backed shared writes wait for `POLLOUT` and resume `sendfile`. The output borrow still lasts until `OnWritable` or `OnClose`.
 * **Timers.** An expiry can run while a receive is parked. A timer can send a heartbeat without canceling that receive. A completed read can wait behind output or paused reads. A thief publishes back to the home queue, and the home worker alone dequeues native packets.
 * **Close.** Abort discards application output. A submitted operation can still complete successfully. Retirement waits for both original targets before recycling the connection. During server shutdown, all issuing threads join first. After closing sockets, the server drains the remaining targets before releasing pins.
@@ -66,6 +66,30 @@ flowchart LR
 The [Windows backend](../src/Rill/IocpPoll.cs) associates each socket once. Overlapped `WSARecv` and `WSASend` owe a packet even after immediate success. An immediate non-pending failure gets a synthetic failure packet. The owner checks individual status in each bounded `GetQueuedCompletionStatusEx` batch. `CancelIoEx` is reserved for final close. Control packets use a separate completion key.
 
 The [Linux backend](../src/Rill/UringPoll.cs) submits single-shot `RECV` and `SEND` requests. The producer lock covers publication and enter, including submissions from stolen turns. It currently enters once per request. A poll on the ring descriptor waits for completions with a deadline, and an eventfd poll wakes the owner. Cancellation acknowledgments and wakeups have reserved IDs. A successful `ASYNC_CANCEL` acknowledgment cannot retire the target's buffer.
+
+## How much does a zero-byte IOCP receive save?
+
+The [Windows comparison](https://github.com/davidfowl/rill/actions/runs/52283219419) ran both modes on each of two EPYC 9V45 guests, reversing the order on the second. Both used the same [build](https://github.com/davidfowl/rill/commit/35be13eff7127b45b136f78ae864852a37882579) and two workers. See the [checked report](../benchmarks/results/windows-io/summary.md) for memory, CPU, allocations and all three workloads.
+
+With `RILL_IOCP_ZERO=1` in the benchmark host, the [Windows backend](../src/Rill/IocpPoll.cs) submits an overlapped WSARecv with one empty buffer. A successful completion schedules a nonblocking recv into the connection's normal input buffer. That recv can return bytes, EOF, would-block or an error. A notification alone never closes the stream. Cancellation and the lifetime of the operation token are unchanged.
+
+The [page layout](../src/Rill/CompletionPoller.cs) omits the 64-byte payload on these receive slots. Writes retain their payload. The 72-byte header on Windows x64 includes OVERLAPPED, identity and transfer state. At 4,096 parked receives this removes exactly 256 KiB of slot storage. The measured managed heap after collection was 256.0 and 257.1 KiB smaller. RSS was 0.64 and 1.59 MiB lower. RSS includes runtime and resident page effects, so the full difference cannot be attributed to the buffers. Kernel memory was outside the measurement.
+
+| One run of each mode per host | 64-byte receive | Zero-byte notification |
+|---|---:|---:|
+| Redis M GET/s | 1.03 / 1.21 | 1.81 / 2.04 |
+| HTTP Gbit/s | 85.11 / 95.89 | 86.74 / 96.20 |
+| Server CPU µs/update over 4,096 WebSockets | 7.87 / 8.46 | 10.13 / 7.51 |
+
+One GET pipeline sends 352 bytes, so the first 64 bytes alone cannot cover the pipeline. A 22-byte masked WebSocket update can fit entirely in a staged receive. These sizes suggest why the tradeoff can differ. The Windows trials did not count recv calls or establish repeatability. The default stays at 64 bytes. The zero-byte control is internal to the experiments.
+
+## How does RIO compare?
+
+The [client comparison](../benchmarks/Rill.Benchmarks/WindowsRioLab.cs) uses the same Rill one-worker IOCP echo server for both clients. One client posts overlapped WSASend and WSARecv. The other uses RIOSend and RIOReceive on a registered page, requests IOCP notification and dequeues the RIO result. Both serialize send and receive, validate every byte and use one socket. Each run warms 4,096 frames and measures 65,536 64-byte echoes.
+
+RIO finished sooner in six of eight pairs. On the [first runner](../benchmarks/results/windows-io/01/echo.csv) the median was 58,355 echoes/s versus 54,573 with ordinary overlapped I/O. On the [second](../benchmarks/results/windows-io/10/echo.csv) it was 61,696 versus 60,540. Client thread CPU and p99 were mixed. The 4 KiB registration is for a single serial client. A server with many outstanding sends would need a different buffer plan. These results cannot rank server backends or estimate RIO memory at 4,096 connections.
+
+Run the [manual Windows workflow](../.github/workflows/windows-io.yml) to repeat both experiments. For the client-only test, run `dotnet benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll rio-compare` on Windows x64. The shorter `rio` command checks correctness.
 
 ## What was checked
 

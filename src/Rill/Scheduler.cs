@@ -68,6 +68,11 @@ public sealed partial class Server<TProtocol, TState>
         readonly ConcurrentQueue<int>? admissions;
         int count;
 
+        internal WorkerStatistics Sample() => new(Volatile.Read(ref count), Completion?.Outstanding, Timers.Next,
+            Volatile.Read(ref Turns), Volatile.Read(ref Polls), Volatile.Read(ref Events), Volatile.Read(ref Repeats),
+            Volatile.Read(ref Arms), Volatile.Read(ref Steals), Volatile.Read(ref Blocks),
+            Volatile.Read(ref ReadBytes), Volatile.Read(ref WrittenBytes));
+
         internal Shard(Server<TProtocol, TState> server, int index)
         {
             this.server = server;

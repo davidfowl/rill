@@ -152,7 +152,18 @@ static class TimerTests
     {
         using var signal = new ManualResetEventSlim();
         using var server = new Server(() => new CacheSession(), new() { Workers = 2, ConnectionTimers = index });
-        var old = server.ScheduleAt(GetTimestamp() + 60 * Frequency, () => throw new Exception("cancelled"), 1);
+        long due = GetTimestamp() + 60 * Frequency;
+        var old = server.ScheduleAt(due, () => throw new Exception("cancelled"), 1);
+        Require(server.WorkerCount == 2 && server.GetWorkerStatistics(0) is
+            { OutstandingIo: null, Runnable: 0, NextTimerTimestamp: long.MaxValue } &&
+            server.GetWorkerStatistics(1).NextTimerTimestamp == due, "Per-worker timer visibility");
+        _ = server.Stats;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long reads = 0;
+        for (int i = 0; i < 1024; i++)
+            reads += server.Stats.ReadBytes + server.GetWorkerStatistics(i & 1).ReadBytes;
+        Require(GC.GetAllocatedBytesForCurrentThread() == before && reads == 0, "Worker monitoring allocated");
+        Require(server.GetWorkerStatistics(1).NextTimerTimestamp == due, "Monitoring disturbed an idle deadline");
         Thread.Sleep(10); // let worker enter the poll wait
         long target = GetTimestamp() + Frequency / 200;
         long fired = 0;

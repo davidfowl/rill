@@ -107,6 +107,7 @@ internal abstract class CompletionPoller(CompletionPool pool) : Poller
     protected const int Retry = -2;
     internal const int Waiting = -4, Failed = -3;
     int outstanding;
+    internal int Outstanding => Volatile.Read(ref outstanding);
 
     protected abstract void Submit(nint fd, bool first, ulong token, CompletionKind kind, nint address, int length);
     protected abstract void Cancel(nint fd, ulong token, nint address);

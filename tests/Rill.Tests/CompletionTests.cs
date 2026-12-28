@@ -131,11 +131,19 @@ internal static class CompletionTests
         try
         {
             for (int i = 0; i < Count; i++) peers.Add(new Peer(server.Port));
-            Wait(() => server.Stats.Arms >= Count, "Failed to post all idle receives");
+            Wait(() => server.GetWorkerStatistics(0).OutstandingIo == Count, "Failed to post all idle receives");
             GC.Collect(2, GCCollectionMode.Forced, true, true);
             foreach (var peer in peers) peer.Send([1]);
             Wait(() => server.Stats.ReadBytes == Count && server.Stats.Arms >= Count * 2, "Lost receive on wraparound");
+            // A zero-byte notification can mean data or FIN. The next
+            // nonempty recv must distinguish them and retire exactly one.
+            Native.Check(Native.shutdown(peers[0].Fd, 1));
+            Tests.Closed(peers[0]);
+            Wait(() => server.Stats.Active == Count - 1 && server.GetWorkerStatistics(0).OutstandingIo == Count - 1,
+                "FIN did not retire one parked receive");
             server.Dispose();
+            Check(server.GetWorkerStatistics(0) is { OutstandingIo: 0, ReadBytes: Count },
+                "Worker counters missed a completion or a final drain");
             Check(server.Failure == null && server.Stats.Active == 0, "Failed to drain a full cancellation burst");
         }
         finally

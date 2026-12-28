@@ -46,3 +46,27 @@ The [first control](https://github.com/davidfowl/rill/actions/runs/52276487484) 
 Both calibrations failed. The N2 was overloaded. Almost every update missed the deadline, so the small spread in its late fraction says little about latency stability. On x64 the cutoff rate barely moved even when scheduled p99 varied widely.
 
 The manual [control workflow](../.github/workflows/blind.yml) now fails on any out-of-budget pair by default and saves the complete measurements either way. For a candidate, first run this control at the same placement, load and build settings on the intended host. Check that the baseline sustains the offered rate. Fix an unstable test before ranking changes. Then interleave baseline and candidate in fresh randomized pairs, keep the labels hidden through scoring and confirm on a second rotation. A stable control alone cannot establish a win.
+
+## Calibrate a new revision
+
+Choose `current` in the workflow, or use these commands in a clean checkout. The driver archives committed HEAD and keeps the original 315K/s offer, CPU layout, four-second warm-up and four-second measurement. The strict check now also requires at least 99% of offered updates to be verified by cutoff in every trial. This delivery floor is a calibration rule. It prevents a consistently overloaded baseline from qualifying.
+
+```sh
+bash scripts/blind-baseline.sh --current
+node scripts/blind-baseline-report.mjs artifacts/blind-current --require-repeatable
+```
+
+The [fresh control](https://github.com/davidfowl/rill/actions/runs/52283645188) tested [a4b140d](https://github.com/davidfowl/rill/commit/a4b140d612d70d8b5bdc16ace3488c2e99b115fe). Both runners failed. On the Neoverse V3, runs 3 and 4 each verified 314,992.25 updates/s and reported 4.516 µs of server CPU per update. Scheduled p99 was 2,096 versus 1,212 µs. The original screenshot and this run share a CPU model, not a build or a reserved machine.
+
+| Host | Pairs within variation limits | Trials above delivery floor | Median verified/s | Server µs/update | Scheduled p99 µs |
+|---|---:|---:|---:|---:|---:|
+| [Neoverse V3](../benchmarks/results/refill/arm64/summary.md) | 1/8 | 16/16 | 314,992.25 | 4.54 | 1,780.5 |
+| [EPYC 9V45](../benchmarks/results/refill/x64/summary.md) | 3/8 | 0/16 | 195,249.25 | 8.12 | 2,386,100 |
+
+### Was the next update already late when the previous group finished?
+
+After hashing the control results and revealing the key, the script builds a separate client with `RILL_REFILL_TRACE`. The server executable stays fixed. Each sender verifies in FIFO order and empties its window before claiming more work. For each missed deadline, the [probe](../benchmarks/Rill.Benchmarks/RefillTrace.cs) finds the first timestamp at least 500 µs past that update's intended arrival. It uses the start and finish of the previous group on that sender, the first active send of this group, the update's own dispatch and its verification. Each miss enters one category. A [second check](../scripts/refill-report.mjs) reconciles both lanes with the independent dispatch and scheduled histograms.
+
+In three [V3 diagnostic runs](../benchmarks/results/refill/arm64/refills.md) at 315K/s, **199,546 of 215,112 misses (92.8%)** were late by the previous group's final verification. Of those, 183,413 were late by its first dispatch. At 150K/s, the three scheduled p99s were 187, 192 and 192 µs. On the [EPYC](../benchmarks/results/refill/x64/refills.md), group wall time occupied over 99.9% of both lanes at 315K/s, including waits. Even the 150K/s control missed 500 µs p99.
+
+Waiting for an older response, a sender being descheduled and a slow send can all delay later groups. The timing boundaries identify accumulated backlog without determining which side caused it. Independent client headroom at 315K/s remains unproven.

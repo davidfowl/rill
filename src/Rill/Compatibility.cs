@@ -29,6 +29,8 @@ public readonly record struct Reply(int Consumed, ReadOnlyMemory<byte> Output, b
 internal interface IServerControl : IDisposable
 {
     int Port { get; }
+    int WorkerCount { get; }
+    WorkerStatistics GetWorkerStatistics(int worker);
     Statistics Stats { get; }
     (long Events, long Repeats) Readiness { get; }
     Exception? Failure { get; }
@@ -39,6 +41,8 @@ public sealed class Server : IDisposable, IServerControl
 {
     readonly IServerControl server;
     public int Port => server.Port;
+    public int WorkerCount => server.WorkerCount;
+    public WorkerStatistics GetWorkerStatistics(int worker) => server.GetWorkerStatistics(worker);
     public Statistics Stats => server.Stats;
     (long Events, long Repeats) IServerControl.Readiness => server.Readiness;
     public Exception? Failure => server.Failure;
