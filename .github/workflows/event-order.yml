@@ -1,0 +1,58 @@
+name: Poll batch order
+
+on:
+  push:
+    branches: [perf/reply-waits]
+    paths: [.github/workflows/event-order.yml, scripts/compare-event-order.sh]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, ubuntu-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build the shared protocol and a single client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nettle-dev
+          MATCH_HANDSHAKE=nettle bash scripts/build-wire.sh
+          dotnet build benchmarks/Rill.Benchmarks -c Release -m:1 -p:UseSharedCompilation=false
+          dotnet benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll fixtures artifacts/peers
+      - name: Test both schedulers and alternate WebSocket, HTTP and Redis trials
+        run: bash scripts/compare-event-order.sh
+      - name: Preserve all measurements
+        if: always()
+        run: |
+          cd artifacts/event-order
+          for file in manifest.txt pressure.csv tasks.csv network.csv; do
+            if [[ -s $file ]]; then
+              echo "BEGIN $file"
+              cat "$file"
+              echo "END $file"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: event-order-${{ matrix.runner }}
+          path: |
+            artifacts/event-order/*.txt
+            artifacts/event-order/*.csv
+            artifacts/event-order/*.md
+          if-no-files-found: warn
