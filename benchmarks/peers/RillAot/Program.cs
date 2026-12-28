@@ -30,6 +30,7 @@ switch (args[0])
 void Serve<TProtocol, TState>() where TProtocol : struct, IProtocol<TState> where TState : struct
 {
     using var server = new Server<TProtocol, TState>(options);
+    ThreadPlacement.Workers(server.ScheduleAt, options.Workers, args[0]);
     Wait(server);
 }
 

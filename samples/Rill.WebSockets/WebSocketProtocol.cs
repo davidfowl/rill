@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Text.Unicode;
 using static System.Buffers.Binary.BinaryPrimitives;
 
@@ -14,10 +15,10 @@ internal readonly struct WebSocketProtocol : IProtocol<RealtimeState>
 
     public static void OnRead(ref ConnectionContext c, ref RealtimeState state, ReadOnlySpan<byte> input)
     {
-        var reply = state.Parse(input);
+        var reply = state.Read(input);
         if (reply.Consumed == 0) return;
         c.Consume(reply.Consumed);
-        if (!reply.Output.IsEmpty) c.Write(state.Buffer, 0, reply.Output.Length);
+        if (reply.Length != 0) c.Write(state.Buffer, 0, reply.Length);
         if (reply.Close) c.Close();
         else if (ProtocolDriver.Timed) ProtocolDriver.Reset(ref c);
     }
@@ -69,11 +70,11 @@ internal struct RealtimeState
         echo = null;
     }
 
-    Reply Upgrade(ReadOnlySpan<byte> input)
+    Result Upgrade(ReadOnlySpan<byte> input)
     {
         var prefix = input[..Math.Min(input.Length, WebSocketHandshake.Limit)];
         int end = prefix.IndexOf("\r\n\r\n"u8);
-        if (end < 0 && prefix.Length < WebSocketHandshake.Limit) return Reply.More;
+        if (end < 0 && prefix.Length < WebSocketHandshake.Limit) return default;
         endpoint = WebSocketHandshake.Parse(end < 0 ? default : prefix[..(end + 2)],
             out var key, out var deflate, out bool badVersion);
         var bytes = Output(deflate.Enabled ? 320 : Small);
@@ -81,27 +82,49 @@ internal struct RealtimeState
         {
             var error = badVersion ? WebSocketHandshake.BadVersion : WebSocketHandshake.BadRequest;
             error.CopyTo(bytes);
-            return new(input.Length, bytes.AsMemory(0, error.Length), true);
+            return new(input.Length, error.Length, true);
         }
         int written = WebSocketHandshake.Write(bytes, key, deflate);
         if (endpoint == Endpoint.Echo) echo = new(deflate.Enabled);
-        return new(end + 4, bytes.AsMemory(0, written));
+        return new(end + 4, written);
     }
 
+    // The connection already owns the output buffer. Return only the two
+    // cursor advances and the close decision. Even a large echo submits
+    // at most one 16 KiB range. Keep the conversion checked.
+    internal readonly struct Result(int consumed, int length, bool close = false)
+    {
+        internal readonly int Consumed = consumed;
+        internal readonly ushort Length = checked((ushort)length);
+        internal readonly bool Close = close;
+    }
+
+    // The compatibility benchmark and parser tests also need the bytes.
     internal Reply Parse(ReadOnlySpan<byte> input)
     {
-        if (endpoint == Endpoint.Handshake) return Upgrade(input);
-        if (echo is { Remaining: > 0 }) return Echo(input, 0);
+        var result = Read(input);
+        return new(result.Consumed, result.Length == 0 ? default : Buffer.AsMemory(0, result.Length), result.Close);
+    }
+
+    internal Result Read(ReadOnlySpan<byte> input)
+    {
         // The common state update is one complete masked binary frame.
         if (endpoint == Endpoint.Counter && !fragmented &&
-            input.Length >= 22 && input[0] == 0x82 && input[1] == 0x90)
+            input.Length >= 22 && ReadUInt16BigEndian(input) == 0x8290)
         {
             long mask = (long)ReadUInt32BigEndian(input[2..]) * 0x100000001L;
             return Update(22, ReadInt64BigEndian(input[6..]) ^ mask, ReadInt64BigEndian(input[14..]) ^ mask);
         }
+        return ReadFrame(input);
+    }
+
+    Result ReadFrame(ReadOnlySpan<byte> input)
+    {
+        if (endpoint == Endpoint.Handshake) return Upgrade(input);
+        if (echo is { Remaining: > 0 }) return Echo(input, 0);
         int error = WebSocketFrame.Read(input, echo?.Deflate == true, out var frame);
         if (error != 0) return Fail(input.Length, error);
-        if (frame.Header == 0) return Reply.More;
+        if (frame.Header == 0) return default;
         if (frame.Code >= Opcode.Close) return Control(input, frame);
         if (echo == null) return Counter(input, frame);
         error = echo.Begin(frame);
@@ -109,20 +132,20 @@ internal struct RealtimeState
         return Echo(input[frame.Header..], frame.Header);
     }
 
-    Reply Fail(int consumed, int status)
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    Result Fail(int consumed, int status)
     {
-        var bytes = Output();
-        bytes[0] = 0x88;
-        bytes[1] = 2;
-        WriteUInt16BigEndian(bytes.AsSpan(2), (ushort)status);
-        return new(consumed, bytes.AsMemory(0, 4), true);
+        var bytes = Output().AsSpan(0, 4);
+        WriteUInt16BigEndian(bytes, 0x8802);
+        WriteUInt16BigEndian(bytes[2..], (ushort)status);
+        return new(consumed, 4, true);
     }
 
-    Reply Control(ReadOnlySpan<byte> input, in WebSocketFrame frame)
+    Result Control(ReadOnlySpan<byte> input, in WebSocketFrame frame)
     {
         int end = frame.Header + frame.Length;
-        if (input.Length < end) return Reply.More;
-        if (frame.Code == Opcode.Pong) return new(end, default);
+        if (input.Length < end) return default;
+        if (frame.Code == Opcode.Pong) return new(end, 0);
         var bytes = Output();
         var data = bytes.AsSpan(2, frame.Length);
         WebSocketFrame.Decode(input[frame.Header..end], data, frame.Mask);
@@ -136,47 +159,46 @@ internal struct RealtimeState
         }
         bytes[0] = close ? (byte)0x88 : (byte)0x8a;
         bytes[1] = (byte)frame.Length;
-        return new(end, bytes.AsMemory(0, 2 + frame.Length), close);
+        return new(end, 2 + frame.Length, close);
     }
 
-    Reply Counter(ReadOnlySpan<byte> input, in WebSocketFrame frame)
+    Result Counter(ReadOnlySpan<byte> input, in WebSocketFrame frame)
     {
         if ((frame.Code == Opcode.Continue) != fragmented) return Fail(input.Length, 1002);
         if (frame.Code == Opcode.Text) return Fail(input.Length, 1003);
         if (frame.Length > 16 - collected) return Fail(input.Length, 1009);
         int end = frame.Header + frame.Length;
-        if (input.Length < end) return Reply.More;
+        if (input.Length < end) return default;
         if (frame.Final && frame.Length + collected != 16) return Fail(end, 1008);
         fragments ??= new byte[16];
         WebSocketFrame.Decode(input[frame.Header..end], fragments.AsSpan(collected), frame.Mask);
         collected += frame.Length;
         fragmented = !frame.Final;
-        if (fragmented) return new(end, default);
+        if (fragmented) return new(end, 0);
         collected = 0;
         return Update(end, ReadInt64BigEndian(fragments), ReadInt64BigEndian(fragments.AsSpan(8)));
     }
 
-    Reply Update(int consumed, long next, long delta)
+    Result Update(int consumed, long next, long delta)
     {
         long sum = unchecked(total + delta);
         if (sequence == long.MaxValue || next != sequence + 1 || ((total ^ sum) & (delta ^ sum)) < 0)
             return Fail(consumed, 1008);
         sequence = next;
         total = sum;
-        var bytes = Output();
-        bytes[0] = 0x82;
-        bytes[1] = 16;
-        WriteInt64BigEndian(bytes.AsSpan(2), sequence);
-        WriteInt64BigEndian(bytes.AsSpan(10), total);
-        return new(consumed, bytes.AsMemory(0, 18));
+        var bytes = Output().AsSpan(0, 18);
+        WriteUInt16BigEndian(bytes, 0x8210);
+        WriteInt64BigEndian(bytes[2..], sequence);
+        WriteInt64BigEndian(bytes[10..], total);
+        return new(consumed, 18);
     }
 
     // Bound the borrow to one chunk, even for a 64-bit wire length. Control
     // frames may interrupt a message between frames but never inside a frame.
-    Reply Echo(ReadOnlySpan<byte> payload, int header)
+    Result Echo(ReadOnlySpan<byte> payload, int header)
     {
         var stream = echo!;
-        if (payload.IsEmpty && stream.Remaining > 0) return new(header, default);
+        if (payload.IsEmpty && stream.Remaining > 0) return new(header, 0);
         int limit = stream.Compressed ? WebSocketDeflate.Block : EchoStream.Chunk;
         int count = Math.Min(Math.Min(payload.Length, stream.Remaining), limit);
         int offset = count <= 125 ? 2 : 4;
@@ -190,6 +212,6 @@ internal struct RealtimeState
         if (offset == 4) WriteUInt16BigEndian(bytes.AsSpan(2), (ushort)count);
         int error = stream.Advance(data, last);
         if (error != 0) return Fail(header + count, error);
-        return new(header + count, bytes.AsMemory(0, offset + count));
+        return new(header + count, offset + count);
     }
 }

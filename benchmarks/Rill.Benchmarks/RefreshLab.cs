@@ -191,8 +191,8 @@ static class RefreshLab
         }
         bool managed = RuntimePeer.Controlled(engine);
         if (ThreadPlacement.Read("RILL_WS_WORKER_CPUS", workers) != null &&
-            (shards || !engine.StartsWith("match-", StringComparison.Ordinal)))
-            throw new ArgumentException("Worker pinning requires one matched WebSocket server");
+            (shards || !(engine == "aot" || engine.StartsWith("match-", StringComparison.Ordinal))))
+            throw new ArgumentException("Worker pinning requires one matched or sample AOT WebSocket server");
         if (!managed && !RuntimePeer.SharedOnly(engine) && engine is not ("cpp" or "tokio" or "aot" or "match-tokio" or "match-cpp" or "match-aot" or "match-aot-wheel" or "match-aot-speed-wheel" or "match-aot-small" or "match-aot-reuse" or "aot-small" or "aot-reference") &&
             (timedIdle || engine is not ("libuv" or "kestrel" or "netty")))
             throw new ArgumentException(nameof(engine));

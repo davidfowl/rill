@@ -250,8 +250,51 @@ static class WebSocketTests
         Close(state.Parse(Frame(0x82, body)), 1008);
     }
 
+    static void TextBoundaries()
+    {
+        var state = Open();
+        byte[] text = Encoding.UTF8.GetBytes(new string('a', 256) + "λ🙂");
+        for (int cut = 0; cut <= 4; cut++)
+        {
+            var first = state.Parse(Frame(1, text.AsSpan(0, text.Length - cut)));
+            Check(!first.Close && first.Output.Span[4..].SequenceEqual(text.AsSpan(0, text.Length - cut)), "valid text prefix");
+            state.Written();
+            var last = state.Parse(Frame(128, text.AsSpan(text.Length - cut)));
+            Check(!last.Close && last.Output.Span[2..].SequenceEqual(text.AsSpan(text.Length - cut)), "valid text tail");
+            state.Written();
+        }
+        for (int cut = 1; cut <= 3; cut++)
+        {
+            var scalar = "🙂"u8;
+            var prefix = state.Parse(Frame(1, scalar[..cut]));
+            Check(!prefix.Close, "pending scalar");
+            state.Written();
+            byte[] tail = [.. scalar[cut..], .. text];
+            var last = state.Parse(Frame(128, tail));
+            Check(!last.Close && last.Output.Span[4..].SequenceEqual(tail), "valid text continuation");
+            state.Written();
+        }
+        for (int bad = 0; bad < text.Length; bad++)
+        {
+            byte saved = text[bad];
+            text[bad] = 0xff;
+            var invalid = Open();
+            Close(invalid.Parse(Frame(0x81, text)), 1007);
+            invalid.Close();
+            text[bad] = saved;
+        }
+        // An ASCII chunk cannot bypass a pending continuation from a previous frame.
+        state.Parse(Frame(1, [0xf0]));
+        state.Written();
+        Close(state.Parse(Frame(128, text)), 1007);
+        state.Close();
+    }
+
     internal static void Run()
     {
+        TextBoundaries();
+        Check(System.Runtime.InteropServices.MemoryMarshal.AsBytes(stackalloc RealtimeState.Result[1]).Length == 8,
+            "WebSocket result layout");
         foreach (var (request, status) in new[]
         {
             (Head.Replace("13\r", "12\r"), 426),

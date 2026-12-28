@@ -1,6 +1,6 @@
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text.Unicode;
 using static System.Buffers.Binary.BinaryPrimitives;
 
 namespace Rill.Samples;
@@ -55,13 +55,10 @@ internal readonly record struct WebSocketFrame(Opcode Code, bool Final, bool Com
         if (Vector.IsHardwareAccelerated && source.Length >= Vector<byte>.Count)
         {
             var key = new Vector<uint>(mask);
-            ref byte src = ref MemoryMarshal.GetReference(source);
-            ref byte dst = ref MemoryMarshal.GetReference(target);
-            for (; i <= source.Length - Vector<byte>.Count; i += Vector<byte>.Count)
-            {
-                var word = Unsafe.ReadUnaligned<Vector<uint>>(ref Unsafe.Add(ref src, i));
-                Unsafe.WriteUnaligned(ref Unsafe.Add(ref dst, i), word ^ key);
-            }
+            var src = MemoryMarshal.Cast<byte, Vector<uint>>(source);
+            var dst = MemoryMarshal.Cast<byte, Vector<uint>>(target);
+            for (int j = 0; j < src.Length; j++) dst[j] = src[j] ^ key;
+            i = src.Length * Vector<byte>.Count;
         }
         for (; i <= source.Length - 4; i += 4)
             WriteUInt32LittleEndian(target[i..], ReadUInt32LittleEndian(source[i..]) ^ mask);
@@ -131,6 +128,27 @@ internal sealed class EchoStream(bool deflate) : IDisposable
     // sequences, surrogate scalars and values above U+10FFFF immediately.
     bool Validate(ReadOnlySpan<byte> data)
     {
+        // Finish a split scalar before validating a whole span. Keep the
+        // last non-ASCII scalar (possibly partial) for the incremental path.
+        if (data.Length >= 16)
+        {
+            while (needed != 0)
+            {
+                if (data[0] < low || data[0] > high) return false;
+                needed--;
+                low = 0x80;
+                high = 0xbf;
+                data = data[1..];
+            }
+            int end = data.Length;
+            if (data[^1] >= 0x80)
+            {
+                end--;
+                while (end > data.Length - 4 && (data[end] & 0xc0) == 0x80) end--;
+            }
+            if (!Utf8.IsValid(data[..end])) return false;
+            data = data[end..];
+        }
         foreach (byte b in data)
         {
             if (needed != 0)
