@@ -6,10 +6,10 @@ import { spawnSync } from 'node:child_process'
 const app = 'benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll'
 const pressure=(...args)=>run('fifo',...args)
 function run(completions,...args){
-  const lanes = ['pooled-sleep','pooled-due'].includes(args.at(-1))
+  const lanes = ['pooled-sleep','pooled-due','pooled-catchup'].includes(args.at(-1))
   // Charge both initial fills and short refills, including at lane wrap.
   const work = lanes ? 1000 : 0
-  const slack = args.at(-1)==='pooled-sleep' ? (args[7]===args[8]?1:50000) : 0
+  const slack = args.at(-1)==='pooled-catchup' ? 1 : args.at(-1)==='pooled-sleep' ? (args[7]===args[8]?1:50000) : 0
   const r = spawnSync('dotnet',[app,'pressure',...args],{
     encoding:'utf8', timeout:60000,
     env:{...process.env, RILL_WS_ORDER:'shuffle', RILL_WS_READ_PROBES:'0', RILL_WS_IDLE_MS:'3000',
@@ -23,6 +23,13 @@ function run(completions,...args){
   for(const [,prior,actual] of settings)assert.ok(prior>0 && actual===slack)
   const reports = r.stderr.split('\n').filter(l=>l.startsWith('LANE,')).map(l=>l.split(',').slice(1).map(Number))
   const loads = r.stderr.split('\n').filter(l=>l.startsWith('WORK,')).map(l=>l.split(',').slice(1).map(Number))
+  if(args.at(-1)==='pooled-catchup') {
+    const expanded=r.stderr.split('\n').filter(l=>l.startsWith('CATCHUP,')).map(l=>l.split(',').slice(1).map(Number))
+    assert.deepEqual(expanded.map(x=>x[0]).sort(),[0,1,2])
+    for(const [id,groups,n] of expanded) {
+      assert.ok(groups>=0 && n>=groups*16 && n<=groups*17 && n<=reports.find(l=>l[0]===id)[1])
+    }
+  }
   assert.equal(loads.length,work?3:0)
   for(const [id,n,ns,cpu] of loads){
     const lane=reports.find(l=>l[0]===id)
@@ -81,7 +88,7 @@ console.log('Verified '+p.updates+' pooled arrivals and per-socket progress')
 // Full and partial refills cross silent slots and wrap. With a seven-slot
 // refill, ten older positions stay pending and the final group is short.
 const cases=['batch','sleep','pooled-batch','pooled-sleep','pooled-due'].flatMap(p=>[[p,'17','fifo'],[p,'7','fifo']])
-cases.push(['pooled-batch','7','ready'],['pooled-sleep','7','ready-all'])
+cases.push(['pooled-batch','7','ready'],['pooled-sleep','7','ready-all'],['pooled-catchup','7','fifo'])
 for (const [pacing,refill,completions] of cases) {
   const row = run(completions,'match-rill','1024','4','1','3','2','3','17',refill,'buffer','20003',pacing)
   assert.equal(row.length,keys.length)

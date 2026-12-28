@@ -10,13 +10,14 @@ workers=2 warm=4 refill=16 replies=fifo pacing=pooled-batch policy=other
 case $* in
   '') revision=e57dc0eccb7b4e1129d8a9f3bea563e2973faf65 ;;
   --current) revision=$harness; out=$root/artifacts/blind-current ;;
-  --paired|--paired-ready)
+  --paired|--paired-ready|--paired-built)
     revision=$harness
     workers=4 warm=2 pacing=pooled-sleep policy=batch
     if [[ $1 == --paired-ready ]]; then refill=8 replies=ready-all; fi
     out=$root/artifacts/blind-$replies
+    if [[ $1 == --paired-built ]]; then out=${BLIND_OUTPUT:?supply a fresh output directory}; fi
     ;;
-  *) echo 'usage: bash scripts/blind-baseline.sh [--current|--paired|--paired-ready]' >&2; exit 1 ;;
+  *) echo 'usage: bash scripts/blind-baseline.sh [--current|--paired|--paired-ready|--paired-built]' >&2; exit 1 ;;
 esac
 case $(uname -sm) in
   "Linux x86_64") rid=linux-x64 ;;
@@ -24,6 +25,7 @@ case $(uname -sm) in
   *) exit 1 ;;
 esac
 cpus=$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:4])))')
+if [[ $* == --paired-built ]]; then cpus=${FOUR_CPUS:-$cpus}; fi
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]] || { echo 'Need four logical CPUs' >&2; exit 1; }
 IFS=, read -r a b c d <<< "$cpus"
 for name in "${!RILL_@}"; do unset "$name"; done
@@ -31,18 +33,23 @@ unset DOTNET_PROCESSOR_COUNT DOTNET_gcServer COMPlus_gcServer WIRE_TIMESTAMPS
 mkdir -p artifacts
 mkdir "$out" # refuse to mix results from two experiments
 stage=$(mktemp -d "$root/artifacts/blind-build.XXXXXXXX")
-git archive "$revision" global.json Directory.Build.props src samples scripts/build-wire.sh \
-  benchmarks/Rill.Benchmarks benchmarks/peers/{RillAot,matched} | tar -x -C "$stage"
 sha256sum scripts/{blind-baseline.sh,blind-baseline-report.mjs,repeatability.mjs} > "$out/scripts.sha256"
-cd "$stage"
 app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 peers=artifacts/peers
-MATCH_HANDSHAKE=nettle bash scripts/build-wire.sh
-dotnet build benchmarks/Rill.Benchmarks -c Release -m:1 -p:UseSharedCompilation=false
-dotnet "$app" fixtures "$peers"
-dotnet publish benchmarks/peers/RillAot -c Release -r "$rid" -m:1 -p:UseSharedCompilation=false \
-  -p:CppCompilerAndLinker=gcc -p:OptimizationPreference=Speed -p:DefineConstants=RILL_REUSE_OUTPUT \
-  --artifacts-path "$stage/build" -o "$stage/$peers/aot-speed"
+if [[ $* == --paired-built ]]; then
+  # The recovery study calibrates the actual comparison executables.
+  readelf -d "$peers/librill_wire.so" | grep 'NEEDED.*libnettle\.' >/dev/null
+else
+  git archive "$revision" global.json Directory.Build.props src samples scripts/build-wire.sh \
+    benchmarks/Rill.Benchmarks benchmarks/peers/{RillAot,matched} | tar -x -C "$stage"
+  cd "$stage"
+  MATCH_HANDSHAKE=nettle bash scripts/build-wire.sh
+  dotnet build benchmarks/Rill.Benchmarks -c Release -m:1 -p:UseSharedCompilation=false
+  dotnet "$app" fixtures "$peers"
+  dotnet publish benchmarks/peers/RillAot -c Release -r "$rid" -m:1 -p:UseSharedCompilation=false \
+    -p:CppCompilerAndLinker=gcc -p:OptimizationPreference=Speed -p:DefineConstants=RILL_REUSE_OUTPUT \
+    --artifacts-path "$stage/build" -o "$stage/$peers/aot-speed"
+fi
 sha256sum "$app" "${app%/*}/Rill.dll" "$peers"/{librill_wire.so,http.bin,redis.bin,aot-speed/RillAot} \
   > "$out/binaries.sha256"
 

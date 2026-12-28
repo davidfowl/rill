@@ -1,7 +1,14 @@
 name: Independent WebSocket replies
 
 on:
+  push:
+    branches: [perf/backlog-recovery]
+    paths: [scripts/compare-independent.sh]
   workflow_dispatch:
+    inputs:
+      study:
+        type: choice
+        options: [independent, recovery]
 
 permissions:
   contents: read
@@ -12,7 +19,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04-arm, ubuntu-latest]
-        profile: [probe, plain]
+        profile: ${{ fromJSON((github.event_name == 'push' || inputs.study == 'recovery') && '["recovery"]' || '["probe","plain"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     env:
@@ -42,12 +49,16 @@ jobs:
       - name: Rotate reply order and client CPU load
         run: bash scripts/compare-independent.sh "$PROFILE"
       - name: Validate arrivals, state checks, timers and both CPU clocks
-        run: node scripts/independent-report.mjs "artifacts/independent-$PROFILE"
+        run: |
+          report=independent
+          if [[ $PROFILE == recovery ]]; then report=recovery; fi
+          node "scripts/$report-report.mjs" "artifacts/independent-$PROFILE"
       - name: Preserve process and sender counters
         if: always()
         run: |
           cd "artifacts/independent-$PROFILE"
-          for file in manifest.txt pressure.csv lanes.csv; do
+          for file in manifest.txt pressure.csv lanes.csv catchup.csv recovery.csv refills.csv phases.csv gaps.csv \
+            blind/{manifest.txt,pressure.csv,lanes.csv,key.txt,binaries.sha256,scripts.sha256}; do
             if [[ -s $file ]]; then
               echo "BEGIN $file"
               cat "$file"
@@ -62,4 +73,5 @@ jobs:
             artifacts/independent-${{ matrix.profile }}/*.txt
             artifacts/independent-${{ matrix.profile }}/*.csv
             artifacts/independent-${{ matrix.profile }}/*.md
+            artifacts/independent-${{ matrix.profile }}/blind/
           if-no-files-found: warn

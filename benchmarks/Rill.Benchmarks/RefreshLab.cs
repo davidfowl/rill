@@ -15,8 +15,8 @@ static class RefreshLab
     internal static void Pressure(string[] args)
     {
         if (args is [_, "header"]) { Console.WriteLine(Header + Extra); return; }
-        if (args.Length is not (11 or 12) && !(args.Length == 13 && args[12] is "eager" or "pooled" or "batch" or "sleep" or "pooled-batch" or "pooled-sleep" or "pooled-due" or "pooled-elastic" or "split"))
-            throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s [eager|pooled|batch|sleep|pooled-batch|pooled-sleep|pooled-due|pooled-elastic|split]]");
+        if (args.Length is not (11 or 12) && !(args.Length == 13 && args[12] is "eager" or "pooled" or "batch" or "sleep" or "pooled-batch" or "pooled-sleep" or "pooled-due" or "pooled-elastic" or "pooled-catchup" or "split"))
+            throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s [eager|pooled|batch|sleep|pooled-batch|pooled-sleep|pooled-due|pooled-elastic|pooled-catchup|split]]");
         int N(int i) => int.Parse(args[i]);
         Run(args[1], N(2), N(3), N(4), N(5), N(6), N(7), N(8), N(9), args[10], args.Length >= 12 ? N(11) : 0, true,
             args[0] == "pressure-shards", args.Length == 13 ? args[12] : "fixed");
@@ -168,13 +168,14 @@ static class RefreshLab
     {
         bool elastic = pacing == "pooled-elastic";
         bool claimDue = pacing == "pooled-due";
-        bool sleep = claimDue || pacing is "sleep" or "pooled-sleep";
-        bool eager = pacing == "eager", pooled = elastic || claimDue || pacing is "pooled" or "pooled-batch" or "pooled-sleep";
+        bool catchUp = pacing == "pooled-catchup";
+        bool sleep = claimDue || catchUp || pacing is "sleep" or "pooled-sleep";
+        bool eager = pacing == "eager", pooled = elastic || claimDue || catchUp || pacing is "pooled" or "pooled-batch" or "pooled-sleep";
         bool batch = elastic || sleep || pacing is "batch" or "pooled-batch";
         bool lanes = details && Environment.GetEnvironmentVariable("RILL_WS_LANES") == "1";
         int workNs = details ? int.Parse(Environment.GetEnvironmentVariable("RILL_WS_CLIENT_WORK_NS") ?? "0") : 0;
         if (workNs != 0 && (workNs is < 0 or > 10000 || !lanes || !pooled || !sleep))
-            throw new ArgumentException("Client work requires 1-10000 ns, lane counters and pooled-sleep or pooled-due pacing");
+            throw new ArgumentException("Client work requires 1-10000 ns, lane counters and sleeping pooled pacing");
         if (lanes && (!OperatingSystem.IsLinux() || !Environment.Is64BitProcess || rate <= 0 || pacing == "split"))
             throw new ArgumentException("Lane counters require paced inline verification on 64-bit Linux");
         int timerSlack = lanes ? int.Parse(Environment.GetEnvironmentVariable("RILL_WS_TIMER_SLACK_NS") ?? "0") : 0;
@@ -201,6 +202,8 @@ static class RefreshLab
             throw new ArgumentException("Grouped or pooled pacing requires a positive rate, no read retries and a compatible completion order");
         if (elastic && (!OperatingSystem.IsLinux() || refill > window / 2))
             throw new ArgumentException("Elastic pacing requires Linux and room for at least two refills");
+        if (catchUp && (refill >= window || completions != "fifo"))
+            throw new ArgumentException("Catch-up requires a FIFO window larger than the normal refill");
         if (sleep && (!OperatingSystem.IsLinux() || !Environment.Is64BitProcess || Frequency != 1_000_000_000))
             throw new PlatformNotSupportedException("Sleep pacing requires 64-bit Linux with a nanosecond clock");
 #if RILL_SENDER_TRACE
@@ -238,9 +241,18 @@ static class RefreshLab
             throw new ArgumentException("Build the client and server with RILL_DELAY_REPLY");
 #endif
 #if RILL_REFILL_TRACE
-        if (driver != "direct" || completions != "fifo" || window != refill ||
-            pacing is not ("pooled-batch" or "pooled-sleep") || Frequency != 1_000_000_000)
+        if (driver != "direct" || completions != "fifo" || Frequency != 1_000_000_000 ||
+            (!catchUp && (window != refill || pacing is not ("pooled-batch" or "pooled-sleep"))))
             throw new ArgumentException("Refill tracing requires full direct FIFO groups and nanosecond ticks");
+#endif
+#if RILL_RECOVERY
+        bool gated = Environment.GetEnvironmentVariable("RILL_RECOVERY_PAUSE") == "1";
+        if (!lanes || !pooled || !sleep || claimDue || driver != "direct" || completions != "fifo" ||
+            (!catchUp && refill != window))
+            throw new ArgumentException("Recovery tracing requires full direct FIFO groups with sleeping pooled arrivals");
+#else
+        if (Environment.GetEnvironmentVariable("RILL_RECOVERY_PAUSE") == "1")
+            throw new ArgumentException("The pause control requires the RILL_RECOVERY diagnostic build");
 #endif
         if (tailFirst && (driver != "direct" || refill != window || probes != 0 ||
             (rate > 0 && pacing is not ("pooled-sleep" or "pooled-batch" or "pooled-due"))))
@@ -362,6 +374,10 @@ static class RefreshLab
                         var scratch = poller == null ? null : new byte[poller.ScratchBytes(events!.Length)];
                         long polls = 0, misses = 0, waits = 0;
                         long workCpu = 0;
+                        long expandedGroups = 0, expandedUpdates = 0;
+#if RILL_RECOVERY
+                        RecoveryProbe recovery = default;
+#endif
                         long late = 0, beforeSend = 0, afterSend = 0;
                         long starts = 0, completionsInWindow = 0, hits = 0, empty = 0;
                         var timestamps = new long[readyFirst ? end - start : window];
@@ -419,7 +435,7 @@ static class RefreshLab
                                 if (paced ? ordinal >= limit : GetTimestamp() >= stop) break;
                                 // Elastic FIFO keeps one group pending after verification.
                                 // If its oldest reply is missing, it can borrow extra slots.
-                                int fillTo = elastic ? Math.Max(pending, refill) + refill : window;
+                                int fillTo = catchUp ? refill : elastic ? Math.Max(pending, refill) + refill : window;
                                 if (paced && batch)
                                 {
                                     // Refill only the free tail of the window. Older replies
@@ -437,11 +453,29 @@ static class RefreshLab
                                         }
                                         else
                                         {
-                                            if (pooled) ordinal = ArrivalBatch.Claim(ref nextArrival, size);
+                                            if (catchUp)
+                                            {
+                                                int active = timedIdle ? ArrivalBatch.ActiveSlots(start, end, offset, window) : window;
+                                                ordinal = ArrivalBatch.TryClaimBacklog(ref nextArrival, limit, GetTimestamp() - origin,
+                                                    rate, senders, window, active);
+                                                if (ordinal < 0) ordinal = ArrivalBatch.Claim(ref nextArrival, size);
+                                                else
+                                                {
+                                                    fillTo = window;
+                                                    size = active;
+                                                    expandedGroups++;
+                                                    expandedUpdates += size;
+                                                }
+                                            }
+                                            else if (pooled) ordinal = ArrivalBatch.Claim(ref nextArrival, size);
                                             if (ordinal < limit)
                                             {
                                                 long last = ArrivalBatch.Last(ordinal, limit, pooled ? 1 : senders, size);
-                                                ArrivalBatch.Wait(origin + (long)(((Int128)last * Frequency) / rate), sleep);
+                                                long release = (long)(((Int128)last * Frequency) / rate);
+#if RILL_RECOVERY
+                                                if (gated && origin == startTime) release = RecoveryProbe.Release(release);
+#endif
+                                                ArrivalBatch.Wait(origin + release, sleep);
                                             }
                                         }
                                         trace.Enter(Phase.Other, GetTimestamp());
@@ -540,7 +574,7 @@ static class RefreshLab
                                         Drain(pending - (window - refill));
                                     }
                                 }
-                                else Drain(Math.Min(refill, pending));
+                                else Drain(catchUp ? pending : Math.Min(refill, pending));
 #if RILL_REFILL_TRACE
                                 if (paced) refills.EndGroup();
 #endif
@@ -640,6 +674,11 @@ static class RefreshLab
 #endif
                                                 if (now < stop) completionsInWindow++;
                                                 long elapsedTicks = now - targets[slot];
+#if RILL_RECOVERY
+                                                if (origin == startTime)
+                                                    recovery.Observe(targets[slot] - origin, timestamps[slot] - origin,
+                                                        now - origin, halfMillisecond, gated);
+#endif
 #if RILL_REFILL_TRACE
                                                 refills.Observe(targets[slot], timestamps[slot], now, halfMillisecond);
 #endif
@@ -699,6 +738,7 @@ static class RefreshLab
                         replyWaits = default;
 #endif
                         workCpu = 0;
+                        expandedGroups = expandedUpdates = 0;
 #if RILL_REFILL_TRACE
                         refills = default;
 #endif
@@ -721,6 +761,11 @@ static class RefreshLab
                         {
                             io?.Report(lane, h.Count);
                             trace.Report(lane);
+                            if (catchUp)
+                                Console.Error.WriteLine($"CATCHUP,{lane},{expandedGroups},{expandedUpdates}");
+#if RILL_RECOVERY
+                            recovery.Report(lane);
+#endif
 #if RILL_REFILL_TRACE
                             refills.Report(lane, h.Count, h.Count - lag!.Bins.Take(500).Sum(), late);
 #endif
@@ -772,7 +817,7 @@ static class RefreshLab
                 threads.Add(thread);
             }
             ready.Wait();
-            if (failure != null) throw failure;
+            if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
             // All senders are parked. A final pooled claim can extend past
             // the primer's limit, so start the measurement at ordinal zero.
             if (primed != primer) throw new IOException("Warm-up reply count mismatch");
@@ -848,7 +893,7 @@ static class RefreshLab
             CallTiming.Report("client");
 #endif
             var last = managed ? server.Single.ManagedSample() : null;
-            if (failure != null) throw failure;
+            if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
             long ops = histogram.Count;
             if (tcp != null) TcpSegments.Report(peers, timedIdle, tcp, counts);
 #if RILL_ARRIVALS

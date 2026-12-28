@@ -49,6 +49,20 @@ internal static class ArrivalBatch
     internal static long Claim(ref long lastClaimed, int size) =>
         Interlocked.Add(ref lastClaimed, size) - size + 1;
 
+    // Spend extra credits only when enough unclaimed arrivals are already
+    // due to fill every sender's window. Count actual updates in this
+    // reservation, even when a silent slot falls inside the larger window.
+    // Losing a race falls back to one normal refill. Never spin for a burst.
+    internal static long TryClaimBacklog(ref long lastClaimed, long limit, long elapsed, int rate,
+        int senders, int window, int active)
+    {
+        long previous = Volatile.Read(ref lastClaimed);
+        long threshold = previous + (long)senders * window;
+        if (threshold >= limit || elapsed < (long)((Int128)threshold * Frequency / rate)) return -1;
+        return Interlocked.CompareExchange(ref lastClaimed, previous + active, previous) == previous
+            ? previous + 1 : -1;
+    }
+
     // Leave future work unclaimed while asleep. A different sender can
     // acquire this range if it wakes first. On losing the race, reserve
     // once instead of contending again. A sender that keeps waking last

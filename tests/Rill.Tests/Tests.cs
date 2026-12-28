@@ -397,6 +397,43 @@ static class Tests
         });
         Require(sent.All(n => n == 1), "Pooled batch skipped or repeated an arrival");
 
+        // Two senders with eight slots each. No extra credit until the
+        // sixteenth arrival is due. Slot zero is silent for one sender.
+        long claimed = -1, due = 15 * Stopwatch.Frequency / 1000;
+        Require(ArrivalBatch.TryClaimBacklog(ref claimed, 50, due - 1, 1000, 2, 8, 7) == -1 &&
+            claimed == -1, "Catch-up claimed a future group");
+        Require(ArrivalBatch.TryClaimBacklog(ref claimed, 50, due, 1000, 2, 8, 7) == 0 &&
+            claimed == 6, "Catch-up counted a silent position");
+        Require(ArrivalBatch.TryClaimBacklog(ref claimed, 50, due, 1000, 2, 8, 8) == -1 &&
+            claimed == 6, "Two senders claimed the same backlog");
+        Require(ArrivalBatch.TryClaimBacklog(ref claimed, 22, 2 * due, 1000, 2, 8, 8) == -1 &&
+            claimed == 6, "Catch-up extended a short final group");
+        Array.Clear(sent);
+        lastClaimed = -1;
+        Parallel.For(0, 4, lane =>
+        {
+            while (true)
+            {
+                int size = 32 - lane;
+                long start = ArrivalBatch.TryClaimBacklog(ref lastClaimed, limit, Stopwatch.Frequency, limit, 4, 32, size);
+                if (start < 0)
+                {
+                    size = 7;
+                    start = ArrivalBatch.Claim(ref lastClaimed, size);
+                }
+                if (start >= limit) break;
+                for (long i = start; i < Math.Min(start + size, limit); i++) Interlocked.Increment(ref sent[i]);
+            }
+        });
+        Require(sent.All(n => n == 1), "Competing catch-up groups lost or repeated an arrival");
+        for (long pause = 125_000_000; pause < 4_000_000_000; pause += 250_000_000)
+        {
+            long resume = pause + 2_000_000;
+            Require(RecoveryProbe.Release(pause - 1) == pause - 1 && RecoveryProbe.Release(pause) == resume &&
+                RecoveryProbe.Release(resume - 1) == resume && RecoveryProbe.Release(resume) == resume,
+                "Incorrect diagnostic pause boundary");
+        }
+
         foreach (var (start, end) in new[] { (0, 1024), (1011, 1035), (1024, 4096), (4090, 8199) })
         foreach (int width in new[] { 1, 12, end - start })
         {
