@@ -1,0 +1,24 @@
+baseline=1f1a108ee40bd09e916ec3a1c13d30dc0bd7a2af candidate=952e9025c970fd597e0da891a2bde1656f98d7c3 client=0,1 server=2,3 rounds=4
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Model name:                              Neoverse-N2
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+ba571433c03cbc1aaefbb38804db1d8f0a980c0e78ed33c7d8dcb169169d0bcf  driver/Rill.Benchmarks.dll
+52b883889d8a2ea664b98ab63091187dfca8bdd00065a1486b533d33e5bcda32  baseline/artifacts/peers/aot/RillAot
+6869a696cda204ea41b849c2ae498d7fc0d39a54c6030427a04559c8c2e2ab6c  baseline/samples/Rill.WebSockets/WebSocketProtocol.cs
+a30593530d79045d7000df635363445659a405197100b92edfffc61686eff83c  candidate/artifacts/peers/aot/RillAot
+f578b26c95daf88ce584dc0c8744f32ca2850546bd8ff3307f62b04fe2416904  candidate/samples/Rill.WebSockets/WebSocketProtocol.cs

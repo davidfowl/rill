@@ -9,6 +9,8 @@ dotnet run --project samples/Rill.WebSockets -c Release -- 8081 Balanced 2
 * Connect to `ws://127.0.0.1:8081/state` for [ordered counter updates](../samples/README.md#stateful-websocket). Each binary message contains two signed big-endian 64-bit integers. Send a sequence starting at one and a delta. Receive the sequence and the new total. Only a complete, valid message advances the counter.
 * Connect to `ws://127.0.0.1:8081/echo` or `/` for text and binary echo, including empty messages. The reply preserves the message and its type. The server may choose different fragment boundaries.
 
+The [counter burst study](counter-bursts.md) measures the C# implementation when several updates arrive together. The server can send up to seven independent response frames from its existing buffer. It never waits for another message to fill a batch.
+
 ## What the low-level API has to do
 
 ```mermaid
@@ -97,7 +99,7 @@ Both hosts fell behind. The x64 scheduled p99 worsened in all four pairs. The Ar
 
 The [x64 Native AOT probe](../benchmarks/results/websocket/workloads-x64/allocations.csv) checked 524,288 state updates per run across 4,096 live connections. Both workers recorded zero managed bytes during all three measured intervals, covering 1,572,864 updates. Each positive control registered 4,120 bytes. The [eight-client control](../benchmarks/results/websocket/standard-x64/allocations.csv) also recorded zero. This excludes startup, handshakes, client allocations and native memory. It says nothing about allocations for echo or compressed messages.
 
-Reproduce on Linux with a full clone, .NET 10 Native AOT prerequisites, four available CPUs, at least 8,400 file descriptors and the Nettle development headers for the matched control.
+Reproduce on Linux with a full clone, .NET 11 Native AOT prerequisites, four available CPUs, at least 8,400 file descriptors and the Nettle development headers for the matched control.
 
 ```sh
 bash scripts/compare-websockets.sh

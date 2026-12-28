@@ -1,0 +1,15 @@
+baseline=1f1a108ee40bd09e916ec3a1c13d30dc0bd7a2af candidate=089cf41046731c496ff94429ef6143cce101f24f client=0,1 server=2,3 rounds=4
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Model name:                              Neoverse-V3
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+10.0.405
+25dee75881f64e2583d75017136bcd79403d1fd717dfbf67689a7aa1dd8d956d  driver/Rill.Benchmarks.dll
+f446c18130c80bf8314761f5c32e639fa0d6f01fa1a51f93d1b8a445af160392  baseline/artifacts/peers/aot/RillAot
+6869a696cda204ea41b849c2ae498d7fc0d39a54c6030427a04559c8c2e2ab6c  baseline/samples/Rill.WebSockets/WebSocketProtocol.cs
+a0f64deddb6b8fb07779e62ab49d5e0d225111faba8d7ce179d506c6952889d8  candidate/artifacts/peers/aot/RillAot
+357499525c65a3ce5dc09d43e333656898eafe16a8f78d6527a733d87c73b116  candidate/samples/Rill.WebSockets/WebSocketProtocol.cs

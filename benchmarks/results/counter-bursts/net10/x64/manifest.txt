@@ -1,0 +1,16 @@
+baseline=1f1a108ee40bd09e916ec3a1c13d30dc0bd7a2af candidate=8879d780427b466f3437ba0cbb92d849a3c9a72a client=0,1 server=2,3 rounds=4
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Model name:                              Intel(R) Xeon(R) 6973P-C
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+10.0.405
+55078197d379b9c991136d317410d8b4c7bcf53a0ad27aeca0bea2e2a9afa67a  driver/Rill.Benchmarks.dll
+af72ba4ebefbe41ddcb43020a05fd3b0505828d26a996a48cc5bdfed317f5d66  baseline/artifacts/peers/aot/RillAot
+6869a696cda204ea41b849c2ae498d7fc0d39a54c6030427a04559c8c2e2ab6c  baseline/samples/Rill.WebSockets/WebSocketProtocol.cs
+62af91eb70b81ae0de908be75554e04d724f4c1fc6a889de91ab9c61733385ea  candidate/artifacts/peers/aot/RillAot
+f578b26c95daf88ce584dc0c8744f32ca2850546bd8ff3307f62b04fe2416904  candidate/samples/Rill.WebSockets/WebSocketProtocol.cs

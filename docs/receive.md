@@ -91,7 +91,7 @@ The comparison matches application work, response bytes and timer rules. Thread 
 
 ## Reproduce on Linux x64
 
-Use .NET 10 with Native AOT prerequisites, a C++20 compiler, Rust and Cargo, Node 24, Python 3, Git, OpenSSL development headers, Boost, fmt, libuv development files, pkg-config and JDK 21. Use a full checkout for the paired baseline. Four allowed logical CPUs are required. Set `FOUR_CPUS` to a comma-separated list to change them.
+Use .NET 11 with Native AOT prerequisites, a C++20 compiler, Rust and Cargo, Node 24, Python 3, Git, OpenSSL development headers, Boost, fmt, libuv development files, pkg-config and JDK 21. Use a full checkout for the paired baseline. Four allowed logical CPUs are required. Set `FOUR_CPUS` to a comma-separated list to change them.
 
 ```sh
 MATCH_SHARED=1 bash scripts/build-matched.sh

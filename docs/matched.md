@@ -148,7 +148,7 @@ Use the output directory printed by the script if a previous study already exist
 For individual tests, the positional arguments after `pressure` are engine, connections, seconds, warm-up, run, workers, senders, window per sender, replies before refill, mask generation and optional total updates per second. Use `single` for one RNG call per frame. Omit the rate for saturation. To isolate CPU placement on a suitable host, set `RILL_SERVER_CPUS` and use taskset to restrict the parent. Keep the same masks across peers and record the topology. Server GC requires at least two CPUs visible to the managed server.
 
 ```sh
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 dotnet "$app" pressure header
 RILL_WS_ORDER=shuffle dotnet "$app" pressure match-rill 4096 4 2 1 2 2 16 1 buffer 200000
 ```

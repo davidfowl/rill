@@ -105,7 +105,7 @@ At saturation, reducing four senders to two cut their run-queue wait from 47.3â€
 
 ## Reproduce
 
-Install the [matched prerequisites](../benchmarks/peers/README.md) and `nettle-dev` on Linux. Use a full checkout with four allowed logical CPUs, at least 4,200 open descriptors per process and a .NET 10 SDK. Each manifest records the measured revision, machine, compiler versions and hashes. Use that revision for historical comparisons. The `refresh` and `turn` layouts rebuild the original pairs of server implementations. The six-transport layouts build the local checkout. The manual **Matched transport comparison** workflow accepts a runner, provider and layout.
+Install the [matched prerequisites](../benchmarks/peers/README.md) and `nettle-dev` on Linux. Use a full checkout with four allowed logical CPUs, at least 4,200 open descriptors per process and a .NET 11 SDK. Each manifest records the measured revision, machine, compiler versions and hashes. Use that revision for historical comparisons. The `refresh` and `turn` layouts rebuild the original pairs of server implementations. The six-transport layouts build the local checkout. The manual **Matched transport comparison** workflow accepts a runner, provider and layout.
 
 ```sh
 MATCH_HANDSHAKE=nettle MATCH_SHARED=1 bash scripts/build-matched.sh

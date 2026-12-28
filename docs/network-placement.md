@@ -46,7 +46,7 @@ Cgroup throttling covers the whole group. Guest steal is Linux accounting for ti
 
 ## Reproduce on Linux
 
-Use the [build prerequisites](native.md#reproduce), the .NET 10 Native AOT toolchain, Node.js and util-linux. Replace the CPU list with four allowed CPU IDs. The client and all peers must come from the same checkout. Rebuild the peers when changing placement support.
+Use the [build prerequisites](native.md#reproduce), the .NET 11 Native AOT toolchain, Node.js and util-linux. Replace the CPU list with four allowed CPU IDs. The client and all peers must come from the same checkout. Rebuild the peers when changing placement support.
 
 ```sh
 bash scripts/build-matched.sh

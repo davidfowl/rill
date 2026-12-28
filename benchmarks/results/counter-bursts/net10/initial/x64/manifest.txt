@@ -1,0 +1,16 @@
+baseline=1f1a108ee40bd09e916ec3a1c13d30dc0bd7a2af candidate=089cf41046731c496ff94429ef6143cce101f24f client=0,1 server=2,3 rounds=4
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Model name:                              AMD EPYC 7763 64-Core Processor
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+10.0.405
+a914d029a56e12976bf681331980c54194346ccbea68b1955dafbedae61ad2e3  driver/Rill.Benchmarks.dll
+2761d230af92628f5d8f958e89ff0e35418f21176454e808d8e6345146969a66  baseline/artifacts/peers/aot/RillAot
+6869a696cda204ea41b849c2ae498d7fc0d39a54c6030427a04559c8c2e2ab6c  baseline/samples/Rill.WebSockets/WebSocketProtocol.cs
+e10093c0c32702ef60b424cbc4d8b6aebb294bcabd02d2ca686931745a1c41d1  candidate/artifacts/peers/aot/RillAot
+357499525c65a3ce5dc09d43e333656898eafe16a8f78d6527a733d87c73b116  candidate/samples/Rill.WebSockets/WebSocketProtocol.cs

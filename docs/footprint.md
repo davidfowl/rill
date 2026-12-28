@@ -43,6 +43,8 @@ A later [Linux CI trial](https://github.com/davidfowl/rill/actions/runs/52161064
 
 The harness preserves the initial row and the strict zero-byte CI check. After a nonzero result it now runs the probes with no requests, then eight equal blocks on the same connections. Set `RILL_ALLOCATION_PROBES=1` to request that diagnostic even after a clean measurement. Standard error reports worker bytes and process-wide collection counts for each interval. Extra probes change timing, and a quiet follow-up cannot rule out a previous allocation.
 
+The same 6,192 bytes per Redis worker appeared in a [second .NET 10 CI run](https://github.com/davidfowl/rill/actions/runs/52225717998/job/161501746015). Both the no-request probe and eight subsequent 512-round blocks recorded zero on the same connections. An [unchanged rerun](https://github.com/davidfowl/rill/actions/runs/52225717998/job/161504311230) recorded zero throughout the measured interval. Both attempts are in the table above. The source of this intermittent allocation remains unresolved.
+
 The client checks every HTTP byte, Redis value and WebSocket sequence and total. The server’s read and write counters must agree with the expected byte counts. The counters cover managed allocations on the two workers. Admission, connection setup, the control thread, native libraries, OS allocations, and behavior under more severe backpressure require separate measurement.
 
 ### Native AOT worker allocations
@@ -61,7 +63,7 @@ Every one of **36 measured intervals** recorded zero managed bytes on both worke
 
 This test does not measure throughput or prove that a new backpressure pattern will never require another pending reply buffer. It cannot resolve the isolated JIT result above. The counters exclude native allocations, connection establishment, the client and the control thread.
 
-On a Linux machine with at least two logical CPUs, the .NET 10 Native AOT prerequisites and `nettle-dev`, run `MATCH_HANDSHAKE=nettle bash scripts/compare-allocations.sh`. The manual **Native AOT worker allocations** workflow runs both architectures. A nonzero reading fails the driver after all completed measurements are retained.
+On a Linux machine with at least two logical CPUs, the .NET 11 Native AOT prerequisites and `nettle-dev`, run `MATCH_HANDSHAKE=nettle bash scripts/compare-allocations.sh`. The manual **Native AOT worker allocations** workflow runs both architectures. A nonzero reading fails the driver after all completed measurements are retained.
 
 ### Native AOT at the transport connection counts
 
@@ -134,7 +136,7 @@ Each value is a median of four fresh processes on Linux loopback. With 4,096 idl
 
 ## Reproduce on Linux
 
-Install the [matched dependencies](native.md#reproduce), the Native AOT prerequisites for .NET 10, Node.js and taskset. Allow over 4,096 descriptors in each process. The optional reference build needs the git history containing [87ad006](https://github.com/davidfowl/rill/commit/87ad006). It extracts the source into a separate directory under `artifacts`. Use a fresh results directory for each study.
+Install the [matched dependencies](native.md#reproduce), the Native AOT prerequisites for .NET 11, Node.js and taskset. Allow over 4,096 descriptors in each process. The optional reference build needs the git history containing [87ad006](https://github.com/davidfowl/rill/commit/87ad006). It extracts the source into a separate directory under `artifacts`. Use a fresh results directory for each study.
 
 ```sh
 bash scripts/build-matched.sh

@@ -71,6 +71,6 @@ node scripts/pacing-report.mjs artifacts/pacing
 For a single trial after the build, run the following command from the repository root. Omit the final `eager` argument for the original reader. Eager mode requires Linux, a positive rate, FIFO completions and no read retries.
 
 ```sh
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 RILL_WS_ORDER=shuffle dotnet "$app" pressure match-rill 4096 4 2 1 2 2 36 1 buffer 100000 eager
 ```

@@ -4,6 +4,7 @@ Transport throughput runs use TCP loopback on Linux. The poller diagnostics also
 
 | Study | Data | How to repeat |
 |---|---|---|
+| C# WebSocket counter bursts | [Local x64](counter-bursts/local/summary.md) · [Hosted x64](counter-bursts/x64/summary.md) · [Arm64](counter-bursts/arm64/summary.md) | [Buffered replies and single-update controls](../../docs/counter-bursts.md) |
 | Private and shared epoll, edge and short reads | [Local x64](paired-poll/local/summary.md) · [Hosted x64](paired-poll/x64/summary.md) · [Arm64](paired-poll/arm64/summary.md) | [Readiness, handoffs, GC and verified updates](../../docs/paired-poll.md) |
 | Rill and Tokio CPU profiles | [Local x64](tokio-cpu/local/summary.md) · [Hosted x64](tokio-cpu/x64/summary.md) · [N2](tokio-cpu/arm64/summary.md) · [V3 counters](tokio-cpu/v3/summary.md) | [CPU samples, syscall mix and generated assembly](../../docs/tokio-cpu.md) |
 | Client io_uring sends and receives | [Xeon](ring-client/x64/summary.md) · [N2](ring-client/arm64/summary.md) | [Grouped TCP submissions](../../docs/ring-client.md) |

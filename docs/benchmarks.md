@@ -8,7 +8,7 @@ See [heap and wheel trials](deadlines.md), [stress profiles and stack counts](lo
 
 Start with the [Rill 0.5 and Tokio investigation](profiling.md) for mixed traffic, shared responses and syscall profiles. This page keeps the earlier worker, protocol, memory and five-runtime studies. The [measurement archive](../benchmarks/results/README.md) includes the original trials.
 
-Run from the repository root with .NET 10, Bash and Node 24. Allow TCP loopback and at least 4,200 descriptors per process for the largest memory sweep. CPU contention from unrelated work affects these measurements. Build before testing and avoid other work on the host during comparisons.
+Run from the repository root with .NET 11, Bash and Node 24. Allow TCP loopback and at least 4,200 descriptors per process for the largest memory sweep. CPU contention from unrelated work affects these measurements. Build before testing and avoid other work on the host during comparisons.
 
 ```sh
 dotnet build Rill.slnx -c Release
@@ -85,7 +85,7 @@ The Rill paths use the same parsers and response data. Session returns the parse
 ## Individual experiments
 
 ```sh
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 RILL_API=inline dotnet "$app" bench 3 3 6 2 all Balanced
 RILL_API=inline-timed dotnet "$app" bench 1 1 60 2 ws Balanced
 RILL_API=inline-timed dotnet "$app" memory

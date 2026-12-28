@@ -1,9 +1,6 @@
 name: Stateful counter bursts
 
 on:
-  push:
-    branches: [perf/ws-counter]
-    paths: [.github/workflows/counter-bursts.yml]
   workflow_dispatch:
 
 permissions:

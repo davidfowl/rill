@@ -1,0 +1,20 @@
+baseline=1f1a108ee40bd09e916ec3a1c13d30dc0bd7a2af candidate=952e9025c970fd597e0da891a2bde1656f98d7c3 client=0,1 server=2,3 rounds=4
+Linux 6.18.64 x86_64 GNU/Linux
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+Hypervisor vendor:                       KVM
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 0:0:0:0
+  2    2      0 1:1:1:0
+  3    3      0 1:1:1:0
+  4    4      0 2:2:2:0
+400000 100000
+11.0.101
+Microsoft.NETCore.App 11.0.1
+strace -- version 6.13
+1c686a6c07e4cb3535b2daa22d227716e699b8834f9c8d6a7b923b5f06548c8f  driver/Rill.Benchmarks.dll
+da196de85fbc92e9c51b29d81df590d87aebaeec5b1a667a282d3e770a255f5e  baseline/artifacts/peers/aot/RillAot
+6869a696cda204ea41b849c2ae498d7fc0d39a54c6030427a04559c8c2e2ab6c  baseline/samples/Rill.WebSockets/WebSocketProtocol.cs
+da80560f8410ecf5ae5404d55bc10ca81248c84f16895c5dbe5a8d7b4b74738b  candidate/artifacts/peers/aot/RillAot
+f578b26c95daf88ce584dc0c8744f32ca2850546bd8ff3307f62b04fe2416904  candidate/samples/Rill.WebSockets/WebSocketProtocol.cs

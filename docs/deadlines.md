@@ -68,7 +68,7 @@ The index benchmark supplies an absolute timestamp. A protocol calling [Schedule
 
 The [refresh loop](../benchmarks/peers/TimerRefresh.cs) warms 4,096 connection slots for 32 passes, then extends the same three-second deadline 1,024 times per slot. It requires zero managed bytes in the timed loop and one successful cancellation per slot afterward. Each pair alternates order on one logical CPU. JIT tiering is disabled. Both Linux clocks reported 1 GHz. There is no socket activity, polling or timer expiry in this test. A saving of 19 ns represents about 0.4% of a 4.5 µs CPU budget for a single update.
 
-Run `bash scripts/compare-refresh.sh` on Linux x64 or Arm64 with Git history, .NET 10, Node and the Native AOT prerequisites. Only `IProtocol.cs` differs between builds. The [conversion tests](../tests/Rill.Tests/TimerTests.cs) also exercise fractional frequencies, a one-tick delay, negative inputs and overflow.
+Run `bash scripts/compare-refresh.sh` on Linux x64 or Arm64 with Git history, .NET 11, Node and the Native AOT prerequisites. Only `IProtocol.cs` differs between builds. The [conversion tests](../tests/Rill.Tests/TimerTests.cs) also exercise fractional frequencies, a one-tick delay, negative inputs and overflow.
 
 In the [paired TCP study](arm64.md#measuring-the-timer-change-over-tcp), both builds used 2.96 µs of server CPU per WebSocket update in the median saturation trial. The faster reset produced no clear throughput gain. Two of four trials with the new conversion missed the scheduled latency target.
 
@@ -93,7 +93,7 @@ The [earlier run](../benchmarks/results/deadlines/baseline) used the locked defe
 
 ## Reproduce
 
-Use Linux x64, .NET 10, two or more available CPUs and at least 4,200 descriptors per process. The machine here had a four-CPU quota shared with the clients, Linux 6.18.64, AMD EPYC 9V74, SDK 10.0.405 and .NET 10.0.16.
+Use Linux x64, .NET 11, two or more available CPUs and at least 4,200 descriptors per process. The machine here had a four-CPU quota shared with the clients, Linux 6.18.64, AMD EPYC 9V74, SDK 10.0.405 and .NET 10.0.16.
 
 ```sh
 dotnet build Rill.slnx -c Release

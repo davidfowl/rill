@@ -128,7 +128,7 @@ This comparison isolates a Linux loopback deployment. It has four separate serve
 
 ## Reproduce on Linux
 
-Use the [matched dependencies](native.md#reproduce), .NET 10 Native AOT tools, GNU binutils, Node.js and util-linux. Allow over 4,096 file descriptors. Replace the CPU lists with four allowed logical CPUs. Choose fresh results directories. Run one matrix at a time. `chrt` changes the policy only for the launched command and its descendants.
+Use the [matched dependencies](native.md#reproduce), .NET 11 Native AOT tools, GNU binutils, Node.js and util-linux. Allow over 4,096 file descriptors. Replace the CPU lists with four allowed logical CPUs. Choose fresh results directories. Run one matrix at a time. `chrt` changes the policy only for the launched command and its descendants.
 
 ```sh
 bash scripts/build-matched.sh

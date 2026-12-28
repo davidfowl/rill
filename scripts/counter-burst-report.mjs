@@ -4,6 +4,40 @@ import assert from 'node:assert/strict'
 
 const dir=process.argv[2]
 const read=name=>readFileSync(join(dir,name),'utf8').trim()
+const row=cells=>'| '+cells.join(' | ')+' |'
+function sdk(file) {
+  const version=read(file).match(/^\d+\.\d+\.\d+$/m)?.[0]
+  assert(version,'Missing .NET SDK')
+  return version
+}
+if (existsSync(join(dir,'callback.csv'))) {
+  const rows=csv('callback.csv')
+  assert.equal(rows.length,36)
+  const orders=new Map()
+  for (let run=1;run<=12;run++) {
+    const order=rows.filter(t=>t.run===run).map(t=>t.profile).join()
+    orders.set(order,(orders.get(order)??0)+1)
+  }
+  assert.equal(orders.size,6)
+  for (const count of orders.values()) assert.equal(count,2)
+  const lines=['# Single-update callback cost with .NET SDK '+sdk('callbacks.txt'),'',
+    'Native AOT. Twelve rounds on one CPU, with all six launch orders repeated twice. Each interval processes 512 passes through 4,096 connections. Includes reply verification, timer renewal and write completion. Excludes sockets. Candidate is the initial batching change and tuned is the revised decoder.','',
+    '| Build | Median ns | Range | Thread allocations B |',
+    '|---|---:|---:|---:|']
+  for (const profile of ['baseline','candidate','tuned']) {
+    const selected=rows.filter(t=>t.profile===profile)
+    assert.deepEqual(selected.map(t=>t.run),Array.from({length:12},(_,i)=>i+1))
+    for (const t of selected) {
+      assert.deepEqual([t.sessions,t.passes,t.allocated_B],[4096,512,0])
+      assert(t.ticks>0 && t.frequency>0 && Math.abs(t.ns_update-t.ticks*1e9/t.frequency/(4096*512))<1e-7)
+    }
+    const v=selected.map(t=>t.ns_update).sort((a,b)=>a-b)
+    lines.push(row([profile,((v[5]+v[6])/2).toFixed(2),v[0].toFixed(2)+'–'+v[11].toFixed(2),0]))
+  }
+  lines.push('','[Inputs and binary hashes](callbacks.txt) · [All rounds](callback.csv)','')
+  writeFileSync(join(dir,'callbacks.md'),lines.join('\n'))
+  process.exit(0)
+}
 function csv(name) {
   const [header,...lines]=read(name).split('\n')
   const fields=header.split(',')
@@ -19,13 +53,12 @@ const burst=csv('burst.csv'), pressure=csv('pressure.csv')
 const profiles=['baseline','candidate']
 assert.equal(burst.length,24)
 assert.equal(pressure.length,16)
-const out=['# C# WebSocket counter over TCP','',
+const out=['# C# WebSocket counter over TCP with .NET SDK '+sdk('manifest.txt'),'',
   'Four alternating pairs per workload on the same Linux guest. Each side uses 4,096 upgraded sessions, two Native AOT workers, server GC and the hierarchical wheel. All updates use fresh masks. Each median averages the two middle observations.','',
   '## Buffered updates','',
   'One sender uses 16 sockets at a time and cycles through all sessions. Depth counts updates sent together on each socket. Latency starts before encoding that burst and ends after verifying its last reply. CPU costs are per update. RSS is sampled after active traffic.','',
   '| Depth | Build | k/s | Range | Server µs | Sender µs | Burst p99 µs | RSS MiB | Faster pairs |',
   '|---:|---|---:|---:|---:|---:|---:|---:|---:|']
-const row=cells=>'| '+cells.join(' | ')+' |'
 const sum=(list,key)=>list.reduce((s,t)=>s+t[key],0)
 function compare(rows,work,keys) {
   const groups=profiles.map(p=>rows.filter(t=>t.profile===p))

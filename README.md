@@ -1,6 +1,6 @@
 # Rill
 
-**Rill is an experimental TCP runtime for .NET 10.** Build a server by writing a protocol and choosing how its connections share a fixed set of worker threads. Rill handles nonblocking socket I/O, buffering and timers on Linux, macOS and Windows.
+**Rill is an experimental TCP runtime for .NET 11.** Build a server by writing a protocol and choosing how its connections share a fixed set of worker threads. Rill handles nonblocking socket I/O, buffering and timers on Linux, macOS and Windows.
 
 [Try it](#try-it) · [Protocol API](docs/protocol.md) · [Architecture](docs/architecture.md) · [Benchmarks](#benchmarks) · [Memory](#memory) · [TLA+ model](model/README.md)
 
@@ -21,7 +21,7 @@ Rill lets you choose how long a busy connection keeps a worker. During a **turn*
 
 ## Try it
 
-From the repository root, use the .NET 10 SDK to build and run the [line echo sample](samples/Rill.Echo/Program.cs).
+From the repository root, use the .NET 11 SDK to build and run the [line echo sample](samples/Rill.Echo/Program.cs).
 
 ```sh
 dotnet build Rill.slnx -c Release
@@ -86,6 +86,10 @@ The [protocol contract](docs/protocol.md) covers pause, resume, yield, close, ab
 
 ## Benchmarks
 
+The [.NET 11 WebSocket study](docs/counter-bursts.md) measures the C# counter when clients send updates individually or in bursts. With seven updates already buffered per connection, the sample sent seven separate replies in one write. On the local EPYC, throughput rose from **491K to 759K updates/s** and server CPU fell from **2.57 to 0.94 µs/update**. The one-outstanding-update workload saw mixed results and still missed the scheduled latency target.
+
+### Earlier cross-runtime measurements on .NET 10
+
 The [latest six-stack comparison](docs/isolated315.md) gives the client and server two logical CPUs each. Rill delivered **100.72 Gbit/s on EPYC and 102.62 Gbit/s on Neoverse N2**, with the lowest idle WebSocket RSS on both machines. Tokio led saturated WebSocket throughput on both. No stack reached 4M GETs/s or sustained the 315K/s WebSocket schedule in these runs. See the [Linux syscall and idle measurements](docs/syscalls.md) for the cost of accepting and maintaining connections.
 
 In a [paired WebSocket comparison](docs/tokio-cpu.md), changing when the sender refilled a 16-request window reversed the ranking. Tokio led with continuous refills and Rill led with full-group refills. The study includes CPU profiles for both processes, generated assembly and Linux syscall counts. The [shared epoll experiment](docs/paired-poll.md) measures the cost of handing readiness to another worker. A separate [io_uring client study](docs/ring-client.md) tests whether lower sender CPU translates into more verified replies.
@@ -140,7 +144,7 @@ The [Native AOT allocation probe](docs/footprint.md#native-aot-worker-allocation
 
 ### C# sample measurements
 
-The [WebSocket sample](samples/Rill.WebSockets/WebSocketProtocol.cs) uses a C# parser and streams messages through bounded buffers. The [latest TCP comparison](docs/ws-cost.md) measured **27–33% higher throughput for 4 KiB text echo** and **47–72% higher throughput for compressed ASCII echo** on one Linux EPYC host with two CPU placements. Ping, binary echo and stateful counter throughput showed no consistent gain.
+The [WebSocket sample](samples/Rill.WebSockets/WebSocketProtocol.cs) uses a C# parser and streams messages through bounded buffers. An [earlier .NET 10 TCP comparison](docs/ws-cost.md) measured **27–33% higher throughput for 4 KiB text echo** and **47–72% higher throughput for compressed ASCII echo** on one Linux EPYC host with two CPU placements. Ping, binary echo and stateful counter throughput showed no consistent gain in that comparison.
 
 Across three Linux hosts the server recorded **zero managed bytes allocated during 19.4 million timed counter updates**. Admission averaged **189 managed bytes per session**. At 4,096 idle connections the process used **7.33–10.70 MiB RSS**. Compression has a separate [memory cost under churn](docs/ws-cost.md#why-memory-needs-a-churn-test). The [Autobahn run](docs/websocket.md#conformance) checked 517 cases with 514 passes, three informational cases and zero failures.
 

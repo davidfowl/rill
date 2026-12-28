@@ -1,6 +1,6 @@
 # Rill samples
 
-Run each server from the repository root with .NET 10. All bind to IPv4 loopback. Press Enter in the server terminal to stop. The four servers below accept optional arguments in order for port, policy and worker count. Use port `0` for an OS-assigned port. The defaults are `Balanced` and two workers. Each server requests Server GC.
+Run each server from the repository root with .NET 11. All bind to IPv4 loopback. Press Enter in the server terminal to stop. The four servers below accept optional arguments in order for port, policy and worker count. Use port `0` for an OS-assigned port. The defaults are `Balanced` and two workers. Each server requests Server GC.
 
 The sample projects reference only Rill and the .NET runtime. The benchmark and Native AOT hosts [link the HTTP, Redis and WebSocket protocol files](Protocols.props). HTTP and Redis use a [common frame handler](Common/ProtocolDriver.cs). WebSocket submits a borrowed array range directly. Each server refreshes an idle deadline as it makes progress. The benchmark selects its own timeout.
 
@@ -74,7 +74,7 @@ redis-cli -h 127.0.0.1 -p 6379 GET 042
 
 The [server](Rill.WebSockets/Program.cs) uses the hierarchical wheel for five-minute idle deadlines. Both endpoints accept masked WebSocket frames and handle control frames between fragments.
 
-* `/state` takes a 16-byte binary message with a sequence number starting at one and a signed delta. Both are signed 64-bit big-endian integers. The reply contains the sequence and the updated sum for this connection. Fragmentation preserves the same message boundary. An invalid sequence or sum overflow closes with code 1008.
+* `/state` takes a 16-byte binary message with a sequence number starting at one and a signed delta. Both are signed 64-bit big-endian integers. The reply contains the sequence and the updated sum for this connection. Fragmentation preserves the same message boundary. An invalid sequence or sum overflow closes with code 1008. When several complete updates arrive together, the server can [send up to seven separate replies in one write](../docs/counter-bursts.md).
 * `/echo` and `/` echo text and binary messages, including empty messages. The server validates UTF-8 across fragments and negotiates compatible `permessage-deflate` offers. It limits messages to 16 MiB and can send several frames per message.
 
 See the [protocol walkthrough](../docs/websocket.md) for partial input, output lifetime, limits, compression and Autobahn tests.

@@ -18,7 +18,7 @@ See [native comparisons](../../docs/native.md) for the C++ epoll peer, Tokio idl
 
 ## Reproduce
 
-Use the .NET 10 SDK, Node 24, Rust with Cargo, JDK 21, a C compiler, libuv and OpenSSL development headers, pkg-config, curl and Bash. Allow at least 4,200 file descriptors per process. The build downloads the Cargo dependencies in the lockfile and verifies the pinned Netty jars from Maven Central. All benchmark binaries and fixtures live under the ignored artifacts directory or build output directories.
+Use the .NET 11 SDK, Node 24, Rust with Cargo, JDK 21, a C compiler, libuv and OpenSSL development headers, pkg-config, curl and Bash. Allow at least 4,200 file descriptors per process. The build downloads the Cargo dependencies in the lockfile and verifies the pinned Netty jars from Maven Central. All benchmark binaries and fixtures live under the ignored artifacts directory or build output directories.
 
 ```sh
 bash scripts/build-peers.sh

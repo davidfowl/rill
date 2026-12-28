@@ -133,12 +133,12 @@ The [wake probe](../benchmarks/Rill.Benchmarks/PollerStudy.cs) asks a helper thr
 
 The [Unix controls](../benchmarks/Rill.Benchmarks/PollerStudy.Unix.cs) alternate method order, prepare connected peers outside timing and verify descriptor flags or delivered events after timing. A [preliminary macOS run](https://github.com/davidfowl/rill/actions/runs/52170322988) stopped at setup when the first accept attempt returned no descriptor after connect. The exact errno was not recorded. Both complete runs allow bounded retries during setup. The second run adds the Windows IOCP control.
 
-Run the manual **Native poller diagnostics** workflow, or run the following from Bash on a supported host with the .NET 10 SDK, Node and capacity for over 1,024 descriptors. Use the [workflow](../.github/workflows/poller-study.yml) for Windows shell handling.
+Run the manual **Native poller diagnostics** workflow, or run the following from Bash on a supported host with the .NET 11 SDK, Node and capacity for over 1,024 descriptors. Use the [workflow](../.github/workflows/poller-study.yml) for Windows shell handling.
 
 ```sh
 dotnet build benchmarks/Rill.Benchmarks -c Release
 mkdir -p artifacts/native
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 echo "revision=$(git rev-parse HEAD) sdk=$(dotnet --version) tiering=off" > artifacts/native/manifest.txt
 DOTNET_TieredCompilation=0 dotnet "$app" poller-study > artifacts/native/run.txt
 head -n 1 artifacts/native/run.txt >> artifacts/native/manifest.txt

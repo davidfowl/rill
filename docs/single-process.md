@@ -92,7 +92,7 @@ Rill kept the smaller active RSS. It **did not repeat the CPU result**. At satur
 
 ## Reproduce on Linux
 
-Use the [matched build prerequisites](native.md#reproduce), .NET 10 Native AOT, util-linux, Node.js and a file descriptor limit above 4,096. Choose four allowed CPUs. Run the matrices sequentially. The affinity and protocol tests check both worker masks and wire behavior. The slot tests exercise worker counts from one to 128 and refill a page with skewed admissions.
+Use the [matched build prerequisites](native.md#reproduce), .NET 11 Native AOT, util-linux, Node.js and a file descriptor limit above 4,096. Choose four allowed CPUs. Run the matrices sequentially. The affinity and protocol tests check both worker masks and wire behavior. The slot tests exercise worker counts from one to 128 and refill a page with skewed admissions.
 
 ```sh
 bash scripts/build-matched.sh
@@ -100,7 +100,7 @@ MATCH_SPEED=1 MATCH_SLOTS=1 MATCH_STORAGE=1 bash scripts/build-aot.sh
 node tests/matched.mjs --aot-speed
 node tests/matched.mjs --placed --aot-speed --aot-speed-reuse
 node tests/pacing.mjs
-DOTNET_gcServer=1 RILL_API=inline-timed dotnet benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll allocations 1
+DOTNET_gcServer=1 RILL_API=inline-timed dotnet benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll allocations 1
 dotnet build tests/Rill.Tests -c Release --artifacts-path artifacts/slot-check -p:DefineConstants=RILL_SLOT_STUDY
 RILL_GROUP_SLOTS=1 dotnet artifacts/slot-check/bin/Rill.Tests/release/Rill.Tests.dll
 

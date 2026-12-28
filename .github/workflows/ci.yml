@@ -98,10 +98,18 @@ jobs:
           bash -n scripts/compare-ring-client.sh
           bash -n scripts/compare-paired-poll.sh
           bash -n scripts/trace-paired-poll.sh
+          bash -n scripts/compare-counter-bursts.sh
+          bash -n scripts/counter-callbacks.sh
           for host in local x64 arm64; do
             node scripts/paired-poll-report.mjs "benchmarks/results/paired-poll/$host"
+            for version in . net10 net10/initial; do
+              node scripts/counter-burst-report.mjs "benchmarks/results/counter-bursts/$version/$host"
+            done
           done
-          git diff --exit-code -- benchmarks/results/paired-poll
+          for version in . net10; do
+            node scripts/counter-burst-report.mjs "benchmarks/results/counter-bursts/$version"
+          done
+          git diff --exit-code -- benchmarks/results/paired-poll benchmarks/results/counter-bursts
           bash -n scripts/profile-tokio.sh
           node --check scripts/tokio-samples.mjs
           for host in local x64 arm64 v3; do
