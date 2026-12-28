@@ -9,8 +9,8 @@ app=$root/$relative
 layout=${LAYOUT:-paired}
 study=$layout
 case $study in
-  isolated315) layout=isolated ;;
-  refresh|turn|write|dequeue|readwait|waitbatch|context) layout=paired ;;
+  isolated315|isolated-overlap) layout=isolated ;;
+  refresh|turn|write|dequeue|readwait|waitbatch|context|scratch) layout=paired ;;
 esac
 case $layout in
   paired)
@@ -23,7 +23,7 @@ case $layout in
     profiles=(candidate tokio cpp libuv netty kestrel)
     order=(0 1 5 2 4 3)
     rounds=3 stride=2 warm=4 policy=other ordering=shuffle ;;
-  *) echo "Expected LAYOUT=paired, shared, isolated, isolated315, refresh, turn, write, dequeue, readwait, waitbatch or context" >&2; exit 1 ;;
+  *) echo "Expected LAYOUT=paired, shared, isolated, isolated315, isolated-overlap, refresh, turn, write, dequeue, readwait, waitbatch, context or scratch" >&2; exit 1 ;;
 esac
 out=$root/artifacts/receive
 if [[ -e $out ]]; then out=$(mktemp -d "$root/artifacts/receive.XXXXXXXX"); fi
@@ -56,6 +56,9 @@ elif [[ $study == waitbatch ]]; then
 elif [[ $study == context ]]; then
   base=3d91530ce7425f2553b14d31059fb55797866d8a
   version=archived
+elif [[ $study == scratch ]]; then
+  base=178e12b8ef8758a33ced38c0eb619f138e5354bc
+  version=working
 elif [[ -z $version ]]; then
   if [[ $layout == paired ]]; then version=scratch; else version=working; fi
 fi
@@ -101,7 +104,11 @@ if [[ $version != working ]]; then
 fi
 if [[ $layout == paired ]]; then
   mkdir "$stage/baseline"
-  if [[ $study != paired ]]; then
+  if [[ $study == scratch ]]; then
+    # The poller signature also changes in its callers and wait probe.
+    git archive "$base" Directory.Build.props global.json src samples benchmarks/Rill.Benchmarks \
+      benchmarks/peers | tar -x -C "$stage/baseline"
+  elif [[ $study != paired ]]; then
     # Both hosts use the same protocol, compiler flags and common wire library.
     case $study in
       refresh|context) file=src/Rill/IProtocol.cs ;;
@@ -149,6 +156,7 @@ elif [[ $layout == isolated ]]; then
 fi
 unset RILL_WS_READ_PROBES RILL_WS_REPLICA_CPUS RILL_WS_PACED_WARMUP RILL_WS_LANES
 unset RILL_WS_TCPINFO RILL_WS_IDLE_PROBE RILL_WS_DRIVER
+unset RILL_WS_CLIENT_WORK_NS RILL_WS_TIMER_SLACK_NS RILL_WS_GC RILL_POLL_TRIAL
 {
   echo "baseline=$base candidate=$revision version=$version harness=$(git rev-parse HEAD) cpus=$cpus layout=$layout rounds=$rounds warm=$warm seconds=4 policy=SCHED_${policy^^}"
   echo "study=$study client=$client server=$RILL_SERVER_CPUS workers=$workers"
@@ -187,12 +195,17 @@ if [[ $study == waitbatch ]]; then
   node scripts/poll-batch-report.mjs "$out"
   cat "$out/wait.md"
 fi
+if [[ $study == scratch ]]; then
+  bash scripts/compare-poll-batches.sh "$stage" "$out" "$rid" "${cpus%%,*}" "$root"
+  node scripts/poll-batch-report.mjs "$out"
+  cat "$out/wait.md"
+fi
 if [[ $study == context ]]; then
   bash scripts/compare-context.sh "$stage" "$out" "$rid" "${cpus%%,*}"
   node scripts/context-report.mjs "$out"
   cat "$out/context.md"
 fi
-if [[ $study == context || $study == isolated315 ]]; then
+if [[ $study == context || $study == isolated315 || $study == scratch || $study == isolated-overlap ]]; then
   export RILL_WS_PACED_WARMUP=1
 fi
 for kind in pressure network resident; do
@@ -210,6 +223,7 @@ for ((r=1;r<=rounds;r++)); do
       name=${profiles[((r-1)*stride+pos)%${#profiles[@]}]}
       engine=match-$name
       dir=$root
+      unset RILL_WS_LANES RILL_WS_TIMER_SLACK_NS
       if [[ $name == baseline || $name == candidate ]]; then
         engine=match-aot-speed-wheel
         dir=$stage/$name
@@ -222,6 +236,11 @@ for ((r=1;r<=rounds;r++)); do
           args=(pressure "$engine" 4096 4 "$warm" "$r" "$workers" "$workers" 16 1 buffer "$rate")
           if [[ ($study == context || $study == isolated315) && $mode == fixed ]]; then
             args=(pressure "$engine" 4096 4 "$warm" "$r" "$workers" "$workers" 16 16 buffer 315000 pooled-batch)
+          elif [[ ($study == scratch || $study == isolated-overlap) && $mode == fixed ]]; then
+            export RILL_WS_LANES=1 RILL_WS_TIMER_SLACK_NS=1
+            window=16
+            if [[ $study == isolated-overlap ]]; then window=24; fi
+            args=(pressure "$engine" 4096 4 "$warm" "$r" "$workers" "$workers" "$window" 16 buffer 315000 pooled-sleep)
           fi ;;
         http|redis)
           file=network
@@ -238,7 +257,11 @@ for ((r=1;r<=rounds;r++)); do
         exit 1
       fi
       if [[ $engine == match-kestrel ]]; then grep -q '^kestrel GC=server ' "$log"; fi
-      if [[ ($study == context || $study == isolated315) && $mode == fixed ]]; then grep -qx 'PRIMED,39375' "$log"; fi
+      if [[ ${RILL_WS_PACED_WARMUP:-0} == 1 && $mode == fixed ]]; then grep -qx 'PRIMED,39375' "$log"; fi
+      if [[ ${RILL_WS_LANES:-0} == 1 ]]; then
+        [[ $(grep -c '^SLACK,.*,1$' "$log") == "$workers" ]]
+        [[ $(grep -c '^LANE,' "$log") == "$workers" ]]
+      fi
       if [[ $engine == match-aot-speed-wheel ]]; then
         grep -q '^RillAot GC=server ' "$log"
         if [[ $build == optimized ]]; then

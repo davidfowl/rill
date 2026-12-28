@@ -87,7 +87,7 @@ internal sealed class PollRing : Poller
     }
 
     internal override void Wake() => Signal(signal, true);
-    internal override int Wait(Span<long> output, int timeout)
+    internal override int Wait(Span<long> output, int timeout, Span<byte> scratch)
     {
         int n = Receive(output, Ms(timeout)), ready = 0;
         for (int i = 0; i < n; i++)

@@ -129,7 +129,8 @@ internal sealed class PairedPoll : IDisposable
             }
         }
 
-        internal override int Wait(Span<long> output, int timeoutUs)
+        internal override int ScratchBytes(int capacity) => pair.native.ScratchBytes(capacity);
+        internal override int Wait(Span<long> output, int timeoutUs, Span<byte> scratch)
         {
             lock (pair.gate)
             {
@@ -153,7 +154,7 @@ internal sealed class PairedPoll : IDisposable
 
             // Never hold the gate while in the kernel or running callbacks.
             int n;
-            try { n = pair.native.Wait(output, timeoutUs); }
+            try { n = pair.native.Wait(output, timeoutUs, scratch); }
             catch
             {
                 lock (pair.gate)

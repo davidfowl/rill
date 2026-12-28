@@ -1,6 +1,9 @@
 name: Matched transport comparison
 
 on:
+  push:
+    branches: [perf/overlap-credits]
+    paths: [scripts/receive-lab.sh]
   workflow_dispatch:
     inputs:
       runner:
@@ -13,7 +16,7 @@ on:
         default: openssl
       layout:
         type: choice
-        options: [paired, shared, isolated, isolated315, refresh, turn, write, dequeue, readwait, waitbatch, context]
+        options: [paired, shared, isolated, isolated315, isolated-overlap, refresh, turn, write, dequeue, readwait, waitbatch, context, scratch]
         default: paired
 
 permissions:
@@ -21,11 +24,15 @@ permissions:
 
 jobs:
   matched:
-    runs-on: ${{ inputs.runner }}
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest","ubuntu-24.04-arm"]' || format('["{0}"]', inputs.runner)) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
     env:
-      LAYOUT: ${{ inputs.layout }}
-      MATCH_HANDSHAKE: ${{ inputs.handshake }}
+      LAYOUT: ${{ inputs.layout || 'scratch' }}
+      MATCH_HANDSHAKE: ${{ inputs.handshake || 'nettle' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,7 +52,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libboost-dev libfmt-dev libssl-dev libuv1-dev nettle-dev
-          if [[ $LAYOUT == shared || $LAYOUT == isolated || $LAYOUT == isolated315 ]]; then
+          if [[ $LAYOUT == shared || $LAYOUT == isolated* || $LAYOUT == scratch ]]; then
             MATCH_SHARED=1 bash scripts/build-matched.sh
             node tests/matched.mjs --shared
           else
@@ -56,11 +63,29 @@ jobs:
         run: bash scripts/compare-write-range.sh
       - name: Compare on one runner
         run: bash scripts/receive-lab.sh
+      - name: Repeat with six servers on disjoint CPU masks
+        if: github.event_name == 'push'
+        run: |
+          mv artifacts/receive artifacts/scratch
+          LAYOUT=isolated-overlap bash scripts/receive-lab.sh
+      - name: Save measured counters
+        if: always()
+        run: |
+          for dir in artifacts/scratch artifacts/receive; do
+            for file in manifest.txt pressure.csv network.csv resident.csv lifetime.csv allocations.csv intervals.txt wait.csv wait-code.txt; do
+              if [[ -s $dir/$file ]]; then
+                echo "BEGIN $dir/$file"
+                cat "$dir/$file"
+                echo "END $dir/$file"
+              fi
+            done
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: receive
+          name: receive-${{ matrix.runner }}
           path: |
+            artifacts/scratch/*
             artifacts/receive/*
             artifacts/write-range/*
           if-no-files-found: warn

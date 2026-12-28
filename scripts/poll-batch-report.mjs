@@ -7,7 +7,7 @@ const read=name=>readFileSync(join(dir,name),'utf8').trim()
 const [header,...lines]=read('wait.csv').split('\n')
 assert.equal(header,'profile,run,capacity,active,iterations,ns1,ns2,ns3,ns4,ns5,ns6,ns7,ns8,ns9')
 assert.equal(lines.length,132)
-assert.match(read('manifest.txt'),/study=waitbatch /)
+assert.match(read('manifest.txt'),/study=(waitbatch|scratch) /)
 const code=read('wait-code.txt')
 for(const profile of ['baseline','candidate']){
   assert.ok(code.includes(profile+' Rill_Rill_Poller_Epoll__Wait\n'))

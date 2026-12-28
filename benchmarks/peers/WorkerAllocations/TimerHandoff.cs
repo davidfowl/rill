@@ -90,6 +90,6 @@ internal sealed class TimerHandoff : Poller
     }
 
     internal override void Arm(nint fd, bool write, bool first, long key) => throw new NotSupportedException();
-    internal override int Wait(Span<long> output, int timeoutUs) => throw new NotSupportedException();
+    internal override int Wait(Span<long> output, int timeoutUs, Span<byte> scratch) => throw new NotSupportedException();
     public override void Dispose() { }
 }

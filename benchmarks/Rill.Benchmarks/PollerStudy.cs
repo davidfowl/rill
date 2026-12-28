@@ -82,12 +82,13 @@ static partial class PollerStudy
         using var poller = Poller.Create(EpollMode.Level);
         for (int i = 0; i < size; i++) poller.Arm(pairs.Servers[i], false, true, Key(i));
         Span<long> events = stackalloc long[64];
+        Span<byte> scratch = stackalloc byte[poller.ScratchBytes(events.Length)];
         long[] ticks = new long[Samples];
         const int ops = 32;
         for (int i = -Warm; i < Samples; i++)
         {
             long start = GetTimestamp();
-            for (int j = 0; j < ops; j++) Check(poller.Wait(events, 0) == 0);
+            for (int j = 0; j < ops; j++) Check(poller.Wait(events, 0, scratch) == 0);
             if (i >= 0) ticks[i] = GetTimestamp() - start;
         }
         Print("idle", size, run, ops, 0, ticks);
@@ -128,12 +129,13 @@ static partial class PollerStudy
         try
         {
             Span<long> events = stackalloc long[64];
+            Span<byte> scratch = stackalloc byte[poller.ScratchBytes(events.Length)];
             Span<byte> data = stackalloc byte[1];
             for (int i = -Warm; i < Samples; i++)
             {
                 Volatile.Write(ref started, GetTimestamp());
                 go.Set();
-                int n = poller.Wait(events, 25000);
+                int n = poller.Wait(events, 25000, scratch);
                 long end = GetTimestamp();
                 if (!done.WaitOne(5000)) throw new TimeoutException("Sender");
                 if (error != null) throw new IOException("Sender failed", error);
@@ -147,13 +149,13 @@ static partial class PollerStudy
                 if (socket)
                 {
                     long deadline = GetTimestamp() + Frequency;
-                    while (n == 0 && GetTimestamp() < deadline) n = poller.Wait(events, 25000);
+                    while (n == 0 && GetTimestamp() < deadline) n = poller.Wait(events, 25000, scratch);
                     Check(n == 1 && events[0] == Key(0));
                     Check(Native.Read(pairs.Servers[0], data) == 1 && data[0] == 'x');
                     if (!poller.Persistent) poller.Arm(pairs.Servers[0], false, false, Key(0));
                 }
                 else Check(n == 0);
-                Check(poller.Wait(events, 0) == 0);
+                Check(poller.Wait(events, 0, scratch) == 0);
             }
         }
         finally

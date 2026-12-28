@@ -16,8 +16,8 @@ public sealed record Options
     const int MinQuantumBytes = 1024;
     const int MaxQuantumBytes = 16 * 1024 * 1024;
 
-    // One stack allocation for the worker's tags and another for the native
-    // events. This bounds stack use per wait, regardless of MaxConnections.
+    // Each worker reserves its tags and native event records on the stack
+    // once. This bounds their size regardless of MaxConnections.
     const int MaxEventsPerPoll = 64;
     internal EpollMode BalancedPoll { get; init; } = EpollMode.Level;
     internal int PollBatch { get; init; } = MaxEventsPerPoll;
@@ -205,12 +205,13 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
     void AcceptLoop()
     {
         Span<long> events = stackalloc long[1];
+        Span<byte> scratch = stackalloc byte[listenerPoll.ScratchBytes(events.Length)];
         int index = 0;
         try
         {
             while (!stopping)
             {
-                if (listenerPoll.Wait(events, IdleWaitUs) == 0) continue;
+                if (listenerPoll.Wait(events, IdleWaitUs, scratch) == 0) continue;
                 while (!stopping)
                 {
                     nint fd = Native.Accept(listener);

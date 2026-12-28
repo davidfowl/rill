@@ -60,7 +60,7 @@ static class BatchTests
             Reject<ObjectDisposedException>(() => _ = mapping.Slots.Length);
             using var poller = new PollRing(64);
             poller.Wake();
-            if (poller.Wait(new long[1], 1_000_000) != 0) throw new Exception("Spurious ring event");
+            if (poller.Wait(new long[1], 1_000_000, []) != 0) throw new Exception("Spurious ring event");
         }
         Exercise("send");
         Exercise("duplex");

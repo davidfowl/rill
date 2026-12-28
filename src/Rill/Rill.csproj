@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <!-- RingMemory.View and the epoll SkipLocalsInit optimization. -->
+    <!-- RingMemory.View converts an io_uring mmap into a bounded span. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Description>Lightweight .NET TCP runtime with native I/O, explicit scheduling and connection-bound timers.</Description>
     <RepositoryUrl>https://github.com/davidfowl/rill</RepositoryUrl>

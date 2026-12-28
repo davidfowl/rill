@@ -485,11 +485,26 @@ static class Tests
         {
             using var peer = new Peer(server.Port);
             using var poll = Poller.Create(mode);
+            int capacity = poll.ScratchBytes(events.Length);
+            var scratch = new byte[capacity + 32];
+            Array.Fill(scratch, (byte)0xa5);
+            if (capacity != 0)
+            {
+                try
+                {
+                    poll.Wait(events, 0, scratch.AsSpan(0, capacity - 1));
+                    throw new Exception("Accepted a short native event buffer");
+                }
+                catch (ArgumentOutOfRangeException) { }
+            }
             void Ready()
             {
                 int n = 0;
-                Wait(() => (n = poll.Wait(events, 25000)) != 0);
+                Array.Fill(events, -2L);
+                Wait(() => (n = poll.Wait(events, 25000, scratch.AsSpan(0, capacity))) != 0);
                 Require(n == 1 && events[0] == cookie, $"Readiness count {n}, cookie {events[0]:x}");
+                Require(!events.AsSpan(1).ContainsAnyExcept(-2L), "Decoded an unused native event");
+                Require(!scratch.AsSpan(capacity).ContainsAnyExcept((byte)0xa5), "Native batch exceeded capacity");
             }
             poll.Arm(peer.Fd, false, true, cookie);
             peer.Send("readable\n"u8);
@@ -497,21 +512,21 @@ static class Tests
             // Consume only a single byte. LT repeats, ET needs another edge,
             // and EPOLLONESHOT must be explicitly rearmed.
             peer.Expect("r"u8);
-            Require(poll.Wait(events, 0) == (mode == EpollMode.Level ? 1 : 0), "unexpected repeated readiness");
+            Require(poll.Wait(events, 0, scratch) == (mode == EpollMode.Level ? 1 : 0), "unexpected repeated readiness");
             if (mode == EpollMode.OneShot)
             {
                 poll.Arm(peer.Fd, false, false, cookie);
                 Ready();
             }
             peer.Expect("eadable\n"u8);
-            Require(poll.Wait(events, 0) == 0, "idle read interest");
+            Require(poll.Wait(events, 0, scratch) == 0, "idle read interest");
             if (mode == EpollMode.Level)
             {
                 poll.Arm(peer.Fd, true, false, cookie);
                 Ready();
-                Require(poll.Wait(events, 0) == 1, "writable level");
+                Require(poll.Wait(events, 0, scratch) == 1, "writable level");
                 poll.Arm(peer.Fd, false, false, cookie);
-                Require(poll.Wait(events, 0) == 0, "left writable interest armed");
+                Require(poll.Wait(events, 0, scratch) == 0, "left writable interest armed");
             }
         }
         Console.WriteLine("Native poll cookies, one-shot rearm and readiness transitions passed");

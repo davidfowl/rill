@@ -343,6 +343,7 @@ static class RefreshLab
                         if (poller != null)
                             for (int id = start; id < end; id++) poller.Arm(peers[id].Fd, false, true, id);
                         var events = readyFirst ? new long[Math.Min(window, 64)] : null;
+                        var scratch = poller == null ? null : new byte[poller.ScratchBytes(events!.Length)];
                         long polls = 0, misses = 0, waits = 0;
                         long workCpu = 0;
                         long late = 0, beforeSend = 0, afterSend = 0;
@@ -530,7 +531,7 @@ static class RefreshLab
                                             do
                                             {
                                                 polls++;
-                                                length = poller.Wait(events, 15_000_000);
+                                                length = poller.Wait(events, 15_000_000, scratch);
                                                 if (length == 0 && GetTimestamp() - since >= 15 * Frequency)
                                                     throw new TimeoutException("Missing WebSocket response");
                                             } while (length == 0);

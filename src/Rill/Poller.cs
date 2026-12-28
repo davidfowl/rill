@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Runtime.CompilerServices;
 using static Rill.Native;
 namespace Rill;
 
@@ -11,7 +10,11 @@ internal enum EpollMode { Level, OneShot, Edge }
 internal abstract class Poller : IDisposable
 {
     internal abstract void Arm(nint fd, bool write, bool first = false, long key = 0);
-    internal abstract int Wait(Span<long> output, int timeoutUs);
+    // Each wait loop owns a native event buffer for its entire lifetime.
+    // The decoded cookies stay separate so wake records and padding never
+    // reach the scheduler. Backends with their own storage need no scratch.
+    internal virtual int ScratchBytes(int capacity) => 0;
+    internal abstract int Wait(Span<long> output, int timeoutUs, Span<byte> scratch);
     internal abstract void Wake();
     internal virtual void Disarm(nint fd, bool write) => throw new NotSupportedException();
     // Integer-millisecond pollers must round up. Truncating a short
@@ -60,7 +63,7 @@ internal abstract class Poller : IDisposable
         const uint Readable = 1, Writable = 4;
         readonly int ep = Check(epoll_create1(CloseOnExec));
         // Linux packs epoll_event on x64. Other supported layouts pad before
-        // the 64-bit cookie. Reserve the larger size, decode at native stride.
+        // the 64-bit cookie. Allocate and decode at the same native stride.
         const int PackedEventBytes = 12, PaddedEventBytes = 16;
         readonly int stride = RuntimeInformation.ProcessArchitecture == Architecture.X64 ? PackedEventBytes : PaddedEventBytes;
         readonly int signal = -1;
@@ -124,12 +127,13 @@ internal abstract class Poller : IDisposable
             return Count(epoll_wait(ep, ref MemoryMarshal.GetReference(batch), length, Ms(us)));
         }
 
-        // Both Linux waits initialize the first n event records. Only read
-        // their data fields, never ABI padding or the unused tail of the batch.
-        [SkipLocalsInit]
-        internal override int Wait(Span<long> output, int timeoutUs)
+        internal override int ScratchBytes(int capacity) => checked(stride * capacity);
+
+        // The kernel initializes only the first n records. Never read
+        // padding or stale records left by a previous, larger return.
+        internal override int Wait(Span<long> output, int timeoutUs, Span<byte> scratch)
         {
-            Span<byte> batch = stackalloc byte[checked(PaddedEventBytes * output.Length)];
+            var batch = scratch[..ScratchBytes(output.Length)];
 #if RILL_TIMING
             var stamp = CallTiming.Begin();
 #endif
@@ -188,10 +192,13 @@ internal abstract class Poller : IDisposable
             var ev = new Event { Ident = fd, Filter = write ? WriteFilter : ReadFilter, Flags = Add | OneShot, User = (nint)key };
             Check(Change(kq, in ev, 1, 0, 0, 0));
         }
-        internal override int Wait(Span<long> output, int timeoutUs)
+        internal override int ScratchBytes(int capacity) =>
+            checked(System.Runtime.CompilerServices.Unsafe.SizeOf<Event>() * capacity);
+
+        internal override int Wait(Span<long> output, int timeoutUs, Span<byte> scratch)
         {
             var ts = new Timespec { Nanoseconds = (long)timeoutUs * NsPerUs };
-            Span<Event> batch = stackalloc Event[output.Length];
+            var batch = MemoryMarshal.Cast<byte, Event>(scratch)[..output.Length];
             int n = Count(Receive(kq, 0, 0, ref MemoryMarshal.GetReference(batch), batch.Length, in ts)), ready = 0;
             for (int i = 0; i < n; i++)
                 if (batch[i].Filter != UserFilter) output[ready++] = (long)batch[i].User;
@@ -233,7 +240,7 @@ internal abstract class Poller : IDisposable
                 Monitor.Pulse(armed);
             }
         }
-        internal override int Wait(Span<long> output, int timeoutUs)
+        internal override int Wait(Span<long> output, int timeoutUs, Span<byte> scratch)
         {
             int count = 0;
             lock (armed)

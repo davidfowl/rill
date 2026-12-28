@@ -222,6 +222,7 @@ public sealed partial class Server<TProtocol, TState>
         void Loop()
         {
             Span<long> events = stackalloc long[config.PollBatch];
+            Span<byte> scratch = stackalloc byte[Poll.ScratchBytes(events.Length)];
             bool finishBatch = config.FinishReadyBatch && config.Policy == Scheduling.Balanced &&
                 Poll.Persistent && !Poll.Edge;
 #if RILL_POLL_PAIR
@@ -259,7 +260,7 @@ public sealed partial class Server<TProtocol, TState>
                             empty = false;
                         }
 #endif
-                        int n = Poll.Wait(events, empty ? Timers.Timeout(maxWaitUs) : 0);
+                        int n = Poll.Wait(events, empty ? Timers.Timeout(maxWaitUs) : 0, scratch);
                         Events += n;
                         turns = 0;
                         // Level-triggered readiness persists until the socket is

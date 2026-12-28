@@ -13,6 +13,7 @@ static partial class PollerStudy
         using var poll = Poller.Create(EpollMode.Level);
         for (int i = 0; i < 64; i++) poll.Arm(pairs.Servers[i], false, true, Key(i));
         Span<long> events = stackalloc long[128];
+        Span<byte> scratch = stackalloc byte[poll.ScratchBytes(events.Length)];
         int ready = 0;
         foreach (int active in new[] { 0, 1, 8, 64 })
         {
@@ -21,6 +22,7 @@ static partial class PollerStudy
             {
                 if (active > length) continue;
                 var output = events[..length];
+                var batch = scratch[..poll.ScratchBytes(length)];
                 const int samples = 9;
                 var times = new long[samples];
                 int iterations = active == 64 ? 1024 : 8192;
@@ -28,7 +30,7 @@ static partial class PollerStudy
                 {
                     events.Fill(-2);
                     long start = GetTimestamp();
-                    for (int i = 0; i < iterations; i++) Check(poll.Wait(output, 0) == active);
+                    for (int i = 0; i < iterations; i++) Check(poll.Wait(output, 0, batch) == active);
                     long ns = GetTimestamp() - start;
                     CheckBatch(events, active);
                     if (sample >= 0) times[sample] = ns;
@@ -40,7 +42,7 @@ static partial class PollerStudy
                 {
                     events.Fill(-2);
                     poll.Wake();
-                    Check(poll.Wait(output, 999) == active);
+                    Check(poll.Wait(output, 999, batch) == active);
                     CheckBatch(events, active);
                 }
             }

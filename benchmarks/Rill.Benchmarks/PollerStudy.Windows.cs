@@ -28,7 +28,7 @@ static partial class PollerStudy
 
         internal override void Wake() => Check(PostQueuedCompletionStatus(port, 0, 0, 0) != 0);
 
-        internal override int Wait(Span<long> output, int timeoutUs)
+        internal override int Wait(Span<long> output, int timeoutUs, Span<byte> scratch)
         {
             if (GetQueuedCompletionStatus(port, out uint bytes, out nuint key, out nint op, (uint)Ms(timeoutUs)) != 0)
             {
