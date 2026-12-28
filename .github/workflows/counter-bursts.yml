@@ -29,8 +29,6 @@ jobs:
         with:
           node-version: 24
       - name: Compare single and buffered C# WebSocket updates
-        env:
-          WS_REVISION: 089cf41046731c496ff94429ef6143cce101f24f
         run: |
           bash scripts/compare-counter-bursts.sh
           cd artifacts/counter-burst.*

@@ -278,6 +278,16 @@ static class WebSocketTests
         }
 
         byte[] requests = Enumerable.Range(1, 16).SelectMany(i => Update(i, -3)).ToArray();
+        var invalid = Open("/state");
+        Close(invalid.Parse(requests.AsSpan(22)), 1008);
+        invalid.Written();
+        var masked = Open("/state");
+        byte[] badMask = [.. Update(1, -3), .. Update(2, -3)];
+        badMask[23] = 16;
+        Verify(masked.Parse(badMask), 1, 1);
+        masked.Written();
+        Close(masked.Parse(badMask.AsSpan(22)), 1002);
+        masked.Written();
         for (int tail = 0; tail < 22; tail++)
         {
             var split = Open("/state");

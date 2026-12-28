@@ -113,8 +113,9 @@ internal struct RealtimeState
         if (endpoint == Endpoint.Counter && !fragmented &&
             input.Length >= 22 && ReadUInt16BigEndian(input) == 0x8290)
         {
-            if (!ApplyFrame(input)) return Fail(22, 1008);
-            return input.Length >= 44 ? WriteBatch(input) : WriteUpdate(22);
+            if (input.Length >= 44) return WriteBatch(input);
+            DecodeUpdate(input[..22], out long next, out long delta);
+            return Update(22, next, delta);
         }
         return ReadFrame(input);
     }
@@ -184,14 +185,15 @@ internal struct RealtimeState
         fragmented = !frame.Final;
         if (fragmented) return new(end, 0);
         collected = 0;
-        return Apply(ReadInt64BigEndian(fragments), ReadInt64BigEndian(fragments.AsSpan(8)))
-            ? WriteUpdate(end) : Fail(end, 1008);
+        return Update(end, ReadInt64BigEndian(fragments), ReadInt64BigEndian(fragments.AsSpan(8)));
     }
 
-    bool ApplyFrame(ReadOnlySpan<byte> input)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static void DecodeUpdate(ReadOnlySpan<byte> input, out long next, out long delta)
     {
         long mask = (long)ReadUInt32BigEndian(input[2..]) * 0x100000001L;
-        return Apply(ReadInt64BigEndian(input[6..]) ^ mask, ReadInt64BigEndian(input[14..]) ^ mask);
+        next = ReadInt64BigEndian(input[6..]) ^ mask;
+        delta = ReadInt64BigEndian(input[14..]) ^ mask;
     }
 
     bool Apply(long next, long delta)
@@ -211,30 +213,32 @@ internal struct RealtimeState
         WriteInt64BigEndian(bytes[10..], total);
     }
 
-    Result WriteUpdate(int consumed)
+    Result Update(int consumed, long next, long delta)
     {
+        if (!Apply(next, delta)) return Fail(consumed, 1008);
         Encode(Output().AsSpan(0, 18));
         return new(consumed, 18);
     }
 
-    // The first update has already committed. Only batch complete frames
+    // The first header is already checked. Only batch complete frames
     // already in this read. Seven distinct replies fit the existing 129-byte
     // upgrade buffer. Stop before a control, fragment or invalid update so
     // the valid prefix drains before the next turn handles that frame.
     Result WriteBatch(ReadOnlySpan<byte> input)
     {
         var bytes = Output().AsSpan(0, Small);
-        Encode(bytes);
-        int consumed = 22, written = 18;
-        while (written + 18 <= Small && input.Length - consumed >= 22)
+        int consumed = 0, written = 0;
+        do
         {
-            var frame = input[consumed..];
-            if (ReadUInt16BigEndian(frame) != 0x8290 || !ApplyFrame(frame)) break;
-            Encode(bytes[written..]);
+            DecodeUpdate(input.Slice(consumed, 22), out long next, out long delta);
+            if (!Apply(next, delta)) break;
+            Encode(bytes.Slice(written, 18));
             consumed += 22;
             written += 18;
         }
-        return new(consumed, written);
+        while (written + 18 <= Small && input.Length - consumed >= 22 &&
+            ReadUInt16BigEndian(input[consumed..]) == 0x8290);
+        return consumed == 0 ? Fail(22, 1008) : new(consumed, written);
     }
 
     // Bound the borrow to one chunk, even for a 64-bit wire length. Control
