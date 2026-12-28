@@ -3,6 +3,10 @@ using Rill;
 
 // A small host for comparing the same public runtime and parsers under Native AOT.
 ServerRuntime.Verify("RillAot");
+#if RILL_POLL_PAIR
+if (Environment.GetEnvironmentVariable("RILL_GC_REPORT") == "1")
+    Console.Error.WriteLine($"RillAot poll={Environment.GetEnvironmentVariable("RILL_POLL_TRIAL") ?? "default"}");
+#endif
 #if RILL_RING_SUBMIT
 var io = Environment.GetEnvironmentVariable("RILL_AOT_IO") ?? "epoll";
 if (io is not ("epoll" or "ring" or "batch")) throw new ArgumentException("Unknown I/O mode");

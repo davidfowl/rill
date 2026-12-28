@@ -224,16 +224,20 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         if (trial != null)
         {
             if (completions != null || !OperatingSystem.IsLinux() || config.Policy != Scheduling.Balanced || !Protocols ||
-                config.Workers != 2 || config.MaxConnections >= PairedPoll.Terminal - 1)
-                throw new NotSupportedException("Poll trials require two Linux Balanced protocol workers");
+                config.MaxConnections >= PairedPoll.Terminal - 1)
+                throw new NotSupportedException("Poll trials require Linux Balanced protocol workers and space for two tag bits");
+            if (trial.StartsWith("pair-", StringComparison.Ordinal) && config.Workers != 2)
+                throw new NotSupportedException("A shared poller requires two workers");
+            if (trial is "edge-prefix" or "short-prefix" && !config.FinishReadyBatch)
+                throw new NotSupportedException("The private prefix trials require FinishReadyBatch");
             var mode = trial switch
             {
                 "level" or "pair-level" => EpollMode.Level,
-                "edge" or "pair-edge" or "short" or "pair-short" => EpollMode.Edge,
+                "edge" or "pair-edge" or "short" or "pair-short" or "edge-prefix" or "short-prefix" => EpollMode.Edge,
                 _ => throw new ArgumentException("Unknown poll trial")
             };
             config = config with { BalancedPoll = mode, PollTrial = trial };
-            shortReads = trial is "short" or "pair-short";
+            shortReads = trial is "short" or "pair-short" or "short-prefix";
         }
 #endif
 #if RILL_SLOT_STUDY

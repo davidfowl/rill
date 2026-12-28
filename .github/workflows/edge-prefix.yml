@@ -1,0 +1,82 @@
+name: Private epoll and short TCP reads
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [perf/edge-prefix]
+    paths: [scripts/profile-prefix.sh]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, ubuntu-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build and verify three matched transports
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-dev libfmt-dev libssl-dev nettle-dev linux-tools-generic
+          MATCH_HANDSHAKE=nettle bash scripts/build-matched.sh
+          rid=linux-x64
+          if [[ $(uname -m) == aarch64 ]]; then rid=linux-arm64; fi
+          dotnet build tests/Rill.Tests -c Release -m:1 -p:DefineConstants=RILL_POLL_PAIR \
+            -p:UseSharedCompilation=false --artifacts-path "$PWD/artifacts/pair-tests"
+          timeout 140s dotnet artifacts/pair-tests/bin/Rill.Tests/release/Rill.Tests.dll
+          dotnet publish benchmarks/peers/RillAot -c Release -r "$rid" -m:1 \
+            -p:CppCompilerAndLinker=gcc -p:UseSharedCompilation=false -p:OptimizationPreference=Speed \
+            -p:DefineConstants=RILL_REUSE_OUTPUT%3BRILL_POLL_PAIR --artifacts-path "$PWD/artifacts/edge-build" \
+            -o artifacts/peers/aot-speed
+          export RILL_AOT_FINISH_BATCH=1 RILL_TIMERS=HierarchicalWheel
+          node tests/matched.mjs --aot-speed
+          for trial in level edge-prefix short short-prefix; do
+            RILL_POLL_TRIAL=$trial node tests/matched.mjs --poll-trial
+          done
+
+      - name: Run blinded level controls, rotate the six profiles and sample both processes
+        run: |
+          if /usr/bin/perf version; then
+            export PROFILE_PERF=/usr/bin/perf
+          else
+            export PROFILE_PERF=$(find /usr/lib/linux-tools -name perf | sort -V | tail -1)
+          fi
+          test -x "$PROFILE_PERF"
+          bash scripts/compare-ring-submit.sh --epoll
+      - name: Preserve process and sender counters
+        if: always()
+        run: |
+          cd artifacts/edge-prefix
+          for file in manifest.txt pressure.csv lanes.csv tcp.csv network.csv resident.csv \
+            probe.csv poll.csv cpu.csv leaves.csv \
+            blind/{manifest.txt,pressure.csv,lanes.csv,key.txt,binaries.sha256,scripts.sha256}; do
+            if [[ -s $file ]]; then
+              echo "BEGIN $file"
+              cat "$file"
+              echo "END $file"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: edge-prefix-${{ matrix.runner }}
+          path: |
+            artifacts/edge-prefix/*.txt
+            artifacts/edge-prefix/*.csv
+            artifacts/edge-prefix/*.md
+            artifacts/edge-prefix/*.log
+            artifacts/edge-prefix/blind/
+          if-no-files-found: warn

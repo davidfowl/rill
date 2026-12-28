@@ -62,7 +62,9 @@ internal static class PairedPollTests
         Check(inbox.Offer(a | PairedPoll.Terminal) && !inbox.Offer(next));
         Check(inbox.Take(keys) == 2 && keys[0] == b && keys[1] == next && inbox.Empty);
 
-        foreach (string trial in new[] { "level", "edge", "short", "pair-level", "pair-edge", "pair-short" })
+        CheckPrefix();
+        foreach (string trial in new[] { "level", "edge", "short", "pair-level", "pair-edge", "pair-short",
+            "edge-prefix", "short-prefix" })
         {
             using var server = Server.StartProtocol(() => new Session(), new Options {
                 Workers = 2, MaxConnections = 128, PollTrial = trial, FinishReadyBatch = true,
@@ -129,6 +131,30 @@ internal static class PairedPollTests
             Check(server.Failure == null && server.Stats.Faults == 0);
             Console.WriteLine($"Poll trial {trial} passed ownership, timers, worker stalls, backpressure and FIN");
         }
+    }
+
+    static void CheckPrefix()
+    {
+        // A full input buffer cannot prove a drain. Leave more than one
+        // turn's frames queued without another edge, then split a frame.
+        using var server = Server.StartProtocol(() => new Session(), new Options {
+            Workers = 4, MaxConnections = 4, PollTrial = "short-prefix", FinishReadyBatch = true,
+            ConnectionTimers = TimerIndex.HierarchicalWheel, MaxInputBytes = 2 });
+        using var peer = new Peer(server.Port);
+        peer.Expect("hi"u8);
+        byte[] burst = new byte[2 * 70];
+        for (int i = 0; i < burst.Length; i += 2) "A\n"u8.CopyTo(burst.AsSpan(i));
+        peer.Send(burst);
+        peer.Expect(burst);
+        long read = server.Stats.ReadBytes;
+        peer.Send("B"u8);
+        Check(SpinWait.SpinUntil(() => server.Stats.ReadBytes == read + 1, 3000));
+        peer.Send("\nQ\n"u8);
+        Native.Check(Native.shutdown(peer.Fd, 1));
+        peer.Expect(Body);
+        peer.Expect("Q\n"u8);
+        Tests.Closed(peer);
+        Check(server.Failure == null && server.Stats.Faults == 0);
     }
 }
 #endif

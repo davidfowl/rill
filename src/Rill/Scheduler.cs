@@ -112,18 +112,32 @@ public sealed partial class Server<TProtocol, TState>
             else NotifyOwned(tag, timer);
         }
 
+#if RILL_POLL_PAIR
+        // The private prefix and linked queue must agree on terminal
+        // events. Strip the control bit before checking the generation.
+        // A duplicate can carry the first FIN, even for a queued slot.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        Span<Slot> ResolveTrial(ref long tag)
+        {
+            bool terminal = server.shortReads && (tag & PairedPoll.Terminal) != 0;
+            if (terminal) tag &= ~PairedPoll.Terminal;
+            var slot = server.live.Resolve(tag);
+            if (terminal && !slot.IsEmpty) slot[0].Transport.RequireDrain = true;
+            return slot;
+        }
+#endif
+
         void NotifyOwned(long tag, bool timer)
         {
 #if RILL_POLL_PAIR
-            bool terminal = server.shortReads && (tag & PairedPoll.Terminal) != 0;
-            if (terminal) tag &= ~PairedPoll.Terminal;
-#endif
+            var slot = ResolveTrial(ref tag);
+#else
             var slot = server.live.Resolve(tag);
+#endif
             if (slot.IsEmpty) return;
             ref var c = ref slot[0].Transport;
 #if RILL_POLL_PAIR
             if (server.pair != null && !timer && (c.Home != index || !c.Armed)) return;
-            if (terminal) c.RequireDrain = true;
 #endif
             int id = (int)tag;
             // A stolen turn may still be executing. Only the dispatch byte is
@@ -212,9 +226,14 @@ public sealed partial class Server<TProtocol, TState>
         Span<long> ReadyPrefix(Span<long> tags)
         {
             int n = 0;
-            foreach (long tag in tags)
+            foreach (long cookie in tags)
             {
+                long tag = cookie;
+#if RILL_POLL_PAIR
+                var slot = ResolveTrial(ref tag);
+#else
                 var slot = server.live.Resolve(tag);
+#endif
                 if (slot.IsEmpty) continue;
                 ref var c = ref slot[0].Transport;
                 if (c.Dispatch == Dispatch.Queued) { Repeats++; continue; }
@@ -289,6 +308,7 @@ public sealed partial class Server<TProtocol, TState>
 #if RILL_POLL_PAIR
             if (server.pair != null) usePrefix = false;
             if (config.PollTrial != null) finishBatch = config.FinishReadyBatch;
+            if (config.PollTrial is "edge-prefix" or "short-prefix") usePrefix = true;
 #endif
             int interval = DefaultPollIntervalTurns, turns = 0;
             int maxWaitUs = canSteal ? StealRecheckUs : Completion != null ? Timers.MaxWaitUs : IdleWaitUs;
