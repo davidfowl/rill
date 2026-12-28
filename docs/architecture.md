@@ -22,6 +22,25 @@ for (int i = 0; i < server.WorkerCount; i++)
 
 The [worker snapshot](../src/Rill/Scheduler.cs) reads existing fields without entering the scheduler, taking a queue lock or allocating a result object. Different fields and workers may be sampled at slightly different times. Formatting and exporting the sample are caller work. See the [allocation check](../benchmarks/results/monitoring/README.md) and [profiling guide](profiling.md).
 
+### Find a blocked worker
+
+A worker can be stuck with **zero runnable connections and zero faults**. In the [two-WebSocket reproduction](../benchmarks/results/monitoring/stall.txt), worker 0 stopped inside a timer callback. Its next timer was overdue. Linux showed 22 bytes waiting on the established socket, exactly one masked update. Worker 1 read 704 bytes and served 32 verified updates. When we released the callback, the timer fired and the client verified the pending reply.
+
+Use three observations together when a client reports a stall.
+
+1. Sample `GetWorkerStatistics` twice while requests are outstanding. Find a worker with no change in turns, events or bytes. Look for an overdue deadline. An idle worker can also show no progress.
+2. On Linux, check `ss -tn state established '( sport = :8080 )'` with your listening port. A growing receive queue means data has reached TCP and the application has yet to read it. Check the protocol's pause state and pending writes, since backpressure can deliberately stop reads. A completion backend can already have moved data out of TCP.
+3. For a JIT application, use `dotnet-stack report --process-id PID` and correlate thread names such as `Rill 0` with OS IDs from `ps -T -p PID -o tid,comm`. The report uses hexadecimal OS thread IDs. `ServerFault.ManagedThreadId` uses a different numbering system. Repeated samples inside a callback can identify a blocking operation. A single sample in a poll wait is normal. For Native AOT retain the matching symbols and use a native profiler or debugger.
+
+To run the [fixture](../tests/Rill.Tests/WorkerStall.cs) on Linux with .NET 11, `ss` and `dotnet-stack` on PATH, use the commands below. The [script](../scripts/inspect-worker.sh) maps the blocked worker's OS ID to the captured stack and checks for the callback. It writes local diagnostics under `artifacts/`. Only the test process pauses a worker. Keep stack collection outside timed benchmarks.
+
+```sh
+dotnet build tests/Rill.Tests -c Release
+bash scripts/inspect-worker.sh
+```
+
+Queue depth alone cannot attribute a slow update to one connection. For that, keep the connection ID and protocol progress in application state. To distinguish delayed dispatch at the sender from time after sending, compare [scheduled and send-to-reply latency](reply-stamps.md).
+
 ### Investigate a fault
 
 `Stats.Faults` counts isolated exceptions. Set `CaptureFaults = true` in `Options` to keep the first one published while the sample slot is empty. Call `TakeFault()` from a monitoring thread to clear the slot and retrieve the original exception. The [sample consoles](../samples/README.md#inspect-a-running-sample) do this when you type `stats`.

@@ -28,6 +28,7 @@ The script runs TLC on [one-shot with stealing](Steal.cfg) and [persistent level
 | [Receive handoff](https://github.com/davidfowl/rill/actions/runs/52160850130/job/161293174521) | 17,257 | 2,895 | 13 | Safety passed |
 | [WebSocket verification](https://github.com/davidfowl/rill/actions/runs/52198291170/job/161413908281) | 1,038 | 674 | 37 | Passed |
 | [Pooled arrivals](DueArrival.tla) | 10,183 | 3,704 | 16 | Passed |
+| [Receive batch](ReceiveBatch.tla) | 846 | 304 | 10 | Passed |
 
 ## When can a sleeping sender claim a group?
 
@@ -110,3 +111,11 @@ TLC compares order, membership, uniqueness and depth after every transition. Und
 `CellSafety` compares the set of original packets owed by the kernel with the connection lifetime, direction and generation of every posted or canceling cell. The owner can reuse a cell after its target arrives and its result has been consumed or discarded. Both cells must retire before slot reuse. The two negative controls release a cell on a cancel acknowledgment or accept an old operation token. Either breaks the invariant.
 
 `CloseDrains` checks that a closing lifetime eventually ends under weak fairness for cancellation, target delivery, owner cleanup and final close. This assumes that submitted operations settle, including after cancellation. The model abstracts exclusive turns, partial byte transfers, submission failures, generation wrap and the native ABI. Shutdown may close descriptors earlier and keeps storage pinned across the final drain. The [kernel tests](../tests/Rill.Tests/CompletionTests.cs) exercise that separate path.
+
+## What if the kernel accepts only part of a receive batch?
+
+[ReceiveBatch](ReceiveBatch.tla) isolates the interval between staging three reads on different sockets and settling them. The worker is the sole issuer. After shutdown joins the worker, the disposer can take over that role. A syscall can advance the kernel head by any prefix, including none, before returning. An interrupt retries from the observed head. A fatal error retracts the unconsumed suffix and retires just those reads locally. Target completions can race shutdown.
+
+`Ownership` checks that each read is pending, kernel-owned or retired, that the sets are disjoint, and that no descriptor is closed while its read still needs submission. `Drains` assumes interruptions eventually allow progress and the kernel delivers owed targets. The three negative controls replay a prefix, retract an already consumed read or close before submission. All three violate ownership. The normal configuration visited 304 distinct states with TLC 2.19.
+
+This bounded model assumes no SQPOLL thread and a trustworthy kernel head. It omits ring counter wrap, the memory model, the buffer layout and cancellation acknowledgments. The [synthetic submission tests](../tests/Rill.Tests/BatchTests.cs) exercise wrap and failure handling. The separate completion model covers cell reuse and cancellation.

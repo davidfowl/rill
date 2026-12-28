@@ -152,3 +152,17 @@ for bug in AckReleases IgnoreToken; do
   fi
   grep -F 'Invariant CellSafety is violated' "$out/negative/$bug.log"
 done
+
+# Retrying a partial batch must retain accepted reads and their descriptors.
+java -Xmx256m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup \
+  -metadir "$out/ReceiveBatch" -config model/ReceiveBatch.cfg model/ReceiveBatch.tla | tee "$out/ReceiveBatch.log"
+for bug in Replay DropPrefix EarlyClose; do
+  sed "s/$bug = FALSE/$bug = TRUE/" model/ReceiveBatch.cfg > "$out/negative/$bug.cfg"
+  if java -Xmx256m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup \
+      -metadir "$out/negative/$bug" -config "$out/negative/$bug.cfg" model/ReceiveBatch.tla \
+      > "$out/negative/$bug.log" 2>&1; then
+    echo "ReceiveBatch ownership passed unexpectedly with $bug" >&2
+    exit 1
+  fi
+  grep -F 'Invariant Ownership is violated' "$out/negative/$bug.log"
+done

@@ -140,6 +140,7 @@ jobs:
             node scripts/tokio-cpu-report.mjs "benchmarks/results/tokio-cpu/$host"
           done
           bash -n scripts/compare-allocations.sh
+          bash -n scripts/inspect-worker.sh
           bash -n scripts/compare-reply-stamps.sh
           bash -n scripts/compare-jit-allocations.sh
           bash -n scripts/compare-processes.sh

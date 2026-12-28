@@ -1,0 +1,32 @@
+Linux 6.18.64 x86_64 GNU/Linux
+Microsoft.NETCore.App 11.0.1
+9.0.661903+d7b455b46332b31fd9ba3a3f3e020387984c511a
+ss utility, iproute2-6.15.0
+
+worker=0 runnable=0 turns_delta=0 read_delta=0 pending_timer=True
+worker=1 turns_delta=32 read_delta=704 verified=32
+recv_queue=22 send_queue=0
+recv_queue=0 send_queue=18
+Rill 0 tid=307803 hex=0x4B25B
+Stalled worker recovered, pending timer fired and WebSocket state verified
+
+Thread (0x4B25B):
+  [Native Frames]
+  System.Private.CoreLib!System.Threading.WaitSubsystem+ThreadWaitInfo.Wait(int32,bool,bool,value class LockHolder&)
+  System.Private.CoreLib!System.Threading.WaitSubsystem.Wait(class IWaitableObject,class ThreadWaitInfo,int32,bool)
+  System.Private.CoreLib!System.Threading.WaitHandle.WaitOneNoCheck(int32,bool,class System.Object,value class WaitHandleWaitSourceMap)
+  System.Private.CoreLib!System.Threading.Condition.Wait(int32,class System.Object)
+  System.Private.CoreLib!System.Threading.ManualResetEventSlim.Wait(int32,value class System.Threading.CancellationToken)
+  System.Private.CoreLib!System.Threading.ManualResetEventSlim.Wait(value class System.TimeSpan)
+  Rill.Tests!WorkerStall+Gate.BlockTimer()
+  Rill!Rill.Server`2+Shard[Rill.Samples.WebSocketProtocol,Rill.Samples.RealtimeState].RunTimers()
+  Rill!Rill.Server`2+Shard[Rill.Samples.WebSocketProtocol,Rill.Samples.RealtimeState].Loop()
+  System.Private.CoreLib!System.Threading.Thread.StartCallback(class System.Threading.Thread*)
+
+Thread (0x4B25C):
+  [Native Frames]
+  Rill!Rill.Poller+Epoll.epoll_wait(int32,unsigned int8&,int32,int32)
+  Rill!Rill.Poller+Epoll.WaitNative(value class System.Span`1<unsigned int8>,int32,int32)
+  Rill!Rill.Poller+Epoll.Wait(value class System.Span`1<int64>,int32,value class System.Span`1<unsigned int8>)
+  Rill!Rill.Server`2+Shard[Rill.Samples.WebSocketProtocol,Rill.Samples.RealtimeState].Loop()
+  System.Private.CoreLib!System.Threading.Thread.StartCallback(class System.Threading.Thread*)

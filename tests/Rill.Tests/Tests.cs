@@ -43,6 +43,7 @@ static class Tests
     public static void Run()
     {
         TestOptionBounds();
+        WorkerStall.Run();
         TestInputTail();
         // Check the built library and native load generator. The optional
         // Kestrel reference server is a separate assembly with its own stack.
