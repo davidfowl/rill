@@ -50,6 +50,13 @@ jobs:
       - name: Verify native registered I/O and IOCP
         if: runner.os == 'Windows'
         run: dotnet benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll rio
+      - name: Check HTTP, Redis and WebSocket protocols on the registered server
+        if: runner.os == 'Windows'
+        run: node tests/interop.mjs
+        env:
+          RILL_API: inline-timed
+          RILL_RIO: 1
+          RILL_TIMERS: HierarchicalWheel
       - run: dotnet pack src/Rill -c Release --no-build -o artifacts/packages
       - name: Test experimental shared epoll and short reads
         if: runner.os == 'Linux'
@@ -101,6 +108,13 @@ jobs:
           key=$(dotnet run --file scripts/BlindOrder.cs)
           grep -qxE '[0-9a-f]{32}' <<< "$(head -1 <<< "$key")"
           test "$(tail -1 <<< "$key" | fold -w1 | sort | tr -d '\n')" = AAAABBBB
+      - name: Check Windows endpoint pairs and application byte counts
+        run: |
+          dotnet build scripts/RioReport.cs -c Release -o artifacts/rio-report
+          for host in iocp rio; do
+            dotnet artifacts/rio-report/RioReport.dll "benchmarks/results/windows-rio/$host"
+          done
+          git diff --exit-code -- benchmarks/results/windows-rio
       - name: Validate archived receive and CPU placement records
         run: |
           dir=benchmarks/results/receive

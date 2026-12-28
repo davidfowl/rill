@@ -39,7 +39,7 @@ Run `bash scripts/compare-inline-mask.sh` to build [bfff884](https://github.com/
 | [RIO probe](../benchmarks/Rill.Benchmarks/WindowsRioLab.cs) | Through asynchronous completion | Bind the extension table to typed delegates once. Pin the page, range and OVERLAPPED independently. On an outstanding failed request the isolated process retains them until exit. |
 | [Arrival probe](../benchmarks/Rill.Benchmarks/ArrivalRecords.cs) | Until the final reply is checked | Read a naturally aligned sequence through the mapped accessor after verification. A fence keeps the timestamp read after the sequence check. Only then may the client reuse the socket. |
 
-The RIO and arrival probes are diagnostics. Their setup and instrumentation differ from their earlier versions. Rill’s Windows transport continues to use WSAPoll. The HTTP fixture’s extra pin handle exists only while calculating alignment at startup. Its permanently pinned array preserves the chosen offset.
+The RIO and arrival probes are diagnostics. Their setup and instrumentation differ from their earlier versions. Windows defaults to WSAPoll and also offers [IOCP](completions.md) and experimental [RIO](windows-rio.md). The HTTP fixture’s extra pin handle exists only while calculating alignment at startup. Its permanently pinned array preserves the chosen offset.
 
 [Linux ring tests](../tests/Rill.Tests/BatchTests.cs) exercise a live wake, short receives from zero through 18 bytes and ownership after disposal. The synthetic checks also cover wrap, out-of-range offsets, and updates through the original reference. The [Windows run](https://github.com/davidfowl/rill/actions/runs/52260360093/job/161612445888) checked 4,096 echo exchanges and 8,192 completions.
 

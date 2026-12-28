@@ -1,9 +1,10 @@
 # Benchmark records
 
-Transport throughput runs use TCP loopback on Linux. The poller diagnostics also run on Windows and macOS. Earlier studies use x64. The Arm64 studies identify the processor in each manifest. Compare like trials within a study. The client and server use the CPU limits and placement recorded in each study. A row from a different study can have a different warm-up, load pattern, runtime revision or GC setting.
+Most transport throughput runs use TCP loopback on Linux. The Windows endpoint study uses Windows x64 loopback. The poller diagnostics also run on Windows and macOS. Earlier studies use x64. The Arm64 studies identify the processor in each manifest. Compare like trials within a study. The client and server use the CPU limits and placement recorded in each study. A row from a different study can have a different warm-up, load pattern, runtime revision or GC setting.
 
 | Study | Data | How to repeat |
 |---|---|---|
+| Windows IOCP and RIO clients and servers | [IOCP first](windows-rio/iocp/summary.md) · [RIO first](windows-rio/rio/summary.md) | [Registered I/O comparison](../../docs/windows-rio.md) |
 | Linux client and server scheduler policies | [Local](wake-policy/local/summary.md) · [x64](wake-policy/x64/summary.md) · [Arm64](wake-policy/arm64/summary.md) | [Paired endpoints](../../docs/wake-policy.md) |
 | Batch scheduling on network workers alone | [Local](worker-policy/local/summary.md) · [x64](worker-policy/x64/summary.md) · [Arm64](worker-policy/arm64/summary.md) | [Worker policy check](../../docs/wake-policy.md) |
 | Private epoll, stream reads and CPU profiles | [Local](edge-prefix/local/summary.md) · [x64](edge-prefix/x64/summary.md) · [Arm64](edge-prefix/arm64/summary.md) | [Trigger and drain controls](../../docs/edge-prefix.md) |

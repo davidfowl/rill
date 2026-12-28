@@ -4,6 +4,7 @@ Use C# file-based apps for new scripts. Run them from the repository root with t
 
 | App | Purpose | Example |
 | --- | --- | --- |
+| [RioReport.cs](RioReport.cs) | Validate Windows IOCP and RIO paired trials and regenerate the host report | `dotnet run --file scripts/RioReport.cs -- benchmarks/results/windows-rio/iocp` |
 | [Placement.cs](Placement.cs) | Read the Linux CPU mask and verify live worker and sender placement | `dotnet run --file scripts/Placement.cs -- cpus 4` |
 | [BlindOrder.cs](BlindOrder.cs) | Draw a random salt and a balanced order for eight blind pairs | `dotnet run --file scripts/BlindOrder.cs` |
 | [WakeTrace.cs](WakeTrace.cs) | Join client timestamps with Linux scheduler events and check time accounting | `dotnet run --file scripts/WakeTrace.cs -- check` |

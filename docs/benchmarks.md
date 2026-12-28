@@ -12,7 +12,7 @@ Start with the [six-server comparison on x64 and Arm64](comparison.md), the [Web
 
 The [matched Linux trials](matched.md) use one shared protocol library to isolate transport, scheduling and timer costs. The earlier studies on this page compare complete applications.
 
-See [heap and wheel trials](deadlines.md), [stress profiles and stack counts](load.md), [Tokio, C++ and Windows RIO](native.md) and the [zero-copy proposal](zero-copy.md).
+See [heap and wheel trials](deadlines.md), [stress profiles and stack counts](load.md), [Tokio and C++](native.md), [Windows RIO versus IOCP on both endpoints](windows-rio.md) and the [zero-copy proposal](zero-copy.md).
 
 Start with the [Rill 0.5 and Tokio investigation](profiling.md) for mixed traffic, shared responses and syscall profiles. This page keeps the earlier worker, protocol, memory and five-runtime studies. The [measurement archive](../benchmarks/results/README.md) includes the original trials.
 

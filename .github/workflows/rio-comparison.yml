@@ -3,6 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [perf/windows-rio]
+    paths:
+      - 'src/Rill/**'
+      - 'benchmarks/Rill.Benchmarks/WindowsRio*.cs'
 permissions:
   contents: read
 
@@ -76,6 +79,8 @@ jobs:
             }
             $first,$second = $second,$first
           }
+      - name: Validate measurements
+        run: dotnet run --file scripts/RioReport.cs -- records
       - name: Preserve measurements
         if: always()
         run: |
