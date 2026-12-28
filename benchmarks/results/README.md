@@ -4,6 +4,9 @@ Transport throughput runs use TCP loopback on Linux. The poller diagnostics also
 
 | Study | Data | How to repeat |
 |---|---|---|
+| WebSocket sender capacity | [EPYC](reserve/epyc/summary.md) · [Xeon](reserve/x64/summary.md) · [Neoverse N2](reserve/arm64/summary.md) | [Group scheduling and client CPU](../../docs/reserve.md) |
+| Connection context inlining | [x64 callbacks](context/x64/context.md) · [Arm64 callbacks](context/arm64/context.md) · [x64 TCP](context/x64/summary.md) · [Arm64 TCP](context/arm64/summary.md) | [Inlined checks and timer conversion](../../docs/context.md) |
+| WebSocket parser timestamps | [Late updates by stage](stamps/epyc/summary.md) · [Raw records](stamps/epyc/arrivals.csv) | [Timestamp correlation](../../docs/stamps.md) |
 | WebSocket session placement | [EPYC](ownership/epyc/summary.md) · [Hosted x64](ownership/x64/summary.md) · [Arm64](ownership/arm64/summary.md) | [Matched worker and sender placement](../../docs/ownership.md) |
 | WebSocket dispatch and verification | [EPYC](verification/epyc/summary.md) · [Hosted x64](verification/x64/summary.md) · [Arm64](verification/arm64/summary.md) | [Client capacity and delay](../../docs/verification.md) |
 | Linux epoll output initialization | [x64 waits](waitbatch/x64/wait.md) · [Arm64 waits](waitbatch/arm64/wait.md) · [x64 workloads](waitbatch/x64/summary.md) · [Arm64 workloads](waitbatch/arm64/summary.md) | [Native AOT and network costs](../../docs/waitbatch.md) |

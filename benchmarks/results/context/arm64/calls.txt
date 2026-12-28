@@ -1,0 +1,51 @@
+cpu=0 tiering=off rounds=10 warm=64 passes=512 idle_ms=3000
+7f7413e0099911fa9f10ec151d4faeb23aa0cf4f7238309c9b7af4aa78be73b4  baseline/src/Rill/IProtocol.cs
+542b165ba7636fe31ec55c0ed811d7c07acb4ea61771037c7eb30ff54e554184  candidate/src/Rill/IProtocol.cs
+c918aa6ab06cc25349112e6cb42a18999f8adc91f622c2685095e6c42d4b7eea  jit-baseline/Rill.dll
+c430e31ed9ca53631746350322a3b423dcc4af58bae0f44a90c40ff3990ad037  jit-baseline/Rill.Benchmarks.dll
+ef610d756b558d54527c7f90e6eb55b0a8bcbcd93e98ece42521ade1ab105342  jit-candidate/Rill.dll
+5efa9914462545c2d888beb6ff9f89f90cbcd44585fb63b9c31ef6e9d76d962a  jit-candidate/Rill.Benchmarks.dll
+b4c0d1887dfa2ac5b6b0f2cf4967dc9226939c95b98870797a7209acfbe876ec  aot-baseline/Rill.Benchmarks
+fd85a496d9e9b28237b078d1af09349cbdecca95010e90460c5a14a9cca640c3  aot-candidate/Rill.Benchmarks
+baseline RillAot_MatchedProtocol__OnRead 808 bytes
++172 bl RhpNewArrayFast
++184 bl RhpCheckedAssignRefArm64
++364 bl RillAot_MatchedProtocol__Step
++400 bl Rill_Rill_ConnectionContext__Consume
++452 bl Rill_Rill_ConnectionContext__DelayTicks
++460 bl SystemNative_GetTimestamp
++532 bl Rill_Rill_Timers__Schedule
++596 bl Rill_Rill_ConnectionContext__CheckRange
++616 bl RhpCheckedAssignRefArm64
++684 bl __GetGCStaticBase_RillAot_MatchedProtocol
++712 bl __GetNonGCStaticBase_RillAot_MatchedProtocol
++720 bl __GetGCStaticBase_RillAot_MatchedProtocol
++728 bl __GetNonGCStaticBase_RillAot_MatchedProtocol
++736 bl RhpGcPoll
++752 bl RhpNewFast
++768 bl S_P_CoreLib_System_InvalidOperationException___ctor_0
++776 bl RhpThrowEx
++792 bl S_P_CoreLib_System_ArgumentNullException__Throw
++800 bl S_P_CoreLib_Internal_Runtime_CompilerHelpers_ThrowHelpers__ThrowOverflowException
+candidate RillAot_MatchedProtocol__OnRead 924 bytes
++172 bl RhpNewArrayFast
++184 bl RhpCheckedAssignRefArm64
++364 bl RillAot_MatchedProtocol__Step
++480 bl SystemNative_GetTimestamp
++552 bl Rill_Rill_Timers__Schedule
++668 bl RhpCheckedAssignRefArm64
++736 bl __GetGCStaticBase_RillAot_MatchedProtocol
++764 bl __GetNonGCStaticBase_RillAot_MatchedProtocol
++772 bl __GetGCStaticBase_RillAot_MatchedProtocol
++780 bl __GetNonGCStaticBase_RillAot_MatchedProtocol
++788 bl Rill_Rill_ConnectionContext__ThrowNotReading
++804 bl Rill_Rill_ConnectionContext__ThrowRange
++812 bl RhpGcPoll
++828 bl RhpNewFast
++844 bl S_P_CoreLib_System_InvalidOperationException___ctor_0
++852 bl RhpThrowEx
++868 bl S_P_CoreLib_System_ArgumentNullException__Throw
++884 bl Rill_Rill_ConnectionContext__ThrowRange
++900 bl Rill_Rill_ConnectionContext__ThrowRange
++908 bl Rill_Rill_ConnectionContext__ThrowBusy
++916 bl S_P_CoreLib_Internal_Runtime_CompilerHelpers_ThrowHelpers__ThrowOverflowException

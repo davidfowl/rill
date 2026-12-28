@@ -1,0 +1,31 @@
+revision=3d91530ce7425f2553b14d31059fb55797866d8a client=0,1,2,3 server=0,1,2,3 workers=4 rounds=3 warm=2 seconds=4
+study=reserve paired=0,1,2,3 disjoint_client=0,1 disjoint_server=2,3 policy=batch window=16 refill=16
+Linux 7.0.0-1021-aws x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               GenuineIntel
+Model name:                              Intel(R) Xeon(R) 6975P-C
+Thread(s) per core:                      2
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    0      0 0:0:0:0
+  3    1      0 1:1:1:0
+10.0.405
+3.10.2
+rustc 1.100.1 (20ddd0171 2026-11-25)
+15.2.0
+openjdk version "21.0.13.1" 2026-11-17 LTS
+OpenJDK Runtime Environment Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS)
+OpenJDK 64-Bit Server VM Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS, mixed mode, sharing)
+4c70398d9a34224945fd3056be61744e3c08da7eee9f26eebbf6cfa150366494  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+6c23117dd8d879409457679e21f251795a5d17da18ad2e13da9659e8c683b59e  artifacts/peers/librill_wire.so
+295df1b99abf8c3682c27e3e4b03c22db57899c612c613679d4deeb5fc8db6b5  artifacts/peers/aot-speed/RillAot
+49913ec11a48dc15b3f56989a4d33c3660f39586244c019ffa4fefd063540912  artifacts/peers/cpp-matched
+76f0a17dcf734d3f481462a18d66ff504633b2ed04b65d6b87f8931b867861b2  artifacts/peers/rust/release/tokio-matched
+9438795c5adf737d4923886bedcea50d1f531a07b314d9924d9e097ea168334d  artifacts/peers/uv-matched
+6199d181461040b0c5cb20329eb0869fe70f842600e284e1e69b9bf085d55145  artifacts/peers/libnetty_wire.so
+137032dfe9dbbe78f60d56e7df5797992a49b5eaaa8d2e9640d5b687ccdb8457  artifacts/peers/netty/MatchedPeer$1.class
+4ae3292784157d148c00517e283a96e7d676617f3ed7e0cb333c2b83819bed0b  artifacts/peers/netty/MatchedPeer.class
+3fd004b801560f8f509307f30f9add18d1ff6505174de21ba9e39682389cab17  benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll

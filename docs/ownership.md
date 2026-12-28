@@ -6,6 +6,8 @@
 
 ## What changed between runs?
 
+The [follow-up](reserve.md) measures each sender separately and tests whether pooling whole groups can reduce dispatch delay.
+
 The [driver](../scripts/compare-verification.sh) starts one server process with four workers and one client process with four senders. Both run under Linux SCHED_BATCH. Each of four logical CPUs hosts a pinned sender and a pinned worker. The same application protocol, processor assignments, worker counts and rate schedule are used in both configurations.
 
 * **Paired** assigns sender *i* the shuffled connections admitted by worker *i*. The matching sender and worker share a CPU.

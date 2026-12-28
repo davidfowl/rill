@@ -155,7 +155,7 @@ function headroom(){
           median(a,t=>100*t.least/t.most,1)+'%',a.filter(pass).length+'/3')
       }
     }
-    rows.push('')
+    if(!separate) rows.push('')
   }
 }
 

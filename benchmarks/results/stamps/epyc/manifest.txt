@@ -1,0 +1,23 @@
+revision=f868b68123429a429cbc2e6736fde0f075844396 cpus=0,1,2,3 policy=batch rounds=3 warm=2 seconds=4 diagnostic=parser-clock
+Linux 6.18.64 x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 0:0:0:0
+  2    2      0 1:1:1:0
+  3    3      0 1:1:1:0
+  4    4      0 2:2:2:0
+400000 100000
+10.0.405
+3.10.1
+fbcaa8727e317e7c00094d05f4c57c3033f26e5b184e6463190ba0130cf1bb65  client/Rill.Benchmarks.dll
+e8199bc7d7f3ae7091f6a8143ebb3658246cf3d9d80695159044b2328461647e  client/Rill.dll
+01917417e40bfb7ee5a8884a60c6ab0857b8889b16f30fa47111f6b5332bfce8  run/artifacts/peers/cpp-matched
+c1d452a2f9f6141a503a9f3f21a13ca3d79fe2b9730726118bad9f6c8d29af9a  run/artifacts/peers/rust/release/tokio-matched
+1e335cbcc622963ec57f177c9a73a90b3715a9ecd1bfe4db2d91b5bce9022580  run/artifacts/peers/aot-speed/RillAot
+6721b19d1d393856b79dd50502ba0e01c42abe5d79e76c283e1d17cd37d7a344  run/artifacts/peers/librill_wire.so

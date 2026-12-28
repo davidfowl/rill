@@ -122,6 +122,12 @@ Rill used speed-optimized Native AOT, Server GC, a timing wheel, ready batch com
 
 [Raw V3 trials](benchmarks/results/arm64/isolated) · [Raw N2 trials](benchmarks/results/arm64/shared) · [Earlier x64 study](docs/receive.md) · [Client CPU budgets](docs/arm64.md#does-the-client-have-headroom) · [All measurements](benchmarks/results/README.md)
 
+### Scheduled WebSocket latency
+
+In a [four-worker Neoverse V3 rotation](docs/context.md#baseline-on-neoverse-v3), Rill verified **314,992 updates/s** at 2.87 µs of server CPU per update and **138 µs p99** from scheduled arrival. Each worker shared a CPU with one client sender. At saturation Rill reached 662.7K updates/s, ahead of Tokio at 649.6K and behind C++ epoll at 687.5K.
+
+Placement matters. In the [three-host sender study](docs/reserve.md), Rill met the rate, CPU and scheduled latency targets in all 15 paired Xeon trials. It missed the combination on EPYC and Neoverse N2. None of the six stacks met all three with separate client and server CPU pairs in that study.
+
 ### Memory
 
 Idle RSS counts the entire server process, including shared libraries. The client and kernel socket memory are outside that total. Both Arm64 rotations used Nettle in the shared WebSocket handshake. In a [separate x64 comparison](docs/handshake.md), Rill used **5.97 MiB** with Nettle and **10.23 MiB** with OpenSSL. Both measurements include 4,096 live WebSockets. The Rill library itself has no dependency on either provider.

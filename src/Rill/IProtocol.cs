@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Runtime.CompilerServices;
 
 namespace Rill;
 
@@ -43,11 +42,10 @@ public readonly ref struct ConnectionContext
     public nint DangerousGetSocketHandle() => slot.Fd;
 
     /// <summary>Advance through the current OnRead input. Unconsumed bytes stay buffered.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Consume(int count)
     {
-        if (!reading) ThrowNotReading();
-        if ((uint)count > (uint)(slot.End - slot.Start)) ThrowRange(nameof(count));
+        if (!reading) throw new InvalidOperationException("Consume is only valid in OnRead.");
+        if ((uint)count > (uint)(slot.End - slot.Start)) throw new ArgumentOutOfRangeException(nameof(count));
         slot.Start += count;
     }
 
@@ -62,7 +60,7 @@ public readonly ref struct ConnectionContext
 
     public void Write(ReadOnlyMemory<byte> data)
     {
-        if (!TryWrite(data)) ThrowBusy();
+        if (!TryWrite(data)) throw new InvalidOperationException("The connection is closing or has pending output.");
     }
 
     /// <summary>Borrow an array range directly until OnWritable or OnClose.
@@ -83,18 +81,13 @@ public readonly ref struct ConnectionContext
         slot.Pending.Set(payload, offset, count);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     void CheckRange(int length, int offset, int count)
     {
-        if ((uint)offset >= (uint)length) ThrowRange(nameof(offset));
-        if (count <= 0 || count > maxResponse || count > length - offset) ThrowRange(nameof(count));
-        if (!CanWrite) ThrowBusy();
+        if ((uint)offset >= (uint)length) throw new ArgumentOutOfRangeException(nameof(offset));
+        if (count <= 0 || count > maxResponse || count > length - offset)
+            throw new ArgumentOutOfRangeException(nameof(count));
+        if (!CanWrite) throw new InvalidOperationException("The connection is closing or has pending output.");
     }
-
-    // Keep exception construction out of specialized protocol callbacks.
-    static void ThrowRange(string name) => throw new ArgumentOutOfRangeException(name);
-    static void ThrowNotReading() => throw new InvalidOperationException("Consume is only valid in OnRead.");
-    static void ThrowBusy() => throw new InvalidOperationException("The connection is closing or has pending output.");
 
     public void PauseReads() => slot.Paused = true;
     public void ResumeReads() => slot.Paused = false;
@@ -117,20 +110,16 @@ public readonly ref struct ConnectionContext
         ScheduleAt(checked(Stopwatch.GetTimestamp() + delta), timerId);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static long DelayTicks(TimeSpan delay, long frequency)
     {
-        if (delay < TimeSpan.Zero) ThrowRange(nameof(delay));
+        if (delay < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(delay));
         // Exact scale factors for 100 ns and nanosecond clocks. Other
         // frequencies round up so a short delay never becomes an early timer.
         if (frequency == TimeSpan.TicksPerSecond) return delay.Ticks;
         if (frequency == 1_000_000_000) return checked(delay.Ticks * 100);
-        return Scale(delay.Ticks, frequency);
+        return checked((long)(((Int128)delay.Ticks * frequency +
+            TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond));
     }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    static long Scale(long ticks, long frequency) =>
-        checked((long)(((Int128)ticks * frequency + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond));
 
     /// <summary>Set a one-shot deadline in absolute Stopwatch timestamp units.</summary>
     public void ScheduleAt(long timestamp, int timerId)
