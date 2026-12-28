@@ -11,6 +11,9 @@
 #endif
 #include <stdio.h>
 #include <string.h>
+#ifdef WIRE_TIMESTAMPS
+#include "arrival.h"
+#endif
 
 _Static_assert(sizeof(wire_state) == 32, "incompatible state layout");
 
@@ -57,6 +60,10 @@ static void upgrade(wire_state *s, const unsigned char *in, uint32_t len, unsign
         "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", b64);
     s->consumed = size;
     s->upgraded = 1;
+#ifdef WIRE_TIMESTAMPS
+    // The diagnostic driver completes each upgrade before opening the next.
+    s->upgraded = admission();
+#endif
     s->flags = WIRE_RESET;
 }
 
@@ -106,6 +113,9 @@ void wire_step(wire_state *s, uint32_t work, const unsigned char *in, uint32_t l
     }
     if (in[0] != 0x82 || in[1] != 0x90) goto invalid;
     if (len < 22) return;
+#ifdef WIRE_TIMESTAMPS
+    uint64_t arrived = sample_clock();
+#endif
     out[0] = 0x82; out[1] = 16;
     for (int i = 0; i < 16; ++i) out[i+2] = in[i+6] ^ in[2+(i&3)];
     uint64_t seq, delta;
@@ -114,6 +124,9 @@ void wire_step(wire_state *s, uint32_t work, const unsigned char *in, uint32_t l
     if (be64toh(seq) != ++s->sequence ||
         __builtin_add_overflow(s->total, (int64_t)be64toh(delta), &s->total)) goto invalid;
     uint64_t total = htobe64((uint64_t)s->total);
+#ifdef WIRE_TIMESTAMPS
+    record_arrival(s, arrived);
+#endif
     memcpy(out+10, &total, 8);
     s->consumed = 22; s->bytes = 18;
     s->flags = WIRE_RESET;

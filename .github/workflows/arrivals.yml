@@ -1,9 +1,6 @@
 name: WebSocket arrival schedules
 
 on:
-  push:
-    branches: [perf/ws-client-reserve]
-    paths: [scripts/compare-verification.sh]
   workflow_dispatch:
     inputs:
       study:
@@ -20,14 +17,10 @@ permissions:
 
 jobs:
   compare:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-latest, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 35
     env:
-      LAB: reserve
+      LAB: ${{ inputs.study }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -65,7 +58,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ env.LAB }}-${{ matrix.runner }}
+          name: ${{ env.LAB }}
           path: |
             artifacts/${{ env.LAB }}/manifest.txt
             artifacts/${{ env.LAB }}/*.csv

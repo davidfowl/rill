@@ -10,5 +10,9 @@ case ${MATCH_HANDSHAKE:-openssl} in
   *) echo 'Expected MATCH_HANDSHAKE=openssl or nettle' >&2; exit 1 ;;
 esac
 mkdir -p "$out"
+if [[ ${WIRE_TIMESTAMPS:-0} == 1 ]]; then
+  [[ $out != artifacts/peers ]] || { echo 'Use a separate diagnostic directory' >&2; exit 1; }
+  flags+=(-DWIRE_TIMESTAMPS)
+fi
 gcc -O3 -std=gnu11 -Wall -Wextra -Werror -fPIC -shared benchmarks/peers/matched/wire.c \
   "${flags[@]}" -o "$out/librill_wire.so"

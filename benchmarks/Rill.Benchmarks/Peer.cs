@@ -8,6 +8,9 @@ internal sealed class Peer(int port) : IDisposable
 {
     internal readonly nint Fd = Native.Connect(port);
     long sequence, total;
+#if RILL_ARRIVALS
+    internal long ExpectedSequence => sequence;
+#endif
     public void Dispose() => Native.Close(Fd);
     public void Send(ReadOnlySpan<byte> data)
     {

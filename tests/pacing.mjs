@@ -1,14 +1,36 @@
 // Linux, after scripts/build-matched.sh. Three uneven client partitions,
 // partial final refill and a silent socket in the first partition.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 
 const app = 'benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll'
-const pressure = (...args)=>execFileSync('dotnet',[app,'pressure',...args],{
-  encoding:'utf8', timeout:60000,
-  env:{...process.env, RILL_WS_ORDER:'shuffle', RILL_WS_READ_PROBES:'0', RILL_WS_IDLE_MS:'3000',
-    RILL_WS_COMPLETIONS:'fifo', RILL_GC:'server'}
-}).trim().split(',')
+function pressure(...args){
+  const lanes = args.at(-1)==='pooled-sleep'
+  const r = spawnSync('dotnet',[app,'pressure',...args],{
+    encoding:'utf8', timeout:60000,
+    env:{...process.env, RILL_WS_ORDER:'shuffle', RILL_WS_READ_PROBES:'0', RILL_WS_IDLE_MS:'3000',
+      RILL_WS_COMPLETIONS:'fifo', RILL_GC:'server', RILL_WS_LANES:lanes?'1':'0',
+      RILL_WS_PACED_WARMUP:lanes?'1':'0'}
+  })
+  assert.equal(r.status,0,r.stderr)
+  const fields = r.stdout.trim().split(',')
+  const reports = r.stderr.split('\n').filter(l=>l.startsWith('LANE,')).map(l=>l.split(',').slice(1).map(Number))
+  assert.equal(reports.length,lanes?3:0)
+  if(lanes){
+    assert.match(r.stderr,/^PRIMED,2500$/m)
+    assert.deepEqual(reports.map(l=>l[0]).sort(),[0,1,2])
+    for(const l of reports) {
+      assert.equal(l.length,12)
+      assert.ok(l.every(v=>Number.isSafeInteger(v)&&v>=0))
+      const [,n,sent,checked,cpu,lag,send,total,late,miss,lagMax,totalMax]=l
+      assert.ok(cpu>0 && n>=sent && sent>=checked && sent-checked<=17)
+      assert.ok(total>=Math.max(lag,send) && miss>=late && miss<=n && lagMax>=lag && totalMax>=Math.max(lagMax,total))
+    }
+    for(const [i,k] of [[1,'updates'],[2,'dispatch_by_end'],[3,'verified_by_end'],[8,'dispatch_miss_500us'],[9,'scheduled_miss_500us']])
+      assert.equal(reports.reduce((sum,l)=>sum+l[i],0),Number(fields[keys.indexOf(k)]))
+  }
+  return fields
+}
 const keys = pressure('header')
 const values = pressure('match-rill','1024','4','1','1','2','3','17','4','buffer','20003','eager')
 assert.equal(keys.length,values.length)

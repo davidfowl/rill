@@ -68,7 +68,7 @@ case $version in
       dequeue) revision=283c91c0a6b219d2a6bc825befab6a6856549bda ;;
       readwait) revision=d98d7cfddca0d1cbb7ad80662b96e7a2626d034c ;;
       waitbatch) revision=700164da1c9b146360a8a38562c6543e01500ece ;;
-      context) revision=$(git rev-parse HEAD) ;;
+      context) revision=c0c42c3b8a8534d24a86bcf551d52c1670ac9c97 ;;
       *) exit 1 ;;
     esac ;;
   scratch) revision=3b25bd18c31e10526d4fc0677e27caa284812a1e ;;
@@ -174,6 +174,8 @@ if [[ $study == waitbatch ]]; then
 fi
 if [[ $study == context ]]; then
   bash scripts/compare-context.sh "$stage" "$out" "$rid" "${cpus%%,*}"
+  node scripts/context-report.mjs "$out"
+  cat "$out/context.md"
   export RILL_WS_PACED_WARMUP=1
 fi
 for kind in pressure network resident; do

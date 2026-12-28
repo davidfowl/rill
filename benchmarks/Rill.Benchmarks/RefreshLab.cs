@@ -201,6 +201,14 @@ static class RefreshLab
             Environment.GetEnvironmentVariable("RILL_SERVER_CPUS") != null))
             throw new ArgumentException("pressure-shards needs paired order, sender and replica CPU lists and no shared server mask");
         using var client = Process.GetCurrentProcess();
+#if RILL_ARRIVALS
+        if (!prime || !timedIdle || shards || readyFirst || probes != 0 || ordering == "linear" ||
+            verifier != null || engine is not ("match-tokio" or "match-cpp" or "match-aot-speed-wheel"))
+            throw new ArgumentException("Arrival stamps require a matched server, primer, idle expiry and ordered FIFO checks");
+        using var records = new ArrivalRecords(clients);
+        var arrivals = new ArrivalStages();
+        int[]? originalId = null;
+#endif
         using var server = new WebSocketHosts(engine, workers, idleMs, clients, replicas);
         var peers = new List<Peer>(clients);
         var threads = new List<Thread>();
@@ -228,6 +236,9 @@ static class RefreshLab
             {
                 var original = peers.ToArray();
                 var order = Order(clients, ordering == "paired" ? senders : 1);
+#if RILL_ARRIVALS
+                originalId = order;
+#endif
                 for (int i = 0; i < clients; i++) peers[i] = original[order[i]];
             }
             long until = GetTimestamp() + warm * Frequency;
@@ -266,6 +277,9 @@ static class RefreshLab
                         var reply = elastic ? new byte[18] : null;
                         int received = 0;
                         SenderTrace trace = default;
+#if RILL_ARRIVALS
+                        var stages = new ArrivalStages();
+#endif
 #if RILL_PACE_TIMELINE
                         var sent = new PaceTimeline(seconds);
                         var checkedReplies = new PaceTimeline(seconds);
@@ -467,6 +481,10 @@ static class RefreshLab
 #endif
                                                 if (now < stop) completionsInWindow++;
                                                 long elapsedTicks = now - targets[slot];
+#if RILL_ARRIVALS
+                                                long arrived = records.Read(originalId![id], peers[id].ExpectedSequence);
+                                                stages.Observe(targets[slot], timestamps[slot], arrived, now);
+#endif
                                                 due!.Add(elapsedTicks);
                                                 // Attribute both intervals of the SAME late update.
                                                 // Independent percentiles cannot be subtracted.
@@ -506,6 +524,9 @@ static class RefreshLab
                             lag.Reset();
                             due.Reset();
                             split?.Reset();
+#if RILL_ARRIVALS
+                            stages.Reset();
+#endif
                             Array.Clear(counts, start, end - start);
                             starts = completionsInWindow = hits = empty = 0;
                             late = beforeSend = afterSend = 0;
@@ -529,6 +550,9 @@ static class RefreshLab
                         lock (histogram)
                         {
                             trace.Report(lane);
+#if RILL_ARRIVALS
+                            arrivals.Merge(stages);
+#endif
                             split?.Report();
                             // Compute the individual percentiles after all senders
                             // finish. No extra clock reads inside the send loop.
@@ -629,6 +653,9 @@ static class RefreshLab
             var last = managed ? server.Single.ManagedSample() : null;
             if (failure != null) throw failure;
             long ops = histogram.Count;
+#if RILL_ARRIVALS
+            arrivals.Report(ops, lateCount, lateDispatch, lateAfter);
+#endif
             if (first != null && last != null &&
                 (first.Stats.Active != clients || last.Stats.Active != clients - silent.Length ||
                  last.Stats.Faults != 0 || last.Stats.Rejected != 0 ||

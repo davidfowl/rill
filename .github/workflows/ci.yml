@@ -82,6 +82,10 @@ jobs:
           bash -n scripts/compare-websockets.sh
           bash -n scripts/compare-poll-batches.sh
           bash -n scripts/compare-verification.sh
+          bash -n scripts/compare-context.sh
+          bash -n scripts/compare-stamps.sh
+          node --check scripts/context-report.mjs
+          node --check scripts/stamp-report.mjs
           bash -n scripts/autobahn.sh
           node --check scripts/autobahn-report.mjs
           node --check scripts/dequeue-codegen.mjs
@@ -181,6 +185,7 @@ jobs:
       - name: Check paced WebSocket deadlines, FIFO reads and independent hosts
         run: |
           node tests/pacing.mjs
+          bash scripts/compare-stamps.sh check
           node tests/split.mjs
           node tests/shards.mjs
       - name: Check paced warm-up, partial refills and progress at each cutoff
