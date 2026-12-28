@@ -701,6 +701,11 @@ static class RefreshLab
             var first = managed ? server.Single.ManagedSample() : null;
             var serverSwitches = details ? Switches.Capture(server.Pids) : null;
             var clientSwitches = details ? Switches.Capture(client.Id) : null;
+            // An explicit CPU opts into the one-worker isolation check.
+            // Take both snapshots outside the timed portion of the trial.
+            int isolated = details ? int.Parse(Environment.GetEnvironmentVariable("RILL_WS_ISOLATED_CPU") ?? "-1") : -1;
+            var serverTasks = isolated >= 0 ? RunQueue.Capture(server.Pids.Single(), isolated, true) : null;
+            var clientTasks = isolated >= 0 ? RunQueue.Capture(client.Id, isolated, false) : null;
 #if RILL_TIMING
             if (managed) server.Single.SetTiming(true);
             CallTiming.Start();
@@ -737,6 +742,11 @@ static class RefreshLab
                 stealPct = 100.0 * (b.Stolen - a.Stolen) / (b.Total - a.Total);
             var serverDelta = Switches.Delta(server.Pids, serverSwitches);
             var clientDelta = Switches.Delta([client.Id], clientSwitches);
+            if (isolated >= 0)
+            {
+                RunQueue.Report(server.Pids.Single(), isolated, true, serverTasks!);
+                RunQueue.Report(client.Id, isolated, false, clientTasks!);
+            }
             gcProbe?.GcCheckpoint(); // verified tail, connections still open
 #if RILL_TIMING
             CallTiming.Stop();
