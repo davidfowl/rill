@@ -1,9 +1,6 @@
 name: Matched transport comparison
 
 on:
-  push:
-    branches: [perf/ready-prefix]
-    paths: [src/Rill/Scheduler.cs]
   workflow_dispatch:
     inputs:
       runner:
@@ -27,12 +24,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON((github.event_name == 'push' || inputs.runner == 'both') && '["ubuntu-latest","ubuntu-24.04-arm"]' || format('["{0}"]', inputs.runner)) }}
+        runner: ${{ fromJSON(inputs.runner == 'both' && '["ubuntu-latest","ubuntu-24.04-arm"]' || format('["{0}"]', inputs.runner)) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     env:
-      LAYOUT: ${{ github.event_name == 'push' && 'constants' || inputs.layout == 'scratch-both' && 'scratch' || inputs.layout == 'prefix-both' && 'prefix' || inputs.layout }}
-      MATCH_HANDSHAKE: ${{ inputs.handshake || 'nettle' }}
+      LAYOUT: ${{ inputs.layout == 'scratch-both' && 'scratch' || inputs.layout == 'prefix-both' && 'prefix' || inputs.layout }}
+      MATCH_HANDSHAKE: ${{ inputs.handshake }}
     steps:
       - uses: actions/checkout@v4
         with:

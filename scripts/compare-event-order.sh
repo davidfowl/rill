@@ -8,9 +8,12 @@ app=$root/benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 # The span study reuses the same placement and application controls but
 # compares two source revisions. Neither changes poll order.
 study=${1:-event-order}
+# Both experiments used the linked queue. Reversing only its publication
+# loop in a newer build would leave the in-buffer prefix in forward order.
+pointer=2f97073cd6f8190096075e3c3e3565e3fc821874
 case $study in
-  event-order) builds=(forward reverse) ;;
-  span-interop) builds=(pointer span) ;;
+  event-order) builds=(forward reverse); revision=$pointer ;;
+  span-interop) builds=(pointer span); revision=6962618410d2b26e16087746eb3775ddc1f2d7cc ;;
   *) exit 2 ;;
 esac
 out=$root/artifacts/$study
@@ -32,8 +35,8 @@ export RILL_GC=server RILL_GC_REPORT=1 RILL_AOT_FINISH_BATCH=1 RILL_WS_IDLE_MS=3
 for build in "${builds[@]}"; do
   dir=$out/$build
   mkdir "$dir"
-  rev=HEAD
-  if [[ $build == pointer ]]; then rev=2f97073cd6f8190096075e3c3e3565e3fc821874; fi
+  rev=$revision
+  if [[ $build == pointer ]]; then rev=$pointer; fi
   git archive "$rev" Directory.Build.props global.json src samples benchmarks/Rill.Benchmarks \
     benchmarks/peers/RillAot tests/Rill.Tests | tar -x -C "$dir"
   (
@@ -66,7 +69,7 @@ for build in "${builds[@]}"; do
   )
 done
 {
-  echo "revision=$(git rev-parse HEAD) cpus=$cpus rounds=4 warm=2 seconds=4"
+  echo "revision=$revision cpus=$cpus rounds=4 warm=2 seconds=4"
   echo 'gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle'
   uname -srmo
   LC_ALL=C lscpu | grep -E '^(Architecture|Vendor ID|Model name|Thread\(s\) per core|Hypervisor vendor|Virtualization type):'
@@ -81,7 +84,7 @@ done
       (cd "$out" && sha256sum "$build"/src/Rill/{Native,Poller,RingMemory}.cs && stat -c '%n %s' "$build"/artifacts/peers/aot-speed/RillAot)
     fi
   done
-  if [[ $study == span-interop ]]; then echo 'pointer=2f97073cd6f8190096075e3c3e3565e3fc821874'; fi
+  if [[ $study == span-interop ]]; then echo "pointer=$pointer"; fi
 } > "$out/manifest.txt"
 for task in pressure network; do echo "profile,mode,primer,$(dotnet "$app" "$task" header)" > "$out/$task.csv"; done
 echo 'profile,mode,run,side,server_cpu,start_tasks,end_tasks,common_tasks,cpu_ns,delay_ns,slices,busiest_ns,busiest_delay_ns' > "$out/tasks.csv"

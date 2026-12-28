@@ -12,6 +12,12 @@ internal static class WebSocketHandshake
     // Sample policy for the HTTP upgrade request, including the final CRLF.
     // Once upgraded, the frame and message limits apply independently.
     internal const int Limit = 8 * 1024;
+    // RFC 6455 section 4.2.2. Validate the decoded nonce but hash the
+    // original Base64 text followed by the ASCII GUID.
+    const int NonceBytes = 16, GuidBytes = 36;
+    const int EncodedKeyBytes = (NonceBytes + 2) / 3 * 4;
+    const int DecodeCapacity = EncodedKeyBytes / 4 * 3;
+    const int EncodedAcceptBytes = (SHA1.HashSizeInBytes + 2) / 3 * 4;
     static ReadOnlySpan<byte> Prefix => "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "u8;
     internal static ReadOnlySpan<byte> BadRequest => "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"u8;
     internal static ReadOnlySpan<byte> BadVersion => "HTTP/1.1 426 Upgrade Required\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nConnection: Upgrade, close\r\nContent-Length: 0\r\n\r\n"u8;
@@ -67,7 +73,7 @@ internal static class WebSocketHandshake
             else if (Ascii.EqualsIgnoreCase(name, "Upgrade"u8)) upgrade |= Contains(value, "websocket"u8);
             else if (Ascii.EqualsIgnoreCase(name, "Sec-WebSocket-Key"u8))
             {
-                if (!key.IsEmpty || value.Length != 24) return default;
+                if (!key.IsEmpty || value.Length != EncodedKeyBytes) return default;
                 key = value;
             }
             else if (Ascii.EqualsIgnoreCase(name, "Sec-WebSocket-Version"u8))
@@ -84,9 +90,9 @@ internal static class WebSocketHandshake
                 length = true;
             }
         }
-        Span<byte> decoded = stackalloc byte[18];
-        if (!host || !connection || !upgrade || key.Length != 24 || version.IsEmpty ||
-            Base64.DecodeFromUtf8(key, decoded, out _, out int size) != OperationStatus.Done || size != 16)
+        Span<byte> decoded = stackalloc byte[DecodeCapacity];
+        if (!host || !connection || !upgrade || key.Length != EncodedKeyBytes || version.IsEmpty ||
+            Base64.DecodeFromUtf8(key, decoded, out _, out int size) != OperationStatus.Done || size != NonceBytes)
             return default;
         badVersion = !version.SequenceEqual("13"u8);
         return badVersion ? default : endpoint;
@@ -94,14 +100,14 @@ internal static class WebSocketHandshake
 
     internal static int Write(Span<byte> output, ReadOnlySpan<byte> key, DeflateOffer deflate)
     {
-        Span<byte> material = stackalloc byte[60];
+        Span<byte> material = stackalloc byte[EncodedKeyBytes + GuidBytes];
         key.CopyTo(material);
-        "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"u8.CopyTo(material[24..]);
-        Span<byte> hash = stackalloc byte[20];
+        "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"u8.CopyTo(material[EncodedKeyBytes..]);
+        Span<byte> hash = stackalloc byte[SHA1.HashSizeInBytes];
         SHA1.HashData(material, hash);
         Prefix.CopyTo(output);
         Base64.EncodeToUtf8(hash, output[Prefix.Length..], out _, out _);
-        int written = Prefix.Length + 28;
+        int written = Prefix.Length + EncodedAcceptBytes;
         "\r\n"u8.CopyTo(output[written..]);
         written += 2;
         if (deflate.Enabled) written += deflate.Write(output[written..]);

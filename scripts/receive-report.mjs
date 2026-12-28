@@ -1,6 +1,8 @@
 // node scripts/receive-report.mjs <results-directory>
 import {readFileSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
+import {checkLanes, natural, target} from './reply-checks.mjs'
+import {read} from './trial-tables.mjs'
 
 const dir = process.argv[2] ?? 'artifacts/receive'
 const files = {}
@@ -65,19 +67,51 @@ function report(files) {
   const pressure = csv('pressure'), network = csv('network'), idle = csv('resident'), loops = csv('lifetime')
   const n = profiles.length*rounds
   check(rounds>0 && network.length===2*n && pressure.length===2*n && idle.length===3*n, 'rotation')
-  if (scratch || overlap) {
-    const order = overlap ? [0,1,5,2,4,3] : [0,1,3,2]
-    const expected = {network:[],pressure:[],idle:[]}
-    for (let r=0;r<rounds;r++) for (let w=0;w<5;w++) {
-      const mode=(r+w)%5
+  const loaded = reserve ? read(dir,'loaded') : []
+  const tcp = reserve ? read(dir,'tcp') : []
+  if (reserve) {
+    const cpus = manifest.match(/\bcpus=([\d,]+)/)?.[1]
+    check(cpus?.split(',').length===4 && new Set(cpus.split(',')).size===4 &&
+      manifest.includes('client='+cpus+' server='+cpus+' workers=4') &&
+      manifest.includes('sessions=4096 rate=315000 window=16 refill=16 slack_ns=1 added_ns=1000 tcp_info=1') &&
+      manifest.includes('seconds=4 policy=SCHED_'+(shared?'OTHER':'BATCH')) &&
+      (shared ? optimized && warm===4 && rounds===3 : paired), 'sender configuration')
+    const lanes = read(dir,'lanes')
+    check(loaded.length===n && lanes.length===2*n*workers && tcp.length===3*n, 'sender rotation')
+    for (const t of [...pressure,...loaded]) {
+      const mode = t.rate===0?'saturated':loaded.includes(t)?'loaded':'fixed'
+      const matches = r=>r.profile===t.profile && r.run===t.run && r.mode===mode
+      if (t.rate) {
+        t.mode = 'shared-'+mode
+        checkLanes(t,lanes.filter(matches))
+      }
+      const wire = tcp.filter(matches), w = wire[0]
+      check(wire.length===1 && w.sockets===4092 && w.updates===t.updates &&
+        w.sent_B===22*t.updates+w.resent_B && w.received_B===18*t.updates &&
+        w.segments_out>=w.requests && w.segments_in>=w.replies &&
+        w.requests>=t.updates && w.replies>=t.updates &&
+        [w.resent_B,w.retransmits,w.window_us,w.buffer_us].every(natural), 'TCP counters')
+    }
+  }
+  if (scratch || overlap || reserve) {
+    const order = shared ? [0,1,5,2,4,3] : [0,1,3,2]
+    const expected = {network:[],pressure:[],idle:[],loaded:[],tcp:[]}
+    const modes = ['saturated','fixed','http',...(reserve?['loaded']:[]),'redis','idle']
+    for (let r=0;r<rounds;r++) for (let w=0;w<modes.length;w++) {
+      const mode=modes[(r+w)%modes.length]
       for (const pos of order) {
-        const id=profiles[(r*(overlap?2:1)+pos)%profiles.length]
-        if (mode<2) expected.pressure.push(id+'/'+(mode?offer:0))
-        else if (mode<4) expected.network.push(id+'/'+(mode===2?'http':'redis'))
-        else for (const count of [1,1024,4096]) expected.idle.push(id+'/'+count)
+        const id=profiles[(r*(shared?2:1)+pos)%profiles.length]+'/'
+        if (mode==='idle') for (const count of [1,1024,4096]) expected.idle.push(id+count)
+        else if (mode==='http'||mode==='redis') expected.network.push(id+mode)
+        else {
+          expected.tcp.push(id+mode)
+          if (mode==='loaded') expected.loaded.push(id+offer)
+          else expected.pressure.push(id+(mode==='fixed'?offer:0))
+        }
       }
     }
-    for (const [kind,rows,field] of [['pressure',pressure,'rate'],['network',network,'work'],['idle',idle,'connections']])
+    for (const [kind,rows,field] of [['pressure',pressure,'rate'],['network',network,'work'],
+      ['idle',idle,'connections'],['loaded',loaded,'rate'],['tcp',tcp,'mode']])
       check(rows.every((t,i)=>expected[kind][i]===t.profile+'/'+t[field]),kind+' trial order')
   }
   check(loops.length===(optimized?0:shared?1:2)*rounds*5, 'loop counts')
@@ -96,7 +130,7 @@ function report(files) {
               t.rss_KiB>=t.private_KiB && t.private_KiB>0, id+' idle')
         continue
       }
-      const ws = rows===pressure, ops = ws ? t.updates : t.operations
+      const ws = rows===pressure || rows===loaded, ops = ws ? t.updates : t.operations
       const server = ws ? t.cpu_us_update : t.cpu_us_op
       const client = ws ? t.client_us_update : t.client_us_op
       const rate = ws ? t.updates_s : t.ops_s
@@ -194,12 +228,34 @@ function report(files) {
     for (const id of profiles) {
       const a=group(pressure,id,t=>t.rate===offer)
       const cost=seconds=>stat(a,t=>seconds(t)*1e6/t.updates)
-      const passes=a.filter(t=>t.verified_by_end>1200000 && t.cpu_us_update<4.5 && t.scheduled_p99_us<500)
+      const passes=a.filter(target)
       check(a.every(t=>t.server_cores>0 && Math.abs(t.server_cores*t.seconds-t.cpu_s)<.001 &&
         t.client_cores*t.seconds>=t.client_user_s),id+' scheduled CPU')
       row(names[id],stat(a,'server_cores'),cost(t=>t.server_user_s),cost(t=>t.cpu_s-t.server_user_s),
         stat(a,'client_cores'),cost(t=>t.client_user_s),cost(t=>t.client_cores*t.seconds-t.client_user_s),
         passes.length+'/'+rounds)
+    }
+  }
+  if (reserve) {
+    out.push('','## Sender load at the same scheduled rate','',
+      'The loaded run adds at least 1 µs of measured sender thread CPU per update before dispatch. Busy is the busiest sender’s CPU time divided by elapsed wall time. Both modes use the scheduled pass criteria above.','')
+    row('Server','Sender','Verified k/s','Server µs','Client µs','Added µs','Busy','Dispatch p99 ms','Scheduled p99 ms','Passes')
+    row('---','---',...Array(8).fill('---:'))
+    for (const id of profiles) for (const rows of [pressure,loaded]) {
+      const a=group(rows,id,t=>t.rate===offer)
+      row(names[id],rows===pressure?'ordinary':'loaded',stat(a,t=>t.verified_by_end/4000),
+        stat(a,'cpu_us_update'),stat(a,'client_us_update'),stat(a,'work'),stat(a,t=>100*t.busy,1)+'%',
+        stat(a,t=>t.dispatch_p99_us/1000,3),stat(a,t=>t.scheduled_p99_us/1000,3),a.filter(target).length+'/'+rounds)
+    }
+    out.push('','## TCP counters','',
+      'Client TCP_INFO deltas across 4,092 active streams per trial, including drain. Each verified update accounts for 22 request bytes and 18 reply bytes. Extra segments are total segments less data segments.','')
+    row('Server','Mode','Request data/update','Reply data/update','Extra out/1K','Extra in/1K','Retransmits')
+    row('---','---',...Array(5).fill('---:'))
+    for (const id of profiles) for (const mode of ['saturated','fixed','loaded']) {
+      const a=tcp.filter(t=>t.profile===id && t.mode===mode)
+      row(names[id],mode,stat(a,t=>t.requests/t.updates,4),stat(a,t=>t.replies/t.updates,4),
+        stat(a,t=>1000*(t.segments_out-t.requests)/t.updates),
+        stat(a,t=>1000*(t.segments_in-t.replies)/t.updates),stat(a,'retransmits',1))
     }
   }
   out.push('','## Idle WebSockets','',

@@ -101,6 +101,7 @@ internal readonly record struct DeflateOffer(int Window, bool Reset, bool Server
 internal static class WebSocketDeflate
 {
     internal const int Block = 1024;
+    const int InflateBufferBytes = 4 * 1024; // Drain in chunks regardless of the decompressed size.
     static readonly Input Feed = new();
     [ThreadStatic] static MemoryStream? staging;
 
@@ -132,7 +133,7 @@ internal static class WebSocketDeflate
         // RFC 7692 omits the final four octets of the sync flush.
         if (last) source.Write([0, 0, 255, 255]);
         source.Position = 0;
-        Span<byte> buffer = stackalloc byte[4096];
+        Span<byte> buffer = stackalloc byte[InflateBufferBytes];
         try
         {
             int n;

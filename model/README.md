@@ -96,3 +96,9 @@ This model assumes a trusted decoder supplies releases for the correct live tick
 Two workers can take turns on either of two connections. Four buffers can move between the pool, workers and connections. A tag on each unread buffer records which stream wrote it. A turn can receive bytes, consume them, grow the buffer, publish the connection or drop it. `InputSafety` requires exclusive ownership and checks that each unread stream can still find its own data. The negative control leaves a published array on the worker. A single receive followed by publication suffices to break the invariant.
 
 This is a bounded safety check. It assumes exclusive turns and an atomic publication boundary. It abstracts byte offsets, compaction, array sizes and native reads. The [fragmentation tests](../tests/Rill.Tests/BulkTests.cs) check parsing at byte boundaries.
+
+## Can the owner reuse the poll buffer as the front of its queue?
+
+[ReadyPrefix](ReadyPrefix.tla) checks a single owner against the original FIFO. Polls return up to three cookies in any order, including duplicates and a rejected generation. The owner can compact an empty queue's new arrivals in place. A later timer, admission or yield either coalesces with a queued slot or joins the linked tail. A poll cannot overwrite an unconsumed prefix.
+
+TLC compares order, membership, uniqueness and depth after every transition. Under weak fairness for dequeue, each queued slot eventually gets a turn. The negative control serves a later linked slot first. It breaks FIFO order as soon as both parts contain work. This model assumes atomic owner actions and a correct generation check. It abstracts timer payloads, callback duration, the OS and concurrent producers before their work reaches the owner.
