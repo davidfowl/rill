@@ -158,6 +158,7 @@ unset RILL_WS_TCPINFO RILL_WS_IDLE_PROBE RILL_WS_DRIVER
   lscpu -e=CPU,CORE,SOCKET,CACHE
   if [[ -r /sys/fs/cgroup/cpu.max ]]; then cat /sys/fs/cgroup/cpu.max; fi
   dotnet --version
+  dotnet --list-runtimes | awk '/^Microsoft.NETCore.App / {print $1,$2}'
   rustc --version
   g++ -dumpfullversion
   sha256sum artifacts/peers/{librill_wire.so,http.bin,redis.bin,cpp-matched,rust/release/tokio-matched} \
@@ -165,7 +166,18 @@ unset RILL_WS_TCPINFO RILL_WS_IDLE_PROBE RILL_WS_DRIVER
   for name in "${builds[@]}"; do (cd "$stage" && sha256sum "$name/artifacts/peers/aot-speed/RillAot"); done
   if [[ $layout != paired ]]; then
     java -version 2>&1
-    pkg-config --modversion libuv
+    if [[ -n ${UV_SOURCE:-} ]]; then
+      # Match the static build path in build-event-peers.sh. An unrelated
+      # system libuv.pc may be missing or report a different version.
+      awk '/^#define UV_VERSION_MAJOR / {major=$3}
+           /^#define UV_VERSION_MINOR / {minor=$3}
+           /^#define UV_VERSION_PATCH / {patch=$3}
+           END {if(!major || minor=="" || patch=="") exit 1
+                print "libuv static " major "." minor "." patch}' "$UV_SOURCE/include/uv/version.h"
+      (cd "$UV_SOURCE" && sha256sum libuv.a)
+    else
+      pkg-config --modversion libuv
+    fi
     sha256sum artifacts/peers/{uv-matched,libnetty_wire.so,netty/Matched*.class} \
       benchmarks/peers/Kestrel/bin/Release/net11.0/Rill.KestrelPeer.dll
   fi

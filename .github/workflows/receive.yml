@@ -1,6 +1,9 @@
 name: Matched transport comparison
 
 on:
+  push:
+    branches: [perf/net11-capacity]
+    paths: [.github/workflows/receive.yml]
   workflow_dispatch:
     inputs:
       runner:
@@ -21,11 +24,15 @@ permissions:
 
 jobs:
   matched:
-    runs-on: ${{ inputs.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest","ubuntu-24.04-arm"]' || format('["{0}"]', inputs.runner)) }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
-      LAYOUT: ${{ inputs.layout }}
-      MATCH_HANDSHAKE: ${{ inputs.handshake }}
+      LAYOUT: ${{ inputs.layout || 'isolated315' }}
+      MATCH_HANDSHAKE: ${{ inputs.handshake || 'nettle' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -56,10 +63,19 @@ jobs:
         run: bash scripts/compare-write-range.sh
       - name: Compare on one runner
         run: bash scripts/receive-lab.sh
+      - name: Record the complete six-stack comparison
+        if: env.LAYOUT == 'isolated315'
+        run: |
+          cd artifacts/receive
+          for file in manifest.txt pressure.csv network.csv resident.csv lifetime.csv allocations.csv intervals.txt; do
+            echo "BEGIN $file"
+            cat "$file"
+            echo "END $file"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: receive
+          name: receive-${{ matrix.runner }}
           path: |
             artifacts/receive/*
             artifacts/write-range/*
