@@ -18,4 +18,17 @@ internal static class SenderCpu
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
         return time.Seconds * 1_000_000_000 + time.Nanoseconds;
     }
+
+    // Client capacity control. Measure scheduled thread CPU, excluding
+    // descheduling. Count the clock reads and any overshoot as work too.
+    internal static long Spend(long nanoseconds)
+    {
+        long start = Now(), elapsed;
+        do
+        {
+            Thread.SpinWait(8);
+            elapsed = Now() - start;
+        } while (elapsed < nanoseconds);
+        return elapsed;
+    }
 }

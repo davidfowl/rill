@@ -11,9 +11,9 @@ study=${1:-verification}
 case $study in
   verification) client=$a,$b workers=2 policy=other ;;
   ownership) client=$cpus workers=4 policy=batch ;;
-  reserve) client=$cpus workers=4 policy=batch ;;
+  reserve|capacity) client=$cpus workers=4 policy=batch ;;
   segments) client=$a,$b workers=2 policy=batch ;;
-  *) echo "Expected verification, ownership, reserve or segments" >&2; exit 1 ;;
+  *) echo "Expected verification, ownership, reserve, capacity or segments" >&2; exit 1 ;;
 esac
 out=artifacts/$study
 if [[ -e $out ]]; then out=$(mktemp -d "$out.XXXXXXXX"); fi
@@ -22,16 +22,17 @@ echo "Data in $out"
 export RILL_GC=server RILL_GC_REPORT=1 RILL_AOT_FINISH_BATCH=1 RILL_WS_PACED_WARMUP=1
 export RILL_WS_IDLE_MS=3000 RILL_WS_COMPLETIONS=fifo RILL_WS_ORDER=shuffle RILL_SERVER_CPUS=$c,$d
 unset RILL_WS_WORKER_CPUS RILL_WS_REPLICA_CPUS RILL_NET_CPUS RILL_WS_READ_PROBES DOTNET_PROCESSOR_COUNT RILL_WS_LANES
-unset RILL_WS_TCPINFO RILL_WS_VERIFIER_CPUS RILL_WS_DRIVER
-if [[ $study == ownership || $study == reserve ]]; then
+unset RILL_WS_TCPINFO RILL_WS_VERIFIER_CPUS RILL_WS_DRIVER RILL_WS_CLIENT_WORK_NS
+if [[ $study == ownership || $study == reserve || $study == capacity ]]; then
   export RILL_WS_SENDER_CPUS=$cpus RILL_WS_WORKER_CPUS=$cpus RILL_SERVER_CPUS=$cpus
   unset RILL_WS_VERIFIER_CPUS
 fi
 readelf -d artifacts/peers/librill_wire.so | grep 'NEEDED.*libnettle\.' >/dev/null
 {
   echo "revision=$(git rev-parse HEAD) client=$client server=$RILL_SERVER_CPUS workers=$workers rounds=3 warm=2 seconds=4"
-  if [[ $study == reserve ]]; then
-    echo "study=reserve paired=$cpus disjoint_client=$a,$b disjoint_server=$c,$d policy=batch window=16 refill=16"
+  if [[ $study == reserve || $study == capacity ]]; then
+    echo "study=$study paired=$cpus disjoint_client=$a,$b disjoint_server=$c,$d policy=batch window=16 refill=16"
+    if [[ $study == capacity ]]; then echo 'loaded_ns=1000 rate=315000'; fi
   fi
   uname -srmo
   LC_ALL=C lscpu | grep -E '^(Architecture|Vendor ID|Model name|Thread\(s\) per core|Hypervisor vendor|Virtualization type):'
@@ -44,6 +45,7 @@ readelf -d artifacts/peers/librill_wire.so | grep 'NEEDED.*libnettle\.' >/dev/nu
   fi
   if [[ -r /sys/fs/cgroup/cpu.max ]]; then cat /sys/fs/cgroup/cpu.max; fi
   dotnet --version
+  dotnet --list-runtimes | awk '/^Microsoft.NETCore.App / {print $1,$2}'
   pkg-config --modversion nettle
   rustc --version
   g++ -dumpfullversion
@@ -61,10 +63,14 @@ if [[ $study == verification ]]; then
 elif [[ $study == segments ]]; then
   echo 'scenario,profile,run,sockets,updates,bytes_sent,bytes_received,bytes_retransmitted,data_out,data_in,segs_out,segs_in,retransmits,rwnd_limited_us,sndbuf_limited_us' | tee "$out/tcp.csv"
   cases=(direct315 reverse360 shared315 mixed315 direct360 reverse315 info315)
-elif [[ $study == reserve ]]; then
+elif [[ $study == reserve || $study == capacity ]]; then
   export RILL_WS_LANES=1
   echo 'scenario,profile,run,lane,updates,dispatch_by_end,verified_by_end,cpu_ns,dispatch_p99_us,p99_us,scheduled_p99_us,dispatch_miss_500us,scheduled_miss_500us,dispatch_max_us,scheduled_max_us' | tee "$out/lanes.csv"
   cases=(spin315 separate360 fixed315 park360 separate315 spin360 park315)
+  if [[ $study == capacity ]]; then
+    echo 'scenario,profile,run,lane,updates,ns,work_cpu_ns' > "$out/work.csv"
+    cases=(park315 separateDueLoaded315 due315 separateParkLoaded315 parkLoaded315 separateDue315 dueLoaded315 separatePark315)
+  fi
 else
   cases=(paired315 shuffle360 paired300 shuffle315 paired360 shuffle300)
 fi
@@ -94,7 +100,7 @@ for run in 1 2 3; do
       batch) rate=315000 pacing=pooled-batch window=16 refill=8 ;;
       elastic) rate=315000 pacing=pooled-elastic refill=8 ;;
       reserve) rate=360000 pacing=pooled-elastic refill=8 ;;
-      fixed*|spin*|park*|separate*)
+      fixed*|spin*|park*|due*|separate*)
         rate=$(( ${scenario: -3} * 1000 ))
         workers=4 count=3 client=$cpus window=16 refill=16 pacing=pooled-batch
         export RILL_WS_ORDER=paired RILL_WS_WORKER_CPUS=$cpus RILL_SERVER_CPUS=$cpus
@@ -111,8 +117,14 @@ for run in 1 2 3; do
         rate=$(( ${scenario: -3} * 1000 ))
         count=3 window=16 pacing=fixed ;;
     esac
+    if [[ $study == capacity ]]; then
+      count=3 pacing=pooled-sleep
+      if [[ $scenario == due* || $scenario == separateDue* ]]; then pacing=pooled-due; fi
+      unset RILL_WS_CLIENT_WORK_NS
+      if [[ $scenario == *Loaded* ]]; then export RILL_WS_CLIENT_WORK_NS=1000; fi
+    fi
     mode=("$pacing")
-    if [[ $study == reserve ]]; then
+    if [[ $study == reserve || $study == capacity ]]; then
       senders=$workers
       export RILL_WS_SENDER_CPUS=$client
     elif [[ $pacing == fixed ]]; then
@@ -148,9 +160,13 @@ for run in 1 2 3; do
         [[ $(grep -c '^SPLIT,' "$log") == 1 ]]
         sed -n "s/^SPLIT,/$scenario,$profile,$run,/p" "$log" | tee -a "$out/split.csv"
       fi
-      if [[ $study == reserve ]]; then
+      if [[ $study == reserve || $study == capacity ]]; then
         [[ $(grep -c '^LANE,' "$log") == "$senders" ]]
         sed -n "s/^LANE,/$scenario,$profile,$run,/p" "$log" | sort -t, -k4,4n | tee -a "$out/lanes.csv"
+      fi
+      if [[ $study == capacity && $scenario == *Loaded* ]]; then
+        [[ $(grep -c '^WORK,' "$log") == "$senders" ]]
+        sed -n "s/^WORK,/$scenario,$profile,$run,/p" "$log" | sort -t, -k4,4n >> "$out/work.csv"
       fi
       sed "s/^/$scenario,$profile,/" "$log.row" | tee -a "$out/pressure.csv"
     done

@@ -10,10 +10,12 @@ const config=/^revision=[0-9a-f]{40} client=([\d,]+) server=([\d,]+) workers=([2
 assert.ok(config)
 const [client,server]=config.slice(1,3).map(list=>list.split(',').map(Number))
 const workers=Number(config[3]), ownership=workers===4
-const reserve=study.startsWith('study=reserve ')
+const capacity=study.startsWith('study=capacity ')
+const reserve=capacity||study.startsWith('study=reserve ')
 if(reserve){
   assert.ok(ownership)
-  assert.equal(study,`study=reserve paired=${client} disjoint_client=${client.slice(0,2)} disjoint_server=${client.slice(2)} policy=batch window=16 refill=16`)
+  assert.equal(study,`study=${capacity?'capacity':'reserve'} paired=${client} disjoint_client=${client.slice(0,2)} disjoint_server=${client.slice(2)} policy=batch window=16 refill=16`)
+  if(capacity)assert.equal(read('manifest.txt').split('\n')[2],'loaded_ns=1000 rate=315000')
 }
 assert.equal(client.length,workers)
 assert.equal(server.length,workers)
@@ -30,9 +32,15 @@ function csv(file){
 }
 const pressure=csv('pressure.csv'), split=ownership?[]:csv('split.csv')
 const lanes=reserve?csv('lanes.csv'):[]
+const work=capacity?csv('work.csv'):[]
 const profiles=['rill','cpp','tokio','libuv','netty','kestrel']
 const names=['Rill','C++ epoll','Tokio','libuv','Netty','Kestrel']
-const scenarios=reserve?{
+const scenarios=capacity?{
+  park315:[3,315000,'pooled-sleep',16,16], parkLoaded315:[3,315000,'pooled-sleep',16,16],
+  due315:[3,315000,'pooled-due',16,16], dueLoaded315:[3,315000,'pooled-due',16,16],
+  separatePark315:[3,315000,'pooled-sleep',16,16], separateParkLoaded315:[3,315000,'pooled-sleep',16,16],
+  separateDue315:[3,315000,'pooled-due',16,16], separateDueLoaded315:[3,315000,'pooled-due',16,16]
+}:reserve?{
   fixed315:[3,315000,'batch',16,16],
   spin315:[3,315000,'pooled-batch',16,16], park315:[3,315000,'pooled-sleep',16,16],
   spin360:[3,360000,'pooled-batch',16,16], park360:[3,360000,'pooled-sleep',16,16],
@@ -95,6 +103,16 @@ for(const t of pressure){
     assert.equal(t.least,Math.floor(Math.min(...a.map(l=>l.updates))*threads/4092))
     assert.equal(t.most,Math.ceil(Math.max(...a.map(l=>l.updates))*threads/4092))
     t.senderSeconds=sum('cpu_ns')/1e9
+    if(capacity){
+      const costs=work.filter(w=>same(w,t))
+      t.extraNs=0
+      assert.equal(costs.length,t.scenario.includes('Loaded')?threads:0)
+      for(const [i,w] of costs.entries()){
+        assert.ok(w.lane===i && w.updates===a[i].updates && w.ns===1000 &&
+          Number.isSafeInteger(w.work_cpu_ns) && w.work_cpu_ns>=w.ns*w.updates && w.work_cpu_ns<=a[i].cpu_ns)
+        t.extraNs+=w.work_cpu_ns
+      }
+    }
     t.worstLane=Math.max(...a.map(l=>l.scheduled_p99_us))
     // The parent's process counters can have a resolution of 10 ms.
     assert.ok(t.senderSeconds<=t.client_cores*t.seconds+0.025)
@@ -114,6 +132,7 @@ for(const t of pressure){
   Object.assign(t,s)
 }
 assert.equal(lanes.length,reserve?pressure.reduce((n,t)=>n+t.senders,0):0)
+if(capacity)assert.equal(work.length,lanes.length/2)
 const rows=[]
 function table(labels){
   rows.push('| '+labels.join(' | ')+' |','|---|---|'+labels.slice(2).map(()=> '---:|').join(''))
@@ -130,10 +149,32 @@ function group(scenario,i){
   assert.deepEqual(a.map(t=>t.run),[1,2,3])
   return a
 }
-if(reserve) headroom()
+if(capacity) clientWork()
+else if(reserve) headroom()
 else if(ownership) placement()
 else verification()
 writeFileSync(join(dir,'summary.md'),rows.join('\n')+'\n')
+
+function clientWork(){
+  rows.push('# How much extra work can the client absorb?','',
+    'Each row is the median of three trials at 315K arrivals/s. Park claims a group before sleeping. Due claims it only after the last arrival is due. Loaded trials add at least 1 µs of measured client thread CPU per active update before dispatch. The work column includes clock overhead and overshoot.','',
+    'Rates count replies verified by four seconds. Times are µs per update through drain. A pass requires over 300K/s, server CPU below 4.5 µs and scheduled p99 below 500 µs together. Progress compares the least and most updated active sessions.','')
+  for(const separate of [false,true]){
+    if(separate)rows.push('')
+    rows.push(separate?'## Two senders and two workers on disjoint CPU pairs':'## Four pinned sender and worker pairs','')
+    table(['Mode','Server','Verified k/s','Work','Client CPU','Server CPU','Dispatch p99','Send p99','Scheduled p99','Worst lane p99','Progress','Passes'])
+    for(const [scenario,[count]] of Object.entries(scenarios)){
+      if(scenario.startsWith('separate')!==separate)continue
+      for(let i=0;i<count;i++){
+        const a=group(scenario,i)
+        row(scenario,names[i],median(a,t=>t.verified_by_end/4000,3),median(a,t=>t.extraNs/t.updates/1000,3),
+          median(a,t=>t.client_us_update),median(a,t=>t.cpu_us_update),median(a,t=>t.dispatch_p99_us,0),
+          median(a,t=>t.p99_us,0),median(a,t=>t.scheduled_p99_us,0),median(a,t=>t.worstLane,0),
+          median(a,t=>100*t.least/t.most,1)+'%',a.filter(pass).length+'/3')
+      }
+    }
+  }
+}
 
 function headroom(){
   rows.push('# WebSocket sender capacity','',

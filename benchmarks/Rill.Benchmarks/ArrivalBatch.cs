@@ -23,6 +23,24 @@ internal static class ArrivalBatch
     internal static long Claim(ref long lastClaimed, int size) =>
         Interlocked.Add(ref lastClaimed, size) - size + 1;
 
+    // Leave future work unclaimed while asleep. A different sender can
+    // acquire this range if it wakes first. On losing the race, recompute
+    // the deadline from the new cursor and this sender's number of active
+    // slots. Two senders may have different numbers of silent sockets.
+    internal static long ClaimDue(ref long lastClaimed, int size, long limit, long origin, int rate)
+    {
+        while (true)
+        {
+            long previous = Volatile.Read(ref lastClaimed);
+            long first = previous + 1;
+            if (first >= limit) return limit;
+            long last = Last(first, limit, 1, size);
+            Wait(origin + (long)(((Int128)last * Frequency) / rate), true);
+            if (Interlocked.CompareExchange(ref lastClaimed, last, previous) == previous)
+                return first;
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     readonly struct Timespec(long seconds, long nanoseconds)
     {

@@ -5,16 +5,23 @@ import { spawnSync } from 'node:child_process'
 
 const app = 'benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll'
 function pressure(...args){
-  const lanes = args.at(-1)==='pooled-sleep'
+  const lanes = ['pooled-sleep','pooled-due'].includes(args.at(-1))
+  const work = lanes && args[7]===args[8] ? 1000 : 0
   const r = spawnSync('dotnet',[app,'pressure',...args],{
     encoding:'utf8', timeout:60000,
     env:{...process.env, RILL_WS_ORDER:'shuffle', RILL_WS_READ_PROBES:'0', RILL_WS_IDLE_MS:'3000',
       RILL_WS_COMPLETIONS:'fifo', RILL_GC:'server', RILL_WS_LANES:lanes?'1':'0',
-      RILL_WS_PACED_WARMUP:lanes?'1':'0'}
+      RILL_WS_PACED_WARMUP:lanes?'1':'0', RILL_WS_CLIENT_WORK_NS:String(work)}
   })
   assert.equal(r.status,0,r.stderr)
   const fields = r.stdout.trim().split(',')
   const reports = r.stderr.split('\n').filter(l=>l.startsWith('LANE,')).map(l=>l.split(',').slice(1).map(Number))
+  const loads = r.stderr.split('\n').filter(l=>l.startsWith('WORK,')).map(l=>l.split(',').slice(1).map(Number))
+  assert.equal(loads.length,work?3:0)
+  for(const [id,n,ns,cpu] of loads){
+    const lane=reports.find(l=>l[0]===id)
+    assert.ok(ns===work && lane[1]===n && cpu>=n*ns && cpu<=lane[4])
+  }
   assert.equal(reports.length,lanes?3:0)
   if(lanes){
     assert.match(r.stderr,/^PRIMED,2500$/m)
@@ -67,7 +74,7 @@ console.log('Verified '+p.updates+' pooled arrivals and per-socket progress')
 
 // Full and partial refills cross silent slots and wrap. With a seven-slot
 // refill, ten older positions stay pending and the final group is short.
-for (const pacing of ['batch','sleep','pooled-batch','pooled-sleep']) for (const refill of ['17','7']) {
+for (const pacing of ['batch','sleep','pooled-batch','pooled-sleep','pooled-due']) for (const refill of ['17','7']) {
   const row = pressure('match-rill','1024','4','1','3','2','3','17',refill,'buffer','20003',pacing)
   assert.equal(row.length,keys.length)
   const b = Object.fromEntries(keys.map((k,i)=>[k,row[i]]))

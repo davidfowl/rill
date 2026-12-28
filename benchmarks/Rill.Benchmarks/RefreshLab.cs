@@ -15,8 +15,8 @@ static class RefreshLab
     internal static void Pressure(string[] args)
     {
         if (args is [_, "header"]) { Console.WriteLine(Header + Extra); return; }
-        if (args.Length is not (11 or 12) && !(args.Length == 13 && args[12] is "eager" or "pooled" or "batch" or "sleep" or "pooled-batch" or "pooled-sleep" or "pooled-elastic" or "split"))
-            throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s [eager|pooled|batch|sleep|pooled-batch|pooled-sleep|pooled-elastic|split]]");
+        if (args.Length is not (11 or 12) && !(args.Length == 13 && args[12] is "eager" or "pooled" or "batch" or "sleep" or "pooled-batch" or "pooled-sleep" or "pooled-due" or "pooled-elastic" or "split"))
+            throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s [eager|pooled|batch|sleep|pooled-batch|pooled-sleep|pooled-due|pooled-elastic|split]]");
         int N(int i) => int.Parse(args[i]);
         Run(args[1], N(2), N(3), N(4), N(5), N(6), N(7), N(8), N(9), args[10], args.Length >= 12 ? N(11) : 0, true,
             args[0] == "pressure-shards", args.Length == 13 ? args[12] : "fixed");
@@ -124,10 +124,14 @@ static class RefreshLab
         int rate = 0, bool details = false, bool shards = false, string pacing = "fixed")
     {
         bool elastic = pacing == "pooled-elastic";
-        bool sleep = pacing is "sleep" or "pooled-sleep";
-        bool eager = pacing == "eager", pooled = elastic || pacing is "pooled" or "pooled-batch" or "pooled-sleep";
+        bool claimDue = pacing == "pooled-due";
+        bool sleep = claimDue || pacing is "sleep" or "pooled-sleep";
+        bool eager = pacing == "eager", pooled = elastic || claimDue || pacing is "pooled" or "pooled-batch" or "pooled-sleep";
         bool batch = elastic || sleep || pacing is "batch" or "pooled-batch";
         bool lanes = details && Environment.GetEnvironmentVariable("RILL_WS_LANES") == "1";
+        int workNs = details ? int.Parse(Environment.GetEnvironmentVariable("RILL_WS_CLIENT_WORK_NS") ?? "0") : 0;
+        if (workNs != 0 && (workNs is < 0 or > 10000 || !lanes || !pooled || !sleep || window != refill))
+            throw new ArgumentException("Client work requires 1-10000 ns, lane counters and a full pooled-sleep or pooled-due refill");
         if (lanes && (!OperatingSystem.IsLinux() || !Environment.Is64BitProcess || rate <= 0 || pacing == "split"))
             throw new ArgumentException("Lane counters require paced inline verification on 64-bit Linux");
         int idleMs = details && Environment.GetEnvironmentVariable("RILL_WS_IDLE_MS") is { } idle ? int.Parse(idle) : 3000;
@@ -280,6 +284,7 @@ static class RefreshLab
                             for (int id = start; id < end; id++) poller.Arm(peers[id].Fd, false, true, id);
                         var events = readyFirst ? new long[Math.Min(window, 64)] : null;
                         long polls = 0, misses = 0, waits = 0;
+                        long workCpu = 0;
                         long late = 0, beforeSend = 0, afterSend = 0;
                         long starts = 0, completionsInWindow = 0, hits = 0, empty = 0;
                         var timestamps = new long[readyFirst ? end - start : window];
@@ -339,15 +344,26 @@ static class RefreshLab
                                     int size = timedIdle ? ArrivalBatch.ActiveSlots(start, end, offset, free) : free;
                                     if (size > 0)
                                     {
-                                        if (pooled)
-                                        {
-                                            ordinal = ArrivalBatch.Claim(ref nextArrival, size);
-                                            if (ordinal >= limit) break;
-                                        }
-                                        long last = ArrivalBatch.Last(ordinal, limit, pooled ? 1 : senders, size);
                                         trace.Enter(Phase.Pace, GetTimestamp());
-                                        ArrivalBatch.Wait(origin + (long)(((Int128)last * Frequency) / rate), sleep);
+                                        if (claimDue)
+                                        {
+                                            ordinal = ArrivalBatch.ClaimDue(ref nextArrival, size, limit, origin, rate);
+                                        }
+                                        else
+                                        {
+                                            if (pooled) ordinal = ArrivalBatch.Claim(ref nextArrival, size);
+                                            if (ordinal < limit)
+                                            {
+                                                long last = ArrivalBatch.Last(ordinal, limit, pooled ? 1 : senders, size);
+                                                ArrivalBatch.Wait(origin + (long)(((Int128)last * Frequency) / rate), sleep);
+                                            }
+                                        }
                                         trace.Enter(Phase.Other, GetTimestamp());
+                                        if (ordinal >= limit) break;
+                                        // Only charge real sends, after release and before
+                                        // dispatch. No previous group remains outstanding.
+                                        if (workNs != 0)
+                                            workCpu += SenderCpu.Spend(Math.Min(size, limit - ordinal) * workNs);
                                     }
                                 }
                                 while (pending < fillTo && (!paced || ordinal < limit))
@@ -549,6 +565,7 @@ static class RefreshLab
                         }
                         trace.Prepare();
                         polls = misses = waits = 0;
+                        workCpu = 0;
                         io?.Reset();
                         if (lanes) _ = SenderCpu.Now();
                         ready.Signal();
@@ -572,6 +589,12 @@ static class RefreshLab
                             arrivals.Merge(stages);
 #endif
                             split?.Report();
+                            if (workNs != 0)
+                            {
+                                if (workCpu < h.Count * workNs || workCpu > cpu)
+                                    throw new IOException("Invalid client work accounting");
+                                Console.Error.WriteLine($"WORK,{lane},{h.Count},{workNs},{workCpu}");
+                            }
                             // Compute the individual percentiles after all senders
                             // finish. No extra clock reads inside the send loop.
                             if (lanes)
