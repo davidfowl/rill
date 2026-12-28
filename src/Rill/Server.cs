@@ -322,12 +322,13 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         int index = 0;
         try
         {
+            using var registered = config.UseRio ? new RioAccept(listener, () => stopping) : null;
             while (!stopping)
             {
-                if (listenerPoll.Wait(events, IdleWaitUs, scratch) == 0) continue;
+                if (registered == null && listenerPoll.Wait(events, IdleWaitUs, scratch) == 0) continue;
                 while (!stopping)
                 {
-                    nint fd = Native.Accept(listener);
+                    nint fd = registered == null ? Native.Accept(listener) : registered.Next();
                     if (fd == -1) break;
                     if (live.Count >= config.MaxConnections)
                     {

@@ -168,7 +168,9 @@ internal sealed class RioQueue : IDisposable
         if (length <= 0 || (uint)offset > CompletionPool.InlineBytes || length > CompletionPool.InlineBytes - offset)
             throw new ArgumentOutOfRangeException(nameof(length));
         var range = new Buffer { Id = slice.Page.Id, Offset = (uint)(slice.Offset + offset), Length = (uint)length };
-        return (write ? send : receive)(rq, range, 1, 0, request) != 0 ? 0 : Native.Error;
+        if ((write ? send : receive)(rq, range, 1, 0, request) != 0) return 0;
+        int code = Native.Error;
+        return code == 0 ? -1 : code;
     }
 
     internal void Wake()
