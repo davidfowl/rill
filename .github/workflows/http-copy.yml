@@ -1,0 +1,65 @@
+name: HTTP copy profiles
+
+on:
+  push:
+    branches: [perf/http-copy]
+    paths: [.github/workflows/http-copy.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build and test the three HTTP servers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-dev libfmt-dev nettle-dev strace linux-tools-generic
+          MATCH_HANDSHAKE=nettle bash scripts/build-matched.sh
+          node tests/matched.mjs
+          bash scripts/http-copy-host.sh
+      - name: Measure untraced HTTP and sample copies in separate processes
+        run: |
+          if /usr/bin/perf version; then
+            export PROFILE_PERF=/usr/bin/perf
+          else
+            export PROFILE_PERF=$(find /usr/lib/linux-tools -name perf | sort -V | tail -1)
+          fi
+          test -x "$PROFILE_PERF"
+          bash scripts/compare-http-copy.sh
+      - name: Preserve counters and offsets
+        if: always()
+        run: |
+          cd artifacts/http-copy
+          for file in manifest.txt trace.csv cpu.csv leaves.csv diagnostics.csv network.csv; do
+            if [[ -s $file ]]; then
+              echo "BEGIN $file"
+              cat "$file"
+              echo "END $file"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: http-copy-${{ matrix.runner }}
+          path: |
+            artifacts/http-copy/*.csv
+            artifacts/http-copy/*.txt
+            artifacts/http-copy/summary.md
+          if-no-files-found: warn

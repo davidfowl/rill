@@ -24,6 +24,32 @@ internal readonly struct MatchedProtocol : IProtocol<MatchedState>
 #if RILL_HTTP_LAYOUT
     static int fileStart;
 
+    // Read the header and body straight into their final storage. Keep the
+    // offset fixed even if a GC occurs between partial sends. "line" needs
+    // only 63 bytes of padding. Numeric controls vary the page offset.
+    static unsafe byte[] ReadFixture(string path, int size)
+    {
+        string? placement = Environment.GetEnvironmentVariable("RILL_HTTP_SOURCE");
+        if (placement is null or "array")
+        {
+            var original = File.ReadAllBytes(path);
+            if (original.Length != size) throw new InvalidDataException("Incorrect HTTP fixture length");
+            return original;
+        }
+        if (Environment.GetEnvironmentVariable("RILL_HTTP_OFFSET") != null)
+            throw new ArgumentException("Select one HTTP layout control");
+        int mask = placement == "line" ? 63 : 4095;
+        int target = placement == "line" ? 0 : int.Parse(placement);
+        if ((uint)target > mask) throw new ArgumentOutOfRangeException(nameof(placement));
+        byte[] payload = GC.AllocateUninitializedArray<byte>(size + mask, pinned: true);
+        fixed (byte* p = payload)
+            fileStart = (target - (int)((nuint)p & (uint)mask)) & mask;
+        using var file = File.OpenRead(path);
+        if (file.Length != size) throw new InvalidDataException("Incorrect HTTP fixture length");
+        file.ReadExactly(payload.AsSpan(fileStart, size));
+        return payload;
+    }
+
     // Diagnostic only. Compare the original array with a pinned fixture at
     // controlled page offsets. Record the offset, never the address.
     static unsafe void Layout(int size)
@@ -58,12 +84,20 @@ internal readonly struct MatchedProtocol : IProtocol<MatchedState>
             _ => throw new ArgumentException(nameof(name))
         };
         work = kind;
-        fixture = size == 0 ? [] : File.ReadAllBytes($"artifacts/peers/{name}.bin");
-        if (fixture.Length != size || Marshal.SizeOf<WireState>() != 32)
-            throw new InvalidDataException("Incorrect fixture or ABI");
+        if (Marshal.SizeOf<WireState>() != 32) throw new InvalidDataException("Incorrect ABI");
 #if RILL_HTTP_LAYOUT
-        if (kind == 0) Layout(size);
+        fileStart = 0;
+        if (kind == 0)
+        {
+            fixture = ReadFixture("artifacts/peers/http.bin", size);
+            Layout(size);
+        }
+        else
 #endif
+        {
+            fixture = size == 0 ? [] : File.ReadAllBytes($"artifacts/peers/{name}.bin");
+            if (fixture.Length != size) throw new InvalidDataException("Incorrect fixture");
+        }
         return new(options with { MaxInputBytes = 512, Quantum = 2 * 1024 * 1024 });
     }
 
