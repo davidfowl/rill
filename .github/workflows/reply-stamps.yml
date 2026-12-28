@@ -3,8 +3,12 @@ name: WebSocket reply timestamps
 on:
   push:
     branches: [perf/reply-stamps]
-    paths: [scripts/compare-reply-stamps.sh]
+    paths: [benchmarks/Rill.Benchmarks/DriverRuntime.cs]
   workflow_dispatch:
+    inputs:
+      study:
+        type: choice
+        options: [timestamps, runtime]
 
 permissions:
   contents: read
@@ -16,6 +20,8 @@ jobs:
       matrix:
         runner: [ubuntu-24.04-arm, ubuntu-latest]
     runs-on: ${{ matrix.runner }}
+    env:
+      STUDY: ${{ inputs.study || 'runtime' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -40,14 +46,19 @@ jobs:
           RILL_AOT_FINISH_BATCH=1 RILL_TIMERS=HierarchicalWheel node tests/matched.mjs --aot-speed
 
       - name: Compare full and overlapping groups on shared and dedicated CPUs
+        if: env.STUDY == 'timestamps'
         run: bash scripts/compare-reply-stamps.sh
       - name: Verify deadlines, both clocks, sender work and byte counts
+        if: env.STUDY == 'timestamps'
         run: node scripts/reply-stamps-report.mjs artifacts/reply-stamps
+      - name: Profile client compilation, garbage collection and sender allocations
+        if: env.STUDY == 'runtime'
+        run: bash scripts/compare-reply-stamps.sh --runtime
       - name: Preserve process and sender counters
         if: always()
         run: |
           cd artifacts/reply-stamps
-          for file in manifest.txt pressure.csv lanes.csv tcp.csv arrivals.csv rx.csv \
+          for file in manifest.txt pressure.csv lanes.csv tcp.csv arrivals.csv rx.csv runtime.csv senders.csv \
             blind/{manifest.txt,pressure.csv,lanes.csv,key.txt,binaries.sha256,scripts.sha256}; do
             if [[ -s $file ]]; then
               echo "BEGIN $file"

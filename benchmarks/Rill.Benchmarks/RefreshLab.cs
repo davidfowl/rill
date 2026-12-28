@@ -173,6 +173,7 @@ static class RefreshLab
         bool eager = pacing == "eager", pooled = elastic || claimDue || catchUp || pacing is "pooled" or "pooled-batch" or "pooled-sleep";
         bool batch = elastic || sleep || pacing is "batch" or "pooled-batch";
         bool lanes = details && Environment.GetEnvironmentVariable("RILL_WS_LANES") == "1";
+        bool runtime = details && Environment.GetEnvironmentVariable("RILL_WS_RUNTIME") == "1";
         int workNs = details ? int.Parse(Environment.GetEnvironmentVariable("RILL_WS_CLIENT_WORK_NS") ?? "0") : 0;
         if (workNs != 0 && (workNs is < 0 or > 10000 || !lanes || !pooled || !sleep))
             throw new ArgumentException("Client work requires 1-10000 ns, lane counters and sleeping pooled pacing");
@@ -763,13 +764,16 @@ static class RefreshLab
 #endif
                         io?.Reset();
                         if (lanes) _ = SenderCpu.Now();
+                        if (runtime) _ = DriverRuntime.Sender();
                         ready.Signal();
                         signalled = true;
                         go.Wait();
                         if (Volatile.Read(ref failure) != null || deadline == 0) return;
+                        var senderStart = runtime ? DriverRuntime.Sender() : default;
                         long cpu = lanes ? SenderCpu.Now() : 0;
                         Drive(true, startTime, deadline, (long)rate * seconds);
                         if (lanes) cpu = SenderCpu.Now() - cpu;
+                        var senderEnd = runtime ? DriverRuntime.Sender() : default;
                         trace.Enter(Phase.Other, GetTimestamp());
                         // Capture /proc before any generator exits. Histogram
                         // merging happens after the last verified response.
@@ -778,6 +782,7 @@ static class RefreshLab
                         sampled.Wait();
                         lock (histogram)
                         {
+                            if (runtime) senderEnd.Report(in senderStart, lane);
                             io?.Report(lane, h.Count);
                             trace.Report(lane);
                             if (catchUp)
@@ -836,6 +841,7 @@ static class RefreshLab
                 threads.Add(thread);
             }
             ready.Wait();
+            if (runtime) _ = DriverRuntime.Process();
             if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
             // All senders are parked. A final pooled claim can extend past
             // the primer's limit, so start the measurement at ordinal zero.
@@ -872,6 +878,7 @@ static class RefreshLab
             var clientStart = client.TotalProcessorTime;
             var clientUser = client.UserProcessorTime;
             var serverUser = server.UserCpu;
+            var runtimeStart = runtime ? DriverRuntime.Process() : default;
             startTime = GetTimestamp();
             deadline = startTime + seconds * Frequency;
             go.Set();
@@ -885,6 +892,7 @@ static class RefreshLab
             }
             finished.Wait();
             double elapsed = GetElapsedTime(startTime).TotalSeconds;
+            var runtimeEnd = runtime ? DriverRuntime.Process() : default;
             client.Refresh();
             double clientCpu = (client.TotalProcessorTime - clientStart).TotalSeconds;
             var after = server.Sample();
@@ -907,6 +915,7 @@ static class RefreshLab
             if (managed) server.Single.SetTiming(false);
 #endif
             sampled.Set();
+            if (runtime) runtimeEnd.Report(in runtimeStart);
             foreach (var thread in threads) thread.Join();
 #if RILL_TIMING
             CallTiming.Report("client");

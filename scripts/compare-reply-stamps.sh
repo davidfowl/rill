@@ -10,15 +10,17 @@ assets=$stage/artifacts/peers
 app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 probe=$out/client/Rill.Benchmarks.dll
 for name in "${!RILL_@}"; do unset "$name"; done
-unset DOTNET_PROCESSOR_COUNT DOTNET_gcServer COMPlus_gcServer WIRE_TIMESTAMPS
+unset DOTNET_PROCESSOR_COUNT DOTNET_gcServer COMPlus_gcServer WIRE_TIMESTAMPS DOTNET_TieredCompilation COMPlus_TieredCompilation
+rounds=3
 case ${1:-} in
   check) out=$(mktemp -d "$root/artifacts/check-rx.XXXXXXXX")
          stage=$out/stage; assets=$stage/artifacts/peers; probe=$out/client/Rill.Benchmarks.dll ;;
   --built) [[ -e $probe && ! -e $out/manifest.txt ]] ;;
+  --runtime) mkdir "$out"; rounds=4; export RILL_WS_RUNTIME=1 ;;
   --build|'') mkdir "$out" ;;
   *) exit 2 ;;
 esac
-if [[ ${1:-} != --built ]]; then
+if [[ ${1:-} != --built && ${1:-} != --runtime ]]; then
   WIRE_TIMESTAMPS=1 MATCH_HANDSHAKE=nettle bash scripts/build-wire.sh "$assets"
   ln -s "$root"/artifacts/peers/{cpp-matched,rust,aot-speed} "$assets/"
   dotnet build benchmarks/Rill.Benchmarks -c Release -m:1 -p:UseSharedCompilation=false \
@@ -49,7 +51,7 @@ IFS=, read -r a b c d <<< "$cpus"
 readelf -d artifacts/peers/librill_wire.so | grep 'NEEDED.*libnettle\.' >/dev/null
 export RILL_WS_TIMER_SLACK_NS=1
 {
-  echo "revision=$(git rev-parse HEAD) cpus=$cpus rounds=3 warm=2 seconds=4"
+  echo "revision=$(git rev-parse HEAD) cpus=$cpus rounds=$rounds warm=2 seconds=4"
   echo 'gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle'
   echo "sessions=4096 shared=$cpus batch split=$a,$c/$b,$d other slack_ns=1"
   uname -srmo
@@ -63,10 +65,17 @@ export RILL_WS_TIMER_SLACK_NS=1
   pkg-config --modversion nettle
   sha256sum "$app" "${app%/*}/Rill.dll" artifacts/peers/{librill_wire.so,http.bin,redis.bin,aot-speed/RillAot,cpp-matched,rust/release/tokio-matched} \
     scripts/compare-reply-stamps.sh benchmarks/peers/matched/receive-clock.c benchmarks/Rill.Benchmarks/{ReceiveClock,RefreshLab}.cs
-  (cd "$out" && sha256sum client/{Rill.Benchmarks.dll,Rill.dll,librill_rx.so} stage/artifacts/peers/librill_wire.so)
+  if [[ ${1:-} == --runtime ]]; then
+    echo 'runtime=driver tiering=1,0 diagnostic=1'
+    sha256sum benchmarks/Rill.Benchmarks/DriverRuntime.cs
+  else
+    (cd "$out" && sha256sum client/{Rill.Benchmarks.dll,Rill.dll,librill_rx.so} stage/artifacts/peers/librill_wire.so)
+  fi
 } > "$out/manifest.txt"
-BLIND_OUTPUT="$out/blind" FOUR_CPUS="$cpus" bash scripts/blind-baseline.sh --paired-built
-sha256sum --check --status "$out/blind/binaries.sha256"
+if [[ ${1:-} != --runtime ]]; then
+  BLIND_OUTPUT="$out/blind" FOUR_CPUS="$cpus" bash scripts/blind-baseline.sh --paired-built
+  sha256sum --check --status "$out/blind/binaries.sha256"
+fi
 echo "profile,mode,primer,$(dotnet "$app" pressure header)" > "$out/pressure.csv"
 keys=profile,mode,engine,run,window
 echo "$keys,lane,updates,dispatched,verified,cpu_ns,dispatch_p99_us,p99_us,scheduled_p99_us,dispatch_misses,scheduled_misses,max_dispatch_us,max_scheduled_us,prior_slack_ns,slack_ns,extra_ns,work_ns" > "$out/lanes.csv"
@@ -88,7 +97,8 @@ trial() {
     : > "$RILL_ARRIVALS"
     truncate -s $((4096*64)) "$RILL_ARRIVALS"
   fi
-  local log=$out/$run-$mode-$engine-$window.log id=$profile,$mode,$engine,$run,$window
+  if [[ ${RILL_WS_RUNTIME:-} == 1 ]]; then profile=tier-$DOTNET_TieredCompilation; fi
+  local log=$out/$profile-$run-$mode-$engine-$window.log id=$profile,$mode,$engine,$run,$window
   echo "Trial $id"
   if ! (cd "$dir" && chrt "--$policy" 0 taskset -c "$RILL_WS_SENDER_CPUS" dotnet "$driver" pressure "$engine" \
       4096 4 2 "$run" "$workers" "$workers" "$window" 16 buffer 315000 pooled-sleep) > "$log.row" 2> "$log"; then
@@ -101,6 +111,11 @@ trial() {
   fi
   grep -qx 'PRIMED,39375' "$log"
   sed -n "s/^TCPINFO,/$id,/p" "$log" >> "$out/tcp.csv"
+  if [[ ${RILL_WS_RUNTIME:-} == 1 ]]; then
+    [[ $(grep -c '^CLIENT_RUNTIME,' "$log") == 1 && $(grep -c '^SENDER_RUNTIME,' "$log") == "$workers" ]]
+    sed -n "s/^CLIENT_RUNTIME,/$id,/p" "$log" >> "$out/runtime.csv"
+    sed -n "s/^SENDER_RUNTIME,/$id,/p" "$log" >> "$out/senders.csv"
+  fi
   if [[ $profile == probe ]]; then
     local check
     check=$(sed -n 's/^RXCHECK,//p' "$log")
@@ -116,6 +131,23 @@ trial() {
     }' "$log" >> "$out/lanes.csv"
   sed "s/^/$profile,$mode,39375,/" "$log.row" >> "$out/pressure.csv"
 }
+
+if [[ ${1:-} == --runtime ]]; then
+  # Diagnostic only. Hold the server executable and group size constant.
+  echo "$keys,methods,jit_ticks,pause_ticks,gen0,gen1,gen2" > "$out/runtime.csv"
+  echo "$keys,lane,methods,jit_ticks,allocated_B" > "$out/senders.csv"
+  modes=(shared split)
+  for run in 1 2 3 4; do
+    for i in 0 1; do
+      j=$(((i+run-1)%2))
+      for k in 0 1; do
+        export DOTNET_TieredCompilation=$(((run+j+k)%2))
+        trial "$run" "${modes[j]}" match-aot-speed-wheel 16
+      done
+    done
+  done
+  exit
+fi
 
 engines=(match-aot-speed-wheel match-tokio match-cpp)
 modes=(shared split-rx shared-loaded split shared-rx split-loaded)

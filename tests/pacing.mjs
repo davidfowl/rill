@@ -14,6 +14,7 @@ function run(completions,...args){
     encoding:'utf8', timeout:60000,
     env:{...process.env, RILL_WS_ORDER:'shuffle', RILL_WS_READ_PROBES:'0', RILL_WS_IDLE_MS:'3000',
       RILL_WS_COMPLETIONS:completions, RILL_GC:'server', RILL_WS_LANES:lanes?'1':'0',
+      RILL_WS_RUNTIME:lanes?'1':'0',
       RILL_WS_PACED_WARMUP:lanes?'1':'0', RILL_WS_CLIENT_WORK_NS:String(work), RILL_WS_TIMER_SLACK_NS:String(slack)}
   })
   assert.equal(r.status,0,r.stderr)
@@ -36,6 +37,12 @@ function run(completions,...args){
     assert.ok(ns===work && lane[1]===n && cpu>=n*ns && cpu<=lane[4])
   }
   assert.equal(reports.length,lanes?3:0)
+  const client=r.stderr.split('\n').filter(l=>l.startsWith('CLIENT_RUNTIME,'))
+  const senders=r.stderr.split('\n').filter(l=>l.startsWith('SENDER_RUNTIME,'))
+  assert.equal(client.length,lanes?1:0)
+  assert.deepEqual(senders.map(l=>Number(l.split(',')[1])).sort(),lanes?[0,1,2]:[])
+  for(const row of client) assert.match(row,/^CLIENT_RUNTIME(,\d+){6}$/)
+  for(const row of senders) assert.match(row,/^SENDER_RUNTIME(,\d+){4}$/)
   if(lanes){
     assert.match(r.stderr,/^PRIMED,2500$/m)
     assert.deepEqual(reports.map(l=>l[0]).sort(),[0,1,2])
