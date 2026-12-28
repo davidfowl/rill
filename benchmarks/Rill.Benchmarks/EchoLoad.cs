@@ -108,13 +108,17 @@ static class EchoLoad
     // inflater state and pool retention, with no forced garbage collection.
     static void Lifetime(RuntimePeer server, byte[] request, int header, byte[] data, byte flags)
     {
-        server.GcCheckpoint();
-        server.GcCheckpoint();
+        bool extended = Environment.GetEnvironmentVariable("RILL_WS_EXTENDED") == "1";
+        if (!extended)
+        {
+            server.GcCheckpoint();
+            server.GcCheckpoint();
+        }
         server.GcCheckpoint();
         long before = server.Sample().Cpu;
         var peers = new Peer[4096];
         Span<byte> one = stackalloc byte[1];
-        for (int round = 1; round <= 4; round++)
+        for (int round = 1; round <= (extended ? 16 : 4); round++)
         {
             try
             {
@@ -128,7 +132,7 @@ static class EchoLoad
                     peer.Send(request);
                     Verify(peer, flags, data);
                 }
-                if (round is 1 or 4) server.GcCheckpoint();
+                if (round is 1 or 4 or 8 or 16) server.GcCheckpoint();
                 foreach (var peer in peers)
                 {
                     peer.Goodbye();
