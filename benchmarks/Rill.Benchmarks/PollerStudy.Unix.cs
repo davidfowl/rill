@@ -91,14 +91,17 @@ static partial class PollerStudy
     }
 
     [DllImport("libc", SetLastError = true)] static extern int kqueue();
+    [StructLayout(LayoutKind.Sequential)]
+    struct Timeout { public long Seconds, Nanoseconds; }
+
     // A null list is distinct from a borrowed span. Keep those native
     // signatures separate so a missing list never needs a dummy reference.
     [DllImport("libc", SetLastError = true)]
-    static extern int kevent(int kq, nint changes, int n, ref Change events, int max, in long timeout);
+    static extern int kevent(int kq, nint changes, int n, ref Change events, int max, in Timeout timeout);
     [DllImport("libc", SetLastError = true)]
     static extern int kevent(int kq, in Change changes, int n, nint events, int max, nint timeout);
     [DllImport("libc", SetLastError = true)]
-    static extern int kevent(int kq, in Change changes, int n, ref Change events, int max, in long timeout);
+    static extern int kevent(int kq, in Change changes, int n, ref Change events, int max, in Timeout timeout);
 
     [StructLayout(LayoutKind.Sequential)]
     struct Change64
@@ -108,7 +111,7 @@ static partial class PollerStudy
     }
 
     [DllImport("libc", SetLastError = true)]
-    static extern int kevent64(int kq, nint changes, int n, ref Change64 events, int max, uint flags, in long timeout);
+    static extern int kevent64(int kq, nint changes, int n, ref Change64 events, int max, uint flags, in Timeout timeout);
     [DllImport("libc", SetLastError = true)]
     static extern int kevent64(int kq, nint changes, int n, ref Change64 events, int max, uint flags, nint timeout);
     [DllImport("libc", SetLastError = true)]
@@ -122,7 +125,7 @@ static partial class PollerStudy
         const uint Immediate = 1;
         Check(Marshal.SizeOf<Change>() == 32 && Marshal.SizeOf<Change64>() == 48);
         long[][] ticks = [new long[Samples], new long[Samples], new long[Samples]];
-        Span<long> zero = stackalloc long[2] { 0, 0 };
+        Timeout zero = default;
         Span<Change> events = stackalloc Change[64];
         Span<Change64> wide = stackalloc Change64[64];
         int legacy = Native.Check(kqueue()), modern = -1;
@@ -139,8 +142,8 @@ static partial class PollerStudy
                     {
                         int n = method switch
                         {
-                            0 => kevent(legacy, 0, 0, ref events[0], 64, in zero[0]),
-                            1 => kevent64(modern, 0, 0, ref wide[0], 64, 0, in zero[0]),
+                            0 => kevent(legacy, 0, 0, ref events[0], 64, in zero),
+                            1 => kevent64(modern, 0, 0, ref wide[0], 64, 0, in zero),
                             _ => kevent64(modern, 0, 0, ref wide[0], 64, Immediate, 0)
                         };
                         Check(n == 0);
@@ -172,7 +175,7 @@ static partial class PollerStudy
         using var pairs = new Pairs(Count);
         Span<Change> changes = stackalloc Change[Count];
         Span<Change> events = stackalloc Change[Count];
-        Span<long> zero = stackalloc long[2] { 0, 0 };
+        Timeout zero = default;
         long[][] ticks = [new long[Samples], new long[Samples]];
         for (int i = 0; i < Count; i++)
         {
@@ -200,8 +203,8 @@ static partial class PollerStudy
                         for (int k = 0; k < Count; k++)
                             Check(kevent(queue, in changes[k], 1, 0, 0, 0) == 0);
                     int n = Native.Check(method == 0
-                        ? kevent(queue, 0, 0, ref events[0], Count, in zero[0])
-                        : kevent(queue, in changes[0], Count, ref events[0], Count, in zero[0]));
+                        ? kevent(queue, 0, 0, ref events[0], Count, in zero)
+                        : kevent(queue, in changes[0], Count, ref events[0], Count, in zero));
                     if (i >= 0) ticks[method][i] = GetTimestamp() - start;
                     Check(n == Count);
                     ulong seen = 0;

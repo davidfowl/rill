@@ -14,6 +14,17 @@ static class BatchTests
 
     internal static void Run()
     {
+        // The io_uring ABI uses byte offsets. A bad offset must fail
+        // inside the borrowed range, even without a live Linux ring.
+        var bytes = new byte[8];
+        Word(bytes, 4) = 17;
+        if (Volatile.Read(ref Word(bytes, 4)) != 17 || bytes[4] != 17)
+            throw new Exception("Mapped word was copied");
+        Reject<ArgumentOutOfRangeException>(() => Word(bytes, 8));
+        Reject<OverflowException>(() => Word(bytes, uint.MaxValue));
+        Reject<ArgumentOutOfRangeException>(() => Completions(bytes, new Offsets { B = 16 }));
+        Reject<ArgumentOutOfRangeException>(() => Indices(bytes, new Offsets { ArrayOrFlags = 12 }));
+
         const ulong tag = 0xAABBCCDD00000000;
         var results = new int[64];
         ulong seen = 0;
@@ -42,6 +53,11 @@ static class BatchTests
         if (System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture ==
             System.Runtime.InteropServices.Architecture.X64)
         {
+            var mapping = new RingMemory(64);
+            mapping.Dispose();
+            Reject<ObjectDisposedException>(() => _ = mapping.Sq.Length);
+            Reject<ObjectDisposedException>(() => _ = mapping.Cq.Length);
+            Reject<ObjectDisposedException>(() => _ = mapping.Slots.Length);
             using var poller = new PollRing(64);
             poller.Wake();
             if (poller.Wait(new long[1], 1_000_000) != 0) throw new Exception("Spurious ring event");

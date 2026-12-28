@@ -4,12 +4,11 @@ using System.IO.MemoryMappedFiles;
 
 // Diagnostic only. The shared protocol publishes a timestamp before sending
 // the reply. The driver checks that reply before reusing this connection.
-internal sealed unsafe class ArrivalRecords : IDisposable
+internal sealed class ArrivalRecords : IDisposable
 {
     const int Stride = 64;
     readonly MemoryMappedViewAccessor view;
     readonly int count;
-    byte* start;
 
     internal ArrivalRecords(int count)
     {
@@ -20,25 +19,23 @@ internal sealed unsafe class ArrivalRecords : IDisposable
         if (new FileInfo(path).Length != count * Stride) throw new IOException("Wrong timestamp capacity");
         using var map = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, 0, MemoryMappedFileAccess.Read);
         view = map.CreateViewAccessor(0, count * Stride, MemoryMappedFileAccess.Read);
-        view.SafeMemoryMappedViewHandle.AcquirePointer(ref start);
         this.count = count;
     }
 
     internal long Read(int id, long expected)
     {
         if ((uint)id >= (uint)count) throw new ArgumentOutOfRangeException(nameof(id));
-        long* record = (long*)(start + id * Stride);
-        // Pair with the native release store. One outstanding update per
-        // socket means a later write cannot overlap the timestamp read.
-        if (Volatile.Read(ref record[0]) != expected) throw new IOException("Missing or stale arrival");
-        return record[1];
+        int offset = id * Stride;
+        // Each 64-byte record starts with a naturally aligned sequence.
+        // Read only after verifying the TCP reply. The sender cannot issue
+        // the next update until this read returns. Keep the timestamp load
+        // after the sequence check that pairs with the native release store.
+        if (view.ReadInt64(offset) != expected) throw new IOException("Missing or stale arrival");
+        Thread.MemoryBarrier();
+        return view.ReadInt64(offset + sizeof(long));
     }
 
-    public void Dispose()
-    {
-        view.SafeMemoryMappedViewHandle.ReleasePointer();
-        view.Dispose();
-    }
+    public void Dispose() => view.Dispose();
 }
 
 internal sealed class ArrivalStages

@@ -4,7 +4,7 @@ using Rill;
 
 // Windows x64, separate probe process. A registered-I/O client exchanges
 // numbered frames with the normal Rill TCP server. No library dependency on RIO.
-static unsafe class WindowsRioLab
+static class WindowsRioLab
 {
     const int FrameSize = 64;
     const int Iterations = 4096;
@@ -21,24 +21,25 @@ static unsafe class WindowsRioLab
     struct Functions
     {
         public uint Size;
-        public delegate* unmanaged<nint, Buffer*, uint, uint, nint, int> Receive;
-        public nint ReceiveEx;
-        public delegate* unmanaged<nint, Buffer*, uint, uint, nint, int> Send;
-        public nint SendEx;
-        public delegate* unmanaged<nint, void> CloseCQ;
-        public delegate* unmanaged<uint, Notification*, nint> CreateCQ;
-        public delegate* unmanaged<nint, uint, uint, uint, uint, nint, nint, nint, nint> CreateRQ;
-        public delegate* unmanaged<nint, Completion*, uint, uint> Dequeue;
-        public delegate* unmanaged<nint, void> Deregister;
-        public delegate* unmanaged<nint, int> Notify;
-        public delegate* unmanaged<byte*, uint, nint> Register;
-        public nint ResizeCQ, ResizeRQ;
+        public nint Receive, ReceiveEx, Send, SendEx, CloseCQ, CreateCQ, CreateRQ;
+        public nint Dequeue, Deregister, Notify, Register, ResizeCQ, ResizeRQ;
     }
+
+    // Resolve the Winsock extension table once, outside the exchange loop.
+    // Only the buffer ID, request descriptor and OVERLAPPED outlive a call.
+    delegate int Submit(nint queue, nint range, uint count, uint flags, nint request);
+    delegate void Release(nint handle);
+    delegate nint CreateCompletionQueue(uint capacity, in Notification notification);
+    delegate nint CreateRequestQueue(nint socket, uint receives, uint receiveBuffers, uint sends,
+        uint sendBuffers, nint receiveCQ, nint sendCQ, nint key);
+    delegate uint DequeueCompletion(nint queue, out Completion result, uint count);
+    delegate int NotifyQueue(nint queue);
+    delegate nint RegisterBuffer(nint address, uint bytes);
 
     [DllImport("ws2_32", SetLastError = true)]
     static extern nint WSASocketW(int af, int type, int protocol, nint info, uint group, uint flags);
     [DllImport("ws2_32", SetLastError = true)]
-    static extern int WSAIoctl(nint fd, uint code, Guid* input, uint size, Functions* output,
+    static extern int WSAIoctl(nint fd, uint code, in Guid input, uint size, out Functions output,
         uint capacity, out uint returned, nint overlapped, nint routine);
     [DllImport("ws2_32", SetLastError = true)]
     static extern int connect(nint fd, ref Native.Address address, int length);
@@ -70,33 +71,50 @@ static unsafe class WindowsRioLab
         nint socket = WSASocketW(2, 1, 6, 0, 0, RegisteredOverlapped);
         if (socket == -1) throw new Win32Exception(Native.Error);
         nint port = 0, cq = 0, buffer = 0;
-        uint page = (uint)Environment.SystemPageSize;
-        byte* memory = (byte*)NativeMemory.AlignedAlloc(page, page);
-        // Keep the descriptors alive as well as the data if an I/O times out.
-        nint* context = (nint*)NativeMemory.AllocZeroed(4, (nuint)sizeof(nint));
-        Buffer* range = (Buffer*)NativeMemory.Alloc((nuint)sizeof(Buffer));
-        Functions api = default;
+        int page = Environment.SystemPageSize;
+        GCHandle data = default, context = default, descriptor = default;
+        Release? close = null, deregister = null;
         bool pending = false;
         try
         {
             var guid = new Guid("8509e081-96dd-4005-b165-9e2ee8c79e3f");
-            Native.Check(WSAIoctl(socket, GetMultipleExtensionFunctionPointer, &guid, 16, &api,
-                (uint)sizeof(Functions), out uint bytes, 0, 0));
-            if (bytes < sizeof(Functions) || api.Size < sizeof(Functions)) throw new IOException("Short RIO table");
+            uint size = (uint)Marshal.SizeOf<Functions>();
+            Native.Check(WSAIoctl(socket, GetMultipleExtensionFunctionPointer, in guid, 16, out var api,
+                size, out uint bytes, 0, 0));
+            if (bytes < size || api.Size < size) throw new IOException("Short RIO table");
+            var send = Marshal.GetDelegateForFunctionPointer<Submit>(api.Send);
+            var receive = Marshal.GetDelegateForFunctionPointer<Submit>(api.Receive);
+            var createCQ = Marshal.GetDelegateForFunctionPointer<CreateCompletionQueue>(api.CreateCQ);
+            var createRQ = Marshal.GetDelegateForFunctionPointer<CreateRequestQueue>(api.CreateRQ);
+            var dequeue = Marshal.GetDelegateForFunctionPointer<DequeueCompletion>(api.Dequeue);
+            var notify = Marshal.GetDelegateForFunctionPointer<NotifyQueue>(api.Notify);
+            var register = Marshal.GetDelegateForFunctionPointer<RegisterBuffer>(api.Register);
+            close = Marshal.GetDelegateForFunctionPointer<Release>(api.CloseCQ);
+            deregister = Marshal.GetDelegateForFunctionPointer<Release>(api.Deregister);
+
+            // Register one aligned page wholly inside the pinned array. Keep
+            // the unrelated OVERLAPPED and range in separate pinned storage.
+            var storage = GC.AllocateUninitializedArray<byte>(checked(2 * page - 1), pinned: true);
+            data = GCHandle.Alloc(storage, GCHandleType.Pinned);
+            int offset = (int)(-data.AddrOfPinnedObject() & (page - 1));
+            var frame = storage.AsSpan(offset, page)[..FrameSize];
+            context = GCHandle.Alloc(new nint[4], GCHandleType.Pinned);
+            var ranges = new Buffer[1];
+            descriptor = GCHandle.Alloc(ranges, GCHandleType.Pinned);
+            ref var range = ref ranges[0];
             var address = new Native.Address(server.Port);
             Native.Check(connect(socket, ref address, 16));
             Native.Option(socket, 6, 1, 1);
             port = CreateIoCompletionPort(-1, 0, 0, 1);
             if (port == 0) throw new Win32Exception(Native.Error);
             // One dedicated OVERLAPPED for the CQ. Keep it outside the registered page.
-            var notification = new Notification { Type = 2, Port = port, Key = 99, Overlapped = (nint)context };
-            cq = api.CreateCQ(8, &notification);
+            var notification = new Notification { Type = 2, Port = port, Key = 99, Overlapped = context.AddrOfPinnedObject() };
+            cq = createCQ(8, in notification);
             if (cq == 0) throw new IOException("RIOCreateCompletionQueue failed");
-            nint rq = api.CreateRQ(socket, 1, 1, 1, 1, cq, cq, 17);
+            nint rq = createRQ(socket, 1, 1, 1, 1, cq, cq, 17);
             if (rq == 0) throw new IOException("RIOCreateRequestQueue failed");
-            buffer = api.Register(memory, page);
+            buffer = register(data.AddrOfPinnedObject() + offset, (uint)page);
             if ((nuint)buffer == uint.MaxValue) throw new IOException("RIORegisterBuffer failed");
-            var frame = new Span<byte>(memory, FrameSize);
             var expected = new byte[FrameSize];
             int completions = 0;
             for (int i = 1; i <= Iterations; i++)
@@ -107,26 +125,26 @@ static unsafe class WindowsRioLab
                 for (int direction = 0; direction < 2; direction++)
                 {
                     if (direction == 1) frame.Clear();
-                    *range = new Buffer { Id = buffer, Length = FrameSize };
-                    while (range->Length != 0)
+                    range = new Buffer { Id = buffer, Length = FrameSize };
+                    while (range.Length != 0)
                     {
                         nint request = ++completions;
-                        var submit = direction == 0 ? api.Send : api.Receive;
-                        if (submit(rq, range, 1, 0, request) == 0) throw new IOException("RIO submission failed");
+                        var submit = direction == 0 ? send : receive;
+                        if (submit(rq, descriptor.AddrOfPinnedObject(), 1, 0, request) == 0) throw new IOException("RIO submission failed");
                         pending = true;
-                        int error = api.Notify(cq);
+                        int error = notify(cq);
                         if (error != 0) throw new Win32Exception(error);
                         if (GetQueuedCompletionStatus(port, out _, out var key, out var ptr, 5000) == 0)
                             throw new Win32Exception(Native.Error);
                         Completion result;
-                        if (key != 99 || ptr != (nint)context || api.Dequeue(cq, &result, 1) != 1 ||
+                        if (key != 99 || ptr != context.AddrOfPinnedObject() || dequeue(cq, out result, 1) != 1 ||
                             result.Socket != 17 || result.Request != (ulong)request)
                             throw new IOException("RIO completion identity");
                         pending = false;
-                        if (result.Status != 0 || result.Bytes == 0 || result.Bytes > range->Length)
+                        if (result.Status != 0 || result.Bytes == 0 || result.Bytes > range.Length)
                             throw new IOException($"RIO completion status={result.Status} bytes={result.Bytes}");
-                        range->Offset += result.Bytes;
-                        range->Length -= result.Bytes;
+                        range.Offset += result.Bytes;
+                        range.Length -= result.Bytes;
                     }
                 }
                 if (!frame.SequenceEqual(expected)) throw new IOException("RIO data mismatch");
@@ -141,11 +159,11 @@ static unsafe class WindowsRioLab
             // free registered memory while a failed request may still refer to it.
             if (!pending)
             {
-                if (cq != 0) api.CloseCQ(cq);
-                if (buffer != 0 && (nuint)buffer != uint.MaxValue) api.Deregister(buffer);
-                NativeMemory.Free(range);
-                NativeMemory.Free(context);
-                NativeMemory.AlignedFree(memory);
+                if (cq != 0) close!(cq);
+                if (buffer != 0 && (nuint)buffer != uint.MaxValue) deregister!(buffer);
+                if (descriptor.IsAllocated) descriptor.Free();
+                if (context.IsAllocated) context.Free();
+                if (data.IsAllocated) data.Free();
                 if (port != 0) CloseHandle(port);
             }
         }
