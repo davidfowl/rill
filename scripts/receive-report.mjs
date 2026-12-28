@@ -2,7 +2,7 @@
 import {readFileSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {checkLanes, natural, target} from './reply-checks.mjs'
-import {lines,median,read,table} from './trial-tables.mjs'
+import {lines,median,read,sum,table} from './trial-tables.mjs'
 import {reportControl} from './blind-baseline-report.mjs'
 
 const dir = process.argv[2] ?? 'artifacts/receive'
@@ -56,6 +56,7 @@ function report(files) {
   const names = {baseline:'Rill before', candidate:currentOrArchived?'Rill':'Rill scratch', tokio:'Tokio', cpp:'C++ epoll',
                  binder:'Rill', direct:'Direct', bridge:'Bridge',
                  libuv:'libuv', netty:'Netty', kestrel:'Kestrel'}
+  if (input) Object.assign(names,{baseline:'Rill',candidate:'Candidate'})
   function check(value,context) { if (!value) throw Error('Bad or missing '+context) }
   function csv(file) {
     const [header,...lines] = files[file+'.csv'].trim().split('\n')
@@ -256,6 +257,17 @@ function report(files) {
         stat(a,'cpu_us_update'),stat(a,'client_us_update'),stat(a,'work'),stat(a,t=>100*t.busy,1)+'%',
         stat(a,t=>t.dispatch_p99_us/1000,3),stat(a,t=>t.scheduled_p99_us/1000,3),a.filter(target).length+'/'+rounds)
     }
+    if (input) {
+      out.push('','## When did replies cross 500 µs?','',
+        'Counts pool all four trials through drain. The first category was already late before encoding. '+
+        'The second crossed the threshold between dispatch and verification. Earlier requests can delay later dispatch.','')
+      const misses=table(out,'Server','Sender','Late before dispatch','Late after dispatch','Total late','Share already late')
+      for (const id of profiles) for (const rows of [pressure,loaded]) {
+        const a=group(rows,id,t=>t.rate===offer)
+        const early=sum(a,'dispatch_miss_500us'), all=sum(a,'scheduled_miss_500us')
+        misses(names[id],rows===pressure?'ordinary':'loaded',early,all-early,all,all?(100*early/all).toFixed(2)+'%':'—')
+      }
+    }
     out.push('','## TCP counters','',
       'Client TCP_INFO deltas across 4,092 active streams per trial, including drain. Each verified update accounts for 22 request bytes and 18 reply bytes. Extra segments are total segments less data segments.','')
     row('Server','Mode','Request data/update','Reply data/update','Extra out/1K','Extra in/1K','Retransmits')
@@ -327,16 +339,18 @@ function report(files) {
 
 function inputReport(out,manifest) {
   const blind=join(dir,'blind'), control=reportControl(blind)
-  const [,base,revision,cpus]=manifest.match(/^baseline=([a-f0-9]{40}) candidate=[a-f0-9]{40} version=\w+ harness=([a-f0-9]{40}) cpus=([\d,]+)/)
+  const [,base,candidate,revision,cpus]=manifest.match(/^baseline=([a-f0-9]{40}) candidate=([a-f0-9]{40}) version=\w+ harness=([a-f0-9]{40}) cpus=([\d,]+)/)
   const [source,placement]=lines(blind,'manifest.txt')
-  if (base!=='e618d6ada442d0d9b96fdb35ac29cda884dc7f81' || !source.startsWith('source='+base+' harness='+revision+' ') ||
+  if (base!=='e618d6ada442d0d9b96fdb35ac29cda884dc7f81' || candidate!=='6672f9047d70911e0e800fbace5f37bd01b34546' ||
+      !source.startsWith('source='+base+' harness='+revision+' ') ||
       placement!=='study=paired315 cpus='+cpus+' policy=SCHED_BATCH warm=2 seconds=4 slack_ns=1 completions=fifo')
     throw Error('Input calibration source or placement')
   for (const line of lines(blind,'binaries.sha256')) {
     if (!manifest.split('\n').includes(line.replace('  artifacts/peers/aot-speed/', '  baseline/artifacts/peers/aot-speed/')))
       throw Error('Input baseline binary changed '+line)
   }
-  out.push('## Same-binary calibration','',
+  out.push('Rill is the retained implementation. Candidate inlines receive span preparation and keeps pool rental and compaction out of line.','',
+    '## Same-binary calibration','',
     control.pairs+'/8 [blinded pairs](blind/summary.md) met all budgets. '+control.sustained+'/16 trials verified at least 99% by cutoff. '+
     (control.qualified?'The calibration passed.':'The calibration failed. Treat TCP results as descriptive.'),'',
     '## Isolated input replay','',

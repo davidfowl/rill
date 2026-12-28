@@ -1,0 +1,19 @@
+source=e618d6ada442d0d9b96fdb35ac29cda884dc7f81 harness=6672f9047d70911e0e800fbace5f37bd01b34546 rid=linux-arm64 pairs=8
+study=paired315 cpus=0,1,2,3 policy=SCHED_BATCH warm=2 seconds=4 slack_ns=1 completions=fifo
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+assignment_sha256=98e22eba5710820760777720790f55f82f8c984c220f20925541d003819743cd
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Model name:                              Neoverse-N2
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+11.0.101
+Microsoft.NETCore.App 11.0.1
+13.3.0
+3.9.1
+1470e90ea5122c18bc843a13b9f6256b5654c0c2a0a03d459657171ee053e64a  lanes.csv
+756ba7d30acc877b7c679d0a166c5a79b67ad776d6cb3ed5d1049a686a9b8f08  pressure.csv

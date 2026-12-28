@@ -1,0 +1,24 @@
+revision=41d6f611a88c620da1329864c803f02cfb811075 cpus=0,1,2,3 rounds=3 warm=2 seconds=4 policy=SCHED_BATCH
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+sessions=4096 paired=4 rate=315000 window=16 refill=16 idle_ms=3000 slack_ns=1 pacing=pooled-sleep completions=fifo tcp_info=1
+Linux 6.18.64 x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 0:0:0:0
+  2    2      0 1:1:1:0
+  3    3      0 1:1:1:0
+  4    4      0 2:2:2:0
+400000 100000
+11.0.101
+b6a550117bad5a5940c7d2c3fb25133fc81480577caa9b304db6e97b2388c021  artifacts/peers/aot-speed/RillAot
+13bd92eb1af842e0391f9d54a11ea3d3e9c4d8050aceea498edcbcd1b6b04ffe  artifacts/peers/librill_wire.so
+01917417e40bfb7ee5a8884a60c6ab0857b8889b16f30fa47111f6b5332bfce8  artifacts/peers/cpp-matched
+c1d452a2f9f6141a503a9f3f21a13ca3d79fe2b9730726118bad9f6c8d29af9a  artifacts/peers/rust/release/tokio-matched
+8f8a41f1e82a2c8ddf8e700ae56f6e02c4097d0870a8fb17de9c47a8c5a502fd  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+f090867ac7003ee82ea2a37cf2ed8a74e11b23d89667bf5f84c1af823065cef6  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll

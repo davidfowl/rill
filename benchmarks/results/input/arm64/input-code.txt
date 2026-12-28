@@ -1,0 +1,17 @@
+baseline RillAot
+Rill_Rill_Server_2_Shard<RillAot_MatchedProtocol__RillAot_MatchedState>__Service 2128 bytes
++876 Rill_Rill_Connection__Tail 592 bytes
+baseline Rill
+Rill_Rill_InputReplay__Visit 400 bytes
++80 Rill_Rill_Connection__Tail 592 bytes
++140 Rill_Rill_Connection__Tail 592 bytes
+candidate RillAot
+Rill_Rill_Server_2_Shard<RillAot_MatchedProtocol__RillAot_MatchedState>__Service 2292 bytes
++900 Rill_Rill_Connection__RentInput 88 bytes
++980 Rill_Rill_Connection__MakeRoom 460 bytes
+candidate Rill
+Rill_Rill_InputReplay__Visit 644 bytes
++92 Rill_Rill_Connection__RentInput 88 bytes
++152 Rill_Rill_Connection__MakeRoom 460 bytes
++268 Rill_Rill_Connection__RentInput 88 bytes
++328 Rill_Rill_Connection__MakeRoom 460 bytes

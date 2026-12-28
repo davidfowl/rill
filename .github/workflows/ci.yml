@@ -165,6 +165,7 @@ jobs:
           for host in local x64 arm64; do
             node scripts/dispatch-replay-report.mjs "benchmarks/results/ready-prefix/$host"
             node scripts/receive-report.mjs "benchmarks/results/ready-prefix/$host"
+            node scripts/receive-report.mjs "benchmarks/results/input/$host"
             node scripts/receive-report.mjs "benchmarks/results/shared315/$host"
             node scripts/process-report.mjs "benchmarks/results/process-placement/$host"
             node scripts/one-worker-report.mjs "benchmarks/results/one-worker/$host"
