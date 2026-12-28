@@ -1,0 +1,23 @@
+baseline=7f0ba4a18fbf94bbb3b41f3cb0fd7184b81f89aa candidate=5629b95fcbe333a2f649add0b49b90ab389353c4 cpus=0,1,2,3
+compiler=NativeAOT gc=server wheel=1 finish=1 rounds=4 warm=2 seconds=4
+Linux 6.18.64 x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 0:0:0:0
+  2    2      0 1:1:1:0
+  3    3      0 1:1:1:0
+  4    4      0 2:2:2:0
+10.0.405
+f93b362ba321010f40e547691b81cf0cb9f6638130ca1e7674a81c414eea86e6  driver/Rill.Benchmarks.dll
+88b017666c622385d08073fddac05a26e2cb792c5f7bcedb89bfdd02933ad575  baseline/artifacts/peers/aot/RillAot
+042ec71824063727ab6ae7638d19fe10afb715c2a4fba3e1eb9f6ff5a12c66f2  baseline/probe/Rill.Benchmarks
+cd5bb1c7a37fe9c91183ca22974c24380bd22df1bf743439e7bfd2cfd1a1948a  baseline/jit/Rill.Benchmarks.dll
+5cef46832c39dd86a899d90e64cab1ecf6d28a7b52fa08e8551bc1d1c9bcd4bc  candidate/artifacts/peers/aot/RillAot
+914c2e3ada0e3d43ad67c5f6239789528fe58f3a8ea0c1e745440f89f3ba8162  candidate/probe/Rill.Benchmarks
+be3e8a98ac70e90cba00c0efa8cffa75b2c0a58745d3ab7f7ce05b689ff7489a  candidate/jit/Rill.Benchmarks.dll

@@ -80,6 +80,12 @@ jobs:
           bash -n scripts/repeat-dequeue.sh
           bash -n scripts/compare-rates.sh
           bash -n scripts/compare-websockets.sh
+          for script in compare-ws-cost compare-echo-cost compare-echo-lifetime ws-checkpoints autobahn; do
+            bash -n "scripts/$script.sh"
+          done
+          for manifest in benchmarks/results/ws-cost/{*,*/*}/manifest.txt; do
+            if [[ -f $manifest ]]; then node scripts/ws-cost-report.mjs "${manifest%/*}"; fi
+          done
           bash -n scripts/compare-poll-batches.sh
           bash -n scripts/compare-verification.sh
           bash -n scripts/compare-context.sh

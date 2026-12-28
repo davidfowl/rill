@@ -1,0 +1,97 @@
+RillAot_Rill_Samples_WebSocketFrame__Read 425 bytes
+  +408 call S_P_CoreLib_System_ThrowHelper__ThrowArgumentOutOfRangeException
+  +419 call S_P_CoreLib_System_ThrowHelper__ThrowArgumentOutOfRangeException_0
+RillAot_Rill_Samples_WebSocketFrame__Decode 258 bytes
+  +241 call S_P_CoreLib_System_ThrowHelper__ThrowArgumentOutOfRangeException
+  +252 call S_P_CoreLib_System_ThrowHelper__ThrowArgumentOutOfRangeException_0
+RillAot_Rill_Samples_EchoStream__Begin 116 bytes
+RillAot_Rill_Samples_EchoStream__Dispose 40 bytes
+  +24 call System_IO_Compression_System_IO_Compression_DeflateStream__Dispose
+  +33 jmp RhSuppressFinalize
+RillAot_Rill_Samples_EchoStream__Advance 277 bytes
+  +50 call RhpNewFast
+  +61 call RillAot_Rill_Samples_WebSocketDeflate___ctor
+  +73 call RhpAssignRefESI
+  +96 call RillAot_Rill_Samples_WebSocketDeflate__Check
+  +142 call RillAot_Rill_Samples_EchoStream__Validate
+RillAot_Rill_Samples_EchoStream__Validate 250 bytes
+RillAot_Rill_Samples_WebSocketProtocol__OnRead 215 bytes
+  +45 call RillAot_Rill_Samples_RealtimeState__Parse
+  +64 call Rill_Rill_ConnectionContext__Consume
+  +94 call Rill_Rill_ConnectionContext__CheckRange
+  +113 call RhpCheckedAssignRefESI
+  +169 jmp RillAot_Rill_Samples_ProtocolDriver__Reset
+  +202 call S_P_CoreLib_System_ArgumentNullException__Throw
+  +208 call __GetNonGCStaticBase_RillAot_Rill_Samples_ProtocolDriver
+RillAot_Rill_Samples_RealtimeState__Output 205 bytes
+  +32 call RillAot_Rill_Samples_RealtimeState__Written
+  +91 call RhpNewArrayFast
+  +102 call RhpCheckedAssignRefESI
+  +151 call S_P_CoreLib_System_Buffers_SharedArrayPool_1<UInt8>__Rent
+  +165 call RhpCheckedAssignRefESI
+  +178 call __GetGCStaticBase_S_P_CoreLib_System_Buffers_ArrayPool_1<UInt8>
+RillAot_Rill_Samples_RealtimeState__Written 158 bytes
+  +74 call RhpAssignRefESI
+  +113 call S_P_CoreLib_System_Buffers_SharedArrayPool_1<UInt8>__Return
+  +134 call __GetGCStaticBase_S_P_CoreLib_System_Buffers_ArrayPool_1<UInt8>
+RillAot_Rill_Samples_RealtimeState__Upgrade 501 bytes
+  +91 call S_P_CoreLib_System_SpanHelpers__IndexOf
+  +149 call RillAot_Rill_Samples_WebSocketHandshake__Parse
+  +178 call RillAot_Rill_Samples_RealtimeState__Output
+  +228 call RillAot_Rill_Samples_WebSocketHandshake__Write
+  +250 call RhpNewFast
+  +274 call RhpCheckedAssignRefESI
+  +405 call S_P_CoreLib_System_SpanHelpers__Memmove
+  +489 call S_P_CoreLib_System_ThrowHelper__ThrowArgumentException_DestinationTooShort
+  +495 call S_P_CoreLib_System_ThrowHelper__ThrowArgumentOutOfRangeException
+RillAot_Rill_Samples_RealtimeState__Parse 495 bytes
+  +132 call RillAot_Rill_Samples_WebSocketFrame__Read
+  +176 call RillAot_Rill_Samples_EchoStream__Begin
+  +221 call RillAot_Rill_Samples_RealtimeState__Echo
+  +247 call RillAot_Rill_Samples_RealtimeState__Counter
+  +273 call RillAot_Rill_Samples_RealtimeState__Control
+  +312 call RillAot_Rill_Samples_RealtimeState__Fail
+  +416 call RillAot_Rill_Samples_RealtimeState__Update
+  +438 call RillAot_Rill_Samples_RealtimeState__Echo
+  +457 call RillAot_Rill_Samples_RealtimeState__Upgrade
+  +483 call S_P_CoreLib_System_ThrowHelper__ThrowArgumentOutOfRangeException_0
+  +489 call S_P_CoreLib_System_ThrowHelper__ThrowArgumentOutOfRangeException
+RillAot_Rill_Samples_RealtimeState__Fail 143 bytes
+  +26 call RillAot_Rill_Samples_RealtimeState__Output
+  +125 call S_P_CoreLib_System_ThrowHelper__ThrowArgumentOutOfRangeException_0
+  +131 call S_P_CoreLib_System_ThrowHelper__ThrowArgumentOutOfRangeException
+  +137 call S_P_CoreLib_Internal_Runtime_CompilerHelpers_ThrowHelpers__ThrowIndexOutOfRangeException
+RillAot_Rill_Samples_RealtimeState__Control 569 bytes
+  +87 call RillAot_Rill_Samples_RealtimeState__Output
+  +191 call RillAot_Rill_Samples_WebSocketFrame__Decode
+  +306 call RillAot_Rill_Samples_RealtimeState__Fail
+  +357 call S_P_CoreLib_System_Text_Unicode_Utf8Utility__GetPointerToFirstInvalidByte
+  +487 call RillAot_Rill_Samples_RealtimeState__Fail
+  +551 call S_P_CoreLib_System_ThrowHelper__ThrowArgumentOutOfRangeException_0
+  +557 call S_P_CoreLib_System_ThrowHelper__ThrowArgumentOutOfRangeException
+  +563 call S_P_CoreLib_Internal_Runtime_CompilerHelpers_ThrowHelpers__ThrowIndexOutOfRangeException
+RillAot_Rill_Samples_RealtimeState__Counter 616 bytes
+  +143 call RhpNewArrayFast
+  +155 call RhpCheckedAssignRefESI
+  +248 call RillAot_Rill_Samples_WebSocketFrame__Decode
+  +405 jmp RillAot_Rill_Samples_RealtimeState__Update
+  +464 jmp RillAot_Rill_Samples_RealtimeState__Fail
+  +528 jmp RillAot_Rill_Samples_RealtimeState__Fail
+  +561 jmp RillAot_Rill_Samples_RealtimeState__Fail
+  +594 jmp RillAot_Rill_Samples_RealtimeState__Fail
+  +599 call S_P_CoreLib_System_ThrowHelper__ThrowArgumentOutOfRangeException
+  +610 call S_P_CoreLib_System_ThrowHelper__ThrowArgumentOutOfRangeException_0
+RillAot_Rill_Samples_RealtimeState__Update 278 bytes
+  +99 call RillAot_Rill_Samples_RealtimeState__Output
+  +250 jmp RillAot_Rill_Samples_RealtimeState__Fail
+  +260 call S_P_CoreLib_System_ThrowHelper__ThrowArgumentOutOfRangeException_0
+  +266 call S_P_CoreLib_System_ThrowHelper__ThrowArgumentOutOfRangeException
+  +272 call S_P_CoreLib_Internal_Runtime_CompilerHelpers_ThrowHelpers__ThrowIndexOutOfRangeException
+RillAot_Rill_Samples_RealtimeState__Echo 581 bytes
+  +119 call RillAot_Rill_Samples_RealtimeState__Output
+  +238 call RillAot_Rill_Samples_WebSocketFrame__Decode
+  +444 call RillAot_Rill_Samples_EchoStream__Advance
+  +518 jmp RillAot_Rill_Samples_RealtimeState__Fail
+  +563 call S_P_CoreLib_System_ThrowHelper__ThrowArgumentOutOfRangeException_0
+  +569 call S_P_CoreLib_System_ThrowHelper__ThrowArgumentOutOfRangeException
+  +575 call S_P_CoreLib_Internal_Runtime_CompilerHelpers_ThrowHelpers__ThrowIndexOutOfRangeException

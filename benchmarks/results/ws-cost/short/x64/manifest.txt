@@ -1,0 +1,22 @@
+baseline=7f0ba4a18fbf94bbb3b41f3cb0fd7184b81f89aa candidate=5629b95fcbe333a2f649add0b49b90ab389353c4 cpus=0,1,2,3
+compiler=NativeAOT gc=server wheel=1 finish=1 rounds=4 warm=2 seconds=4
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 7763 64-Core Processor
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+10.0.405
+68a01f8062397ee32ccce15d6306e3b9a977523755e556b24a42b9d26f283c1d  driver/Rill.Benchmarks.dll
+2af9ad4d8ef4a3c735235cee043f90db4b6d9f8f79db4b7c42cae686e930a9cc  baseline/artifacts/peers/aot/RillAot
+3bfacae20290fd62b2d67c63a7d46334b0ee3296831fca6eefc89db1b88fb820  baseline/probe/Rill.Benchmarks
+1dcd5a64e8922f0721defa159c506d354b1120821602abc649c9d6c4ce64132c  baseline/jit/Rill.Benchmarks.dll
+d6aff7cf7c6aa469cb7ce6f94498d25ee837d773ca817105377024572f71c408  candidate/artifacts/peers/aot/RillAot
+bd0bdbec5956f2d66276680d5a24a615d44ff9ceec53d14955215389876fbd6c  candidate/probe/Rill.Benchmarks
+8d374504d80802a9cf93b54a3554e3bb35b4eedab6ae37163216a29980ed2622  candidate/jit/Rill.Benchmarks.dll

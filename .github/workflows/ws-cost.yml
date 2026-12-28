@@ -1,10 +1,12 @@
 name: WebSocket CPU, allocation and memory study
 
 on:
-  push:
-    branches: [perf/ws-compact-result]
-    paths: [samples/Rill.WebSockets/WebSocketFrame.cs]
   workflow_dispatch:
+    inputs:
+      echo:
+        description: Also measure TCP echo in both CPU placements
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -30,7 +32,10 @@ jobs:
           node-version: 24
       - name: Check the protocol on the measured architecture
         run: dotnet run --project tests/Rill.Tests -c Release
-      - run: WS_LIFETIME=1 bash scripts/compare-ws-cost.sh
+      - run: bash scripts/compare-ws-cost.sh
+        env:
+          WS_ECHO: ${{ inputs.echo && '1' || '0' }}
+          WS_LIFETIME: '1'
       - name: Inspect the generated masking loop
         run: |
           for file in artifacts/ws-cost/{baseline,candidate}.aot.asm; do

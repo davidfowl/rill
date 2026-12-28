@@ -1,9 +1,6 @@
 name: WebSocket conformance and sample performance
 
 on:
-  push:
-    branches: [perf/ws-compact-result]
-    paths: [samples/Rill.WebSockets/WebSocketFrame.cs]
   workflow_dispatch:
 
 permissions:
@@ -38,7 +35,6 @@ jobs:
           name: websocket-conformance-${{ matrix.suite }}
           path: artifacts/autobahn.*/*
   sample:
-    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
