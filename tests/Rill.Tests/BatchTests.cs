@@ -48,6 +48,48 @@ static class BatchTests
         }
         Exercise("send");
         Exercise("duplex");
+        TestReadAhead();
+    }
+
+    // Preload a known prefix, then withhold the suffix until Flush returns.
+    // A blocking ring receive would wait forever for the final marker.
+    sealed class SplitReply(int length) : ISession
+    {
+        static readonly byte[] ReplyBytes = [0x82,16, 0,0,0,0,0,0,0,1, 0,0,0,0,0,0,0,9];
+        int stage;
+        public Reply Receive(ReadOnlySpan<byte> input)
+        {
+            if (input.Length < (stage == 1 ? 22 : 1)) return Reply.More;
+            return stage++ switch
+            {
+                0 when input[0] == 1 => new(1, ReplyBytes.AsMemory(0, length)),
+                1 when input[0] == 0x82 => new(22, default),
+                2 when input[0] == 2 => new(1, ReplyBytes.AsMemory(length)),
+                _ => throw new IOException("Unexpected frame in split response test")
+            };
+        }
+    }
+
+    static void TestReadAhead()
+    {
+        const int PeekWaitAll = 2 | 0x100;
+        using var batch = new RingBatch(1, "duplex");
+        Span<byte> bytes = stackalloc byte[18];
+        for (int length = 0; length <= bytes.Length; length++)
+        {
+            int prefix = length;
+            using var server = new Server(() => new SplitReply(prefix), new() { Workers = 1 });
+            using var peer = new Peer(server.Port);
+            peer.Send([1]);
+            if (prefix > 0 && Native.Read(peer.Fd, bytes[..prefix], PeekWaitAll) != prefix)
+                throw new IOException("Missing test prefix");
+            batch.Stage(peer, 9, [7, 3, 1, 0]);
+            batch.Flush();
+            peer.Send([2]);
+            batch.Verify(peer);
+            batch.Reset();
+        }
+        Console.WriteLine("Verified ring receives with 0 through 18 bytes already queued");
     }
 
     static void Exercise(string driver)
