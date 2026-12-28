@@ -5,6 +5,16 @@ import {join} from 'node:path'
 import assert from 'node:assert/strict'
 
 const dir=process.argv[2]
+const suite=process.argv[3]??'all'
+assert.ok(['core','deflate12','deflate13','all'].includes(suite))
+// Use only IDs from the first pinned run. Results always come from this run.
+const manifest=readFileSync(new URL('../benchmarks/results/websocket/cases.csv',import.meta.url),'utf8')
+  .trim().split(/\r?\n/).slice(1).map(line=>line.split(',')[0])
+assert.equal(new Set(manifest).size,517)
+function partition(id){
+  return id.startsWith('12.')?'deflate12':id.startsWith('13.')?'deflate13':'core'
+}
+const expected=manifest.filter(id=>suite==='all'||partition(id)===suite)
 const cases=JSON.parse(readFileSync(join(dir,'index.json'),'utf8')).Rill
 const info=new Set(['7.1.6','7.13.1','7.13.2'])
 const failed=[], totals=new Map()
@@ -29,6 +39,6 @@ for(const [group,{passed,info,failed}] of totals)
   console.log('Group '+group+' — '+passed+' passed, '+info+' informational, '+failed+' failed')
 console.log(ids.length+' cases checked')
 if(failed.length) console.error(failed.slice(0,20).join('\n'))
-assert.equal(ids.length,517,'Incomplete pinned Autobahn suite')
+assert.deepEqual(ids,expected,'Unexpected case set in '+suite)
 assert.equal(failed.length,0,'Unexpected case results, see cases.csv')
-for(const id of info) assert.equal(cases[id]?.behavior,'INFORMATIONAL')
+for(const id of info) if(expected.includes(id)) assert.equal(cases[id]?.behavior,'INFORMATIONAL')
