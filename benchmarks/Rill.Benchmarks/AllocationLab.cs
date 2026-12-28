@@ -91,6 +91,9 @@ static class AllocationLab
             // separate interval with an intentional allocation per worker.
             long Snapshot(int index, bool control = false)
             {
+#if RILL_WORKER_SNAPSHOTS
+                return server.SampleWorker(index, control);
+#else
                 long bytes = -1;
                 server.ScheduleAt(0, () =>
                 {
@@ -100,6 +103,7 @@ static class AllocationLab
                 if (!SpinWait.SpinUntil(() => Volatile.Read(ref bytes) >= 0, TimeSpan.FromSeconds(10)))
                     throw new TimeoutException("Allocation snapshot");
                 return bytes;
+#endif
             }
             (long Worker0, long Worker1, int Gen0, int Gen1, int Gen2) Interval(int iterations)
             {

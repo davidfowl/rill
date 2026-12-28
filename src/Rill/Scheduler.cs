@@ -10,8 +10,34 @@ public sealed partial class Server<TProtocol, TState>
     where TState : struct
 {
     enum Outcome { Read, Write, Runnable, Paused, Closed }
+#if RILL_WORKER_SNAPSHOTS
+    // Native AOT allocation diagnostic only. One control thread requests a
+    // reading between turns without posting a timer or taking its lock.
+    internal long SampleWorker(int index, bool control)
+    {
+        var worker = shards[index];
+        Volatile.Write(ref worker.SampleBytes, -1);
+        Volatile.Write(ref worker.SampleRequest, control ? 2 : 1);
+        worker.Poll.Wake();
+        if (!SpinWait.SpinUntil(() => Volatile.Read(ref worker.SampleBytes) >= 0, TimeSpan.FromSeconds(10)))
+            throw new TimeoutException("Worker allocation snapshot");
+        return Volatile.Read(ref worker.SampleBytes);
+    }
+#endif
     sealed partial class Shard
     {
+#if RILL_WORKER_SNAPSHOTS
+        internal int SampleRequest;
+        internal long SampleBytes;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void RecordSample(int request)
+        {
+            if (request == 2) GC.KeepAlive(new byte[4096]);
+            SampleRequest = 0;
+            Volatile.Write(ref SampleBytes, GC.GetAllocatedBytesForCurrentThread());
+        }
+#endif
         readonly Server<TProtocol, TState> server;
         readonly Options config;
         readonly int index;
@@ -181,6 +207,10 @@ public sealed partial class Server<TProtocol, TState>
             {
                 while (!server.stopping)
                 {
+#if RILL_WORKER_SNAPSHOTS
+                    int request = Volatile.Read(ref SampleRequest);
+                    if (request != 0) RecordSample(request);
+#endif
                     if (Protocols && !admissions!.IsEmpty)
                     {
                         for (int i = 0; i < 64 && admissions.TryDequeue(out int opened); i++) Push(opened);

@@ -5,5 +5,6 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <DefineConstants Condition="'$(AllocationProbe)' == 'true' and '$(WorkerSnapshots)' == 'true'">$(DefineConstants);RILL_WORKER_SNAPSHOTS</DefineConstants>
   </PropertyGroup>
 </Project>

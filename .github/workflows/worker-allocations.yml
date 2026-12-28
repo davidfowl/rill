@@ -1,11 +1,14 @@
 name: Native AOT worker allocations
 
 on:
+  push:
+    branches: [perf/ws-ring-client]
+    paths: [.github/workflows/worker-allocations.yml]
   workflow_dispatch:
     inputs:
       counts:
         type: choice
-        options: [standard, workloads, sample-workloads]
+        options: [standard, workloads, sample-workloads, workers]
         default: standard
 
 permissions:
@@ -28,7 +31,7 @@ jobs:
           dotnet-version: 10.0.x
       - name: Check measured worker bytes and positive controls
         env:
-          COUNTS: ${{ inputs.counts }}
+          COUNTS: ${{ inputs.counts || 'workers' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y nettle-dev
@@ -36,6 +39,15 @@ jobs:
             ulimit -Sn 8400
           fi
           MATCH_HANDSHAKE=nettle bash scripts/compare-allocations.sh "$COUNTS"
+      - name: Record worker counter diagnostics
+        if: always() && (inputs.counts == 'workers' || github.event_name == 'push')
+        run: |
+          cd artifacts/worker-allocations
+          for file in manifest.txt idle-{1,2,3}.csv allocations.csv intervals.txt; do
+            echo "BEGIN $file"
+            cat "$file"
+          done
+          echo "END RECORDS"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -43,4 +55,6 @@ jobs:
           path: |
             artifacts/worker-allocations/manifest.txt
             artifacts/worker-allocations/allocations.csv
+            artifacts/worker-allocations/idle-*.csv
+            artifacts/worker-allocations/intervals.txt
           if-no-files-found: warn
