@@ -68,6 +68,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
         BalancedPoll = Enum.Parse<EpollMode>(Environment.GetEnvironmentVariable("RILL_EPOLL") ?? "Level"),
         UseIoUring = Environment.GetEnvironmentVariable("RILL_RING") == "1",
         UseIocp = Environment.GetEnvironmentVariable("RILL_IOCP") == "1",
+        PostOnlyIocp = Environment.GetEnvironmentVariable("RILL_IOCP_POST") == "1",
         UseRio = Environment.GetEnvironmentVariable("RILL_RIO") == "1",
         RioReceiveBytes = int.Parse(Environment.GetEnvironmentVariable("RILL_RIO_RECEIVE") ?? "64"),
         RioBulkSendBytes = int.Parse(Environment.GetEnvironmentVariable("RILL_RIO_BULK") ?? "0"),
@@ -101,7 +102,6 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
     if (api == "matched") ThreadPlacement.Workers(server.ScheduleAt, options.Workers, work);
     Console.WriteLine(server.Port);
     using var gcStudy = GcStudy.Start(work);
-    RioPoll.ShutdownBeforeClose = Environment.GetEnvironmentVariable("RILL_RIO_SHUTDOWN") == "1";
     while (Console.ReadLine() is string command)
     {
         if (command == "registered")

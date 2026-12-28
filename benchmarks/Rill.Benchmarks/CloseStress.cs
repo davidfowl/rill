@@ -15,9 +15,12 @@ internal static class CloseStress
         using var remote = new Remote("ws", "Balanced", "2");
         long closes = 0, clean = 0, resetAfterReply = 0, resetBeforeReply = 0, resetPartial = 0, earlier = 0, other = 0;
         var first = new List<string>();
+        int index = 0;
+        long batchStart = 0;
         void Note(string what)
         {
-            if (first.Count < 8) first.Add($"{DateTime.UtcNow:HH:mm:ss.fffffff} {what}");
+            if (first.Count < 24)
+                first.Add($"{clock.Elapsed.TotalMilliseconds:F1} ms, socket {index} of batch, {Stopwatch.GetElapsedTime(batchStart).TotalMilliseconds:F1} ms into its closes: {what}");
         }
         var clock = Stopwatch.StartNew();
         Span<byte> reply = stackalloc byte[2];
@@ -35,9 +38,11 @@ internal static class CloseStress
                     peer.Update(i);
                     peer.Verify();
                 }
+                batchStart = Stopwatch.GetTimestamp();
                 for (int i = 0; i < Batch; i++)
                 {
                     var peer = peers[i];
+                    index = i;
                     closes++;
                     try
                     {
@@ -69,7 +74,7 @@ internal static class CloseStress
                     if (reply[0] != 0x88 || reply[1] != 0) { other++; Note("wrong close reply"); continue; }
                     int tail = Native.Read(peer.Fd, reply);
                     if (tail == 0) clean++;
-                    else if (tail < 0) { resetAfterReply++; if (resetAfterReply <= 2) Note($"error {Native.Error} after the full reply"); }
+                    else if (tail < 0) { resetAfterReply++; Note($"error {Native.Error} after the full reply"); }
                     else { other++; Note("data after close reply"); }
                 }
             }
