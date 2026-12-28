@@ -52,7 +52,7 @@ static class AllocationLab
     {
         using var server = instance ?? new Server<TProtocol, TState>(new() { Workers = 2, MaxConnections = count });
         var peers = new List<Peer>(count);
-        var requests = new (byte[] Request, byte[] Reply)[count];
+        var requests = new (byte[] Request, ReadOnlyMemory<byte> Reply)[count];
         bool ws = work == "ws";
         try
         {
@@ -79,7 +79,7 @@ static class AllocationLab
                         else
                         {
                             peers[i].Read(buffer);
-                            if (!buffer.AsSpan().SequenceEqual(requests[i].Reply))
+                            if (!buffer.AsSpan().SequenceEqual(requests[i].Reply.Span))
                                 throw new IOException("Incorrect reply");
                         }
                     }

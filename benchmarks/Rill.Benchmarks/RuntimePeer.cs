@@ -13,7 +13,7 @@ sealed class RuntimePeer : IEndpoint, IDisposable
     public static void Fixtures(string directory)
     {
         Directory.CreateDirectory(directory);
-        File.WriteAllBytes(Path.Combine(directory, "http.bin"), Objects.Response);
+        File.WriteAllBytes(Path.Combine(directory, "http.bin"), Objects.Response.Span);
         File.WriteAllBytes(Path.Combine(directory, "redis.bin"), Cache.Records);
     }
 

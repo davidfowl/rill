@@ -1,9 +1,6 @@
 name: HTTP copy profiles
 
 on:
-  push:
-    branches: [perf/http-copy]
-    paths: [.github/workflows/http-copy.yml]
   workflow_dispatch:
 
 permissions:

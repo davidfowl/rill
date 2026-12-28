@@ -10,6 +10,12 @@ static class HttpTests
         if (!ok) throw new IOException("HTTP framing failed");
     }
 
+    static unsafe void CheckObject(ReadOnlyMemory<byte> response, ReadOnlySpan<byte> header)
+    {
+        fixed (byte* p = response.Span) Check((nuint)p % HttpResponseBuffer.Alignment == 0);
+        Check(response.Length == header.Length + (1 << 20) && response.Span.StartsWith(header));
+    }
+
     internal static void Run()
     {
         const string first = "GET /probe?health=1 HTTP/1.1\r\nHost: localhost\r\nX-Note: Connection: close\r\n\r\n";
@@ -43,6 +49,17 @@ static class HttpTests
         peer.Expect(Objects.Closing.Probe);
         Span<byte> extra = stackalloc byte[1];
         Check(Native.Read(peer.Fd, extra) == 0 && server.Stats.Faults == 0);
-        Console.WriteLine("HTTP fragmentation, framing, pipeline, close and header limit passed");
+        CheckObject(Objects.Response,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 1048576\r\n\r\n"u8);
+        CheckObject(Objects.Closing.Response,
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nContent-Length: 1048576\r\n\r\n"u8);
+        // A response spans several scheduling turns. The second header must
+        // immediately follow the first body without any alignment padding.
+        using var objects = new Peer(server.Port);
+        objects.Send("GET /object HTTP/1.1\r\nHost: a\r\n\r\nGET /object HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"u8);
+        objects.Expect(Objects.Response.Span);
+        objects.Expect(Objects.Closing.Response.Span);
+        Check(Native.Read(objects.Fd, extra) == 0 && server.Stats.Faults == 0);
+        Console.WriteLine("HTTP fragmentation, framing, pipeline, close, header limit and aligned responses passed");
     }
 }

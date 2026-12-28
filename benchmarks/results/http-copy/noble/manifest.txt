@@ -1,0 +1,32 @@
+revision=c0409284c2365c6f49602ee2a8c21bdcd4a065ee cpus=0,1,2,3 workers=4 clients=8 rounds=8 warm=2 seconds=4 policy=SCHED_BATCH
+gc=server compiler=NativeAOT handshake=nettle page=4096
+Linux 7.0.0-1020-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 7763 64-Core Processor
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+erms=1 fsrm=0
+11.0.101
+Microsoft.NETCore.App 11.0.0
+Microsoft.NETCore.App 11.0.1
+3.9.1
+13.3.0
+rustc 1.100.1 (20ddd0171 2026-11-25)
+strace -- version 6.8
+perf version 7.0.14
+02545b052175fc8e2db147ad1303a327c7719e3459e149be2bcc7a9b104ff911  benchmarks/Rill.Benchmarks/MatchedProtocol.cs
+3bba34322dccbbfded83ffc9fd8e3ddb4cce4f2e54272f0500d12b31363c9276  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+fe05ff5fed3c1803fbb6d71fb9c0ab21ceff88a72ce62d83d012b26ac5adf0eb  artifacts/peers/librill_wire.so
+3deab276fb7125e45d375540f58254c7b14be9c2f3326ec1730e90aca1b90580  artifacts/peers/cpp-matched
+606316df22156407f5ec7b4ba704208f16f6d5823cd406ac66e58b966f8a8573  artifacts/peers/rust/release/tokio-matched
+7055bc4670ab8d9a1575d4673d2f32229b24dfcd5ab2ab5ccf02fca1473e08b5  artifacts/http-copy-host/artifacts/peers/aot-speed/RillAot
+df0d0f9286ac0427468876e3ecdaffbd122b178ede5d240c786fcb61c16b7b2f  scripts/compare-http-copy.sh
+edfd0815416c1135e0dd7dcd1817872f61b21d8191b0f87bc16fcbf5be0c4938  scripts/http-copy-host.sh

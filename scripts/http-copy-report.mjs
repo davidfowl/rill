@@ -2,9 +2,10 @@
 import {readFileSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 
 const dir=process.argv[2]
-const read=file=>readFileSync(join(dir,file),'utf8').trim()
+const read=(file,folder=dir)=>readFileSync(join(folder,file),'utf8').trim()
 const manifest=read('manifest.txt').split('\n')
 const config=/^revision=[a-f0-9]{40} cpus=([\d,]+) workers=4 clients=8 rounds=8 warm=2 seconds=4 policy=SCHED_BATCH$/.exec(manifest[0])
 assert.ok(config)
@@ -14,8 +15,8 @@ assert.equal(new Set(cpus).size,4)
 assert.equal(manifest[1],'gc=server compiler=NativeAOT handshake=nettle page=4096')
 assert.ok(manifest.some(s=>s.startsWith('Microsoft.NETCore.App 11.')))
 const perf=manifest.some(s=>s.startsWith('perf version '))
-function csv(file){
-  const [head,...lines]=read(file+'.csv').split('\n')
+function csv(file,folder=dir){
+  const [head,...lines]=read(file+'.csv',folder).split('\n')
   const columns=head.split(',')
   return lines.map(line=>{
     const fields=line.split(',')
@@ -63,41 +64,50 @@ for(const t of data)check(t,4)
 for(const t of diagnostics)check(t,perf?8:4)
 const rows=['# Ordinary HTTP sends','',
   'Eight rounds per source. Each source runs once at each position and follows each other source once within rounds. The same four logical CPUs host the server and eight verifying clients. Throughput counts the 1 MiB body. CPU is µs per verified response. Each trial follows two seconds of warm-up.','',
-  'The table reports medians and the rate range over four-second trials. The last two columns compare each source with the ordinary Rill array within each round. A positive throughput change means a faster transfer. Negative system CPU means less server kernel time per response.','']
+  'The table reports medians and the rate range over four-second trials. The final three columns compare each source with the ordinary Rill array within each round. A positive rate change means a faster transfer. Negative system CPU means less server kernel time per response. Joint wins count rounds with both higher throughput and lower system CPU.','']
 function table(header){
   rows.push('| '+header.join(' | ')+' |','|---|'+header.slice(1).map(()=>'---:|').join(''))
 }
 function row(...values){rows.push('| '+values.join(' | ')+' |')}
 const group=name=>data.filter(t=>t.placement===name)
-const base=group('array')
 const kernel=t=>1e6*(t.cpu_s-t.server_user_s)/t.operations
-table(['Source','Gbit/s','Range','Over 80','Server µs','System µs','Client µs','p99 µs','Progress','RSS MiB','Rate change','System change'])
-for(const name of sources){
-  const a=group(name)
-  assert.deepEqual(a.map(t=>t.run),[1,2,3,4,5,6,7,8])
-  assert.equal(new Set(a.map(t=>data.indexOf(t)%8)).size,8)
+function resultsHeader(){
+  table(['Source','Gbit/s','Range','Over 80','Server µs','System µs','Client µs','p99 µs','Progress','RSS MiB','Rate change','System change','Joint wins'])
+}
+function results(name,a,base){
+  const rounds=a.length
+  assert.deepEqual(a.map(t=>t.run),Array.from({length:rounds},(_,i)=>i+1))
   const median=(fn,p=2)=>{
     const v=a.map(fn).sort((x,y)=>x-y)
     assert.ok(v.every(Number.isFinite))
-    return ((v[3]+v[4])/2).toFixed(p)
+    return ((v[rounds/2-1]+v[rounds/2])/2).toFixed(p)
   }
   const relative=fn=>name==='array'?'—':median((t,i)=>100*(fn(t)/fn(base[i])-1))+'%'
   const rates=a.map(t=>t.body_gbps)
   row(title(name),median(t=>t.body_gbps),Math.min(...rates).toFixed(2)+'–'+Math.max(...rates).toFixed(2),
-    rates.filter(v=>v>80).length+'/8',median(t=>t.cpu_us_op),median(kernel),median(t=>t.client_us_op),
+    rates.filter(v=>v>80).length+'/'+rounds,median(t=>t.cpu_us_op),median(kernel),median(t=>t.client_us_op),
     median(t=>t.p99_us,0),median(t=>100*t.slowest_client_ops/t.fastest_client_ops,1)+'%',median(t=>t.rss_end_MiB),
-    relative(t=>t.body_gbps),relative(kernel))
+    relative(t=>t.body_gbps),relative(kernel),
+    name==='array'?'—':a.filter((t,i)=>t.body_gbps>base[i].body_gbps && kernel(t)<kernel(base[i])).length+'/'+rounds)
+}
+resultsHeader()
+for(const name of sources){
+  const a=group(name)
+  assert.equal(a.length,8)
+  assert.equal(new Set(a.map(t=>data.indexOf(t)%8)).size,8)
+  results(name,a,group('array'))
 }
 rows.push('','## Separate socket diagnostics','',
-  'Offsets are the start of the entire response modulo 4,096. The tracer samples sendto on all server threads for 0.8 seconds. All captured calls must use MSG_NOSIGNAL. An initial send requests all 1,048,660 bytes. A continuation requests a smaller remainder. Tracing changes timing.','')
-table(['Source','Traced offset','Initial','Full initial','Continuation','Partial','Failed'])
+  'Offsets are the start of the entire response modulo 4,096. The first column of offsets comes from the eight untraced Rill processes at startup. The tracer samples sendto on all server threads for 0.8 seconds in a separate process. All captured calls must use MSG_NOSIGNAL. An initial send requests all 1,048,660 bytes. A continuation requests a smaller remainder. Tracing changes timing.','')
+table(['Source','Untraced offsets','Traced offset','Initial','Full initial','Continuation','Partial','Failed'])
 for(const [i,t] of calls.entries()){
   const name=t.placement
   assert.ok(Object.values(t).slice(1).every(x=>Number.isSafeInteger(x)&&x>=0))
   assert.ok(t.initial>100 && t.full<=t.initial && t.full+t.partial+t.failed>=t.initial &&
     t.full+t.partial+t.failed<=t.initial+t.continuations && t.offset<4096)
   if(!peer(name))assert.equal(t.offset,diagnostics[i].offset)
-  row(title(name),t.offset,t.initial,t.full,t.continuations,t.partial,t.failed)
+  const offsets=peer(name)?'—':[...new Set(group(name).map(row=>row.offset))].join(', ')
+  row(title(name),offsets,t.offset,t.initial,t.full,t.continuations,t.partial,t.failed)
 }
 if(perf){
   rows.push('','## CPU samples','',
@@ -122,3 +132,28 @@ if(perf){
   rows.push('','No perf samples on this host.')
 }
 writeFileSync(join(dir,'summary.md'),rows.join('\n')+'\n')
+const repeat=process.argv[3]
+if(repeat){
+  const [setup,link,...hashes]=read('manifest.txt',repeat).split('\n')
+  assert.match(setup,/^revision=[a-f0-9]{40} /)
+  const settings=line=>line.slice(line.indexOf(' '))
+  assert.equal(settings(setup),settings(manifest[0]).replace('rounds=8 ','rounds=12 '))
+  const hash=createHash('sha256').update(readFileSync(join(dir,'manifest.txt'))).digest('hex')
+  assert.equal(link,'initial='+hash+' sources=array,88')
+  assert.deepEqual(hashes,manifest.filter(s=>/^[a-f0-9]{64}  /.test(s)))
+  const tests=csv('network',repeat)
+  assert.equal(tests.length,24)
+  for(const [i,t] of tests.entries()){
+    assert.equal(t.placement,['88','array','array','88'][i%4])
+    check(t,4)
+  }
+  const original=tests.filter(t=>t.placement==='array')
+  const offsets=[...new Set(original.map(t=>t.offset))].join(', ')
+  rows.length=0
+  rows.push('# Pinned offset 88 versus the original array','',
+    'Twelve additional four-second pairs with the same executable hashes. Each source runs first six times. Original array offsets were '+offsets+'. All values use the [same definitions](../summary.md) as the first rotation.','')
+  resultsHeader()
+  results('array',original,original)
+  results('88',tests.filter(t=>t.placement==='88'),original)
+  writeFileSync(join(repeat,'summary.md'),rows.join('\n')+'\n')
+}

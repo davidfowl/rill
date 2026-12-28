@@ -66,6 +66,8 @@ The idle measurement starts a fresh process, upgrades each socket, sends a verif
 
 ## Why was HTTP slower in the paired run?
 
+The [.NET 11 follow-up](http-copy.md) records the buffer offsets for all three servers and profiles the kernel on the same machines as the throughput trials.
+
 The paired study measured roughly 527 µs of kernel CPU per response for Rill with worker-local input and 243–244 µs for Tokio and C++. Rill and C++ both submit ordinary writes with `MSG_NOSIGNAL`. One possible difference was the starting offset of the response in a page. A [separate experiment](https://github.com/davidfowl/rill/actions/runs/52164217931) compared the original managed array and nine pinned offsets in one Native AOT build. The HTTP bytes, client count, send path, CPU placement and request verification stayed fixed. The diagnostic build uses `RILL_HTTP_LAYOUT` to record the initial offset and optionally prepare a pinned copy before listening.
 
 **The large gap did not reproduce.** Median throughput on this runner was 127.92 Gbit/s with the original array, 128.53–132.11 Gbit/s across the controlled offsets, 128.81 Gbit/s for Tokio and 131.32 Gbit/s for C++. The pinned cases added about 1 MiB of active RSS. The test does not separate pinning, the extra copy and alignment when comparing the original to a controlled case. The report keeps every offset, including the slowest. These data do not justify pinning application payloads or attributing the original gap to alignment.

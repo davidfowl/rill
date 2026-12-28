@@ -143,7 +143,7 @@ static class TimerTests
         using var peer = new Peer(server.Port);
         var (req, answer) = Load.Request("redis", 12);
         peer.Send(req);
-        peer.Expect(answer);
+        peer.Expect(answer.Span);
         Volatile.Write(ref stop, 1);
         Require(signal.Wait(3000), "repeated timer");
         RaceCancellation(server);

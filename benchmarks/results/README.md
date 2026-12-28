@@ -4,6 +4,7 @@ Transport throughput runs use TCP loopback on Linux. The poller diagnostics also
 
 | Study | Data | How to repeat |
 |---|---|---|
+| Ordinary HTTP writes and kernel copy cost | [Local x64](http-copy/local/summary.md) · [Hosted x64 A](http-copy/latest/summary.md) · [Hosted x64 B](http-copy/noble/summary.md) · [Arm64](http-copy/arm64/summary.md) | [Response allocation, offsets and CPU](../../docs/http-copy.md) |
 | Native AOT socket calls on .NET 11 | [Local x64](socket-calls/local/calls.md) · [Hosted x64](socket-calls/x64/calls.md) · [Arm64](socket-calls/arm64/calls.md) | [Binding, errno, generated code and TCP workloads](../../docs/socket-calls.md) |
 | Six transports on .NET 11 | [Local EPYC](net11/local/summary.md) · [Hosted EPYC](net11/x64/summary.md) · [Neoverse V3](net11/arm64/summary.md) | [Throughput, scheduled CPU, latency and RSS](../../docs/net11.md) |
 | .NET 11 worker allocation controls | [EPYC](net11-workers/x64) · [Neoverse N2](net11-workers/arm64) | [Native AOT at full connection counts](../../docs/net11.md#separate-allocation-controls) |

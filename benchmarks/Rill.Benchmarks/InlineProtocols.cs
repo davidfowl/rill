@@ -13,7 +13,7 @@ internal readonly struct SharedHttpProtocol : IProtocol<SharedHttpState>
     public static void OnRead(ref ConnectionContext c, ref SharedHttpState state, ReadOnlySpan<byte> input)
     {
         var frame = state.Request.Parse(input);
-        if (!frame.Output.Equals(Objects.Response.AsMemory()))
+        if (!frame.Output.Equals(Objects.Response))
         {
             ProtocolDriver.Apply(ref c, frame);
             return;

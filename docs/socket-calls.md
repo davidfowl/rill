@@ -36,6 +36,8 @@ These are medians of five application runs per server using regular Rill. Follow
 * **Tail latency.** On the local EPYC, direct linking passed the scheduled rate, CPU and latency thresholds together in three trials, the bridge in two and normal binding in one. Across the same 6.3 million updates per build, Direct had 141,180 updates at least 500 µs late, versus 95,099 for Rill. Of the latter, 75,012 were already late at dispatch. For that late population, 91.24% of total elapsed time accumulated before dispatch. A separate [timer slack experiment](capacity.md#linux-timer-slack) measures how client wakeups contribute.
 * **Throughput.** Within rounds, Direct's median change at WebSocket saturation was +0.73%, +0.01% and +1.21% in table order. It used less CPU in only 7 of 15 pairs. The bridge lost saturated rate in 11 of 15. On the 7763 the largest gap was HTTP. Rill spent 533.25 µs of system CPU per verified body and Tokio 244.31 µs. Both Rill alternatives stayed above 530 µs. These process counters cannot identify the kernel code responsible.
 
+The [HTTP copy study](http-copy.md) investigates the system CPU gap with a single response buffer, syscall traces and sampled server and client stacks.
+
 ## What changed in the executable?
 
 The earlier [WebSocket traces](tokio-cpu.md#which-linux-calls-differ) found one receive and one send per update on both Rill and Tokio. Rill's .NET wrappers did more work around those calls. The [build script](../scripts/build-socket-calls.sh) creates three independent copies of the same Linux runtime source to test whether that work matters.

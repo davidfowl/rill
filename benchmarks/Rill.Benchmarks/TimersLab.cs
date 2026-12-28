@@ -68,7 +68,7 @@ static class TimersLab
             while (!signal.IsSet && GetTimestamp() < end)
             {
                 foreach (var peer in peers) peer.Send(req);
-                foreach (var peer in peers) { peer.Expect(answer); pipelines++; }
+                foreach (var peer in peers) { peer.Expect(answer.Span); pipelines++; }
             }
             Require(signal.IsSet && late.Min() >= 0 && server.Stats.Faults == 0, "failed timer run");
             Array.Sort(late);

@@ -166,6 +166,15 @@ jobs:
           node scripts/receive-report.mjs "$dir/shared"
           node scripts/disjoint-report.mjs "$dir/split"
           node scripts/http-source-report.mjs "$dir/source"
+          bash -n scripts/http-copy-host.sh
+          bash -n scripts/compare-http-copy.sh
+          bash -n scripts/repeat-http-copy.sh
+          node --check scripts/http-call-offsets.mjs
+          local_copy=benchmarks/results/http-copy/local
+          node scripts/http-copy-report.mjs "$local_copy" "$local_copy/repeat"
+          for host in latest noble arm64; do
+            node scripts/http-copy-report.mjs "benchmarks/results/http-copy/$host"
+          done
           for layout in shared isolated refresh; do
             node scripts/receive-report.mjs "benchmarks/results/arm64/$layout"
           done

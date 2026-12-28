@@ -62,7 +62,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
     };
     if (args.Length == 6) options = options with { Quantum = int.Parse(args[5]) };
     string? api = Environment.GetEnvironmentVariable("RILL_API");
-    using var shared = api == "shared" ? new SharedPayload(Objects.Response) : null;
+    using var shared = api == "shared" ? new SharedPayload(Objects.Response.Span) : null;
     if (shared is { UsesSendFile: false } && Environment.GetEnvironmentVariable("RILL_REQUIRE_SENDFILE") == "1")
         throw new NotSupportedException("A shared-payload trial requires Linux sendfile.");
     using IServerControl server = api switch
@@ -303,7 +303,7 @@ static partial class Load
                         {
                             peers[id].Send(req);
                             peers[id].Read(buffer);
-                            if (!answer.AsSpan().SequenceEqual(buffer)) throw new IOException("Incorrect body");
+                            if (!answer.Span.SequenceEqual(buffer)) throw new IOException("Incorrect body");
                         }
                         do { Roundtrip(); if (probe) Thread.Sleep(4); } while (GetTimestamp() < warm);
                         ready.Signal(); signaled = true;

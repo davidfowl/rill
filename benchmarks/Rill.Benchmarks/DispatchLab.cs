@@ -28,7 +28,7 @@ static class DispatchLab
     }
 
     static Action<int, bool> Make<TProtocol, TState>(string operation, string variant,
-        byte[] request, byte[] expected, Func<TState> create, int repetitions)
+        byte[] request, ReadOnlyMemory<byte> expected, Func<TState> create, int repetitions)
         where TProtocol : struct, IProtocol<TState>
         where TState : struct
     {
@@ -54,7 +54,7 @@ static class DispatchLab
             if (bytes != (long)(request.Length + expected.Length) * repetitions)
                 throw new Exception("Invalid consumption or response size");
             foreach (ref var slot in slots.AsSpan())
-                if (!slot.Transport.Pending.Span.SequenceEqual(expected) || slot.Transport.Start != request.Length)
+                if (!slot.Transport.Pending.Span.SequenceEqual(expected.Span) || slot.Transport.Start != request.Length)
                     throw new Exception("Output mismatch");
             if (measured)
                 Console.WriteLine(string.Join(",", round, operation, variant, repetitions,

@@ -46,11 +46,30 @@ internal readonly struct HttpProtocol : IProtocol<HttpState>
     public static void OnTimer(ref ConnectionContext c, ref HttpState state, int id) => c.Abort();
 }
 
+// Only for large, immutable responses shared across connections. On one
+// EPYC 7763 guest the kernel copy cost depended on the starting address
+// (docs/http-copy.md). Align the first header byte once, before filling
+// the buffer. TCP and Rill accept arbitrary alignment.
+internal static class HttpResponseBuffer
+{
+    internal const int Alignment = 64;
+
+    internal static unsafe byte[] Allocate(int length, out int start)
+    {
+        const int mask = Alignment - 1;
+        // A power-of-two boundary needs at most Alignment - 1 spare bytes.
+        // Pin for the lifetime of the response so GC preserves the offset.
+        var storage = GC.AllocateUninitializedArray<byte>(checked(length + mask), pinned: true);
+        fixed (byte* p = storage) start = -(int)((nuint)p & mask) & mask;
+        return storage;
+    }
+}
+
 internal static class Objects
 {
     // Fixed 1 MiB benchmark body. Keep both Content-Length fields in sync.
     public const int Size = 1 << 20;
-    public static readonly byte[] Response = Make();
+    public static readonly ReadOnlyMemory<byte> Response = Make();
     internal static readonly byte[] Probe = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"u8.ToArray();
     internal static readonly byte[] BadRequest = "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"u8.ToArray();
     internal static readonly byte[] NotFound = "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"u8.ToArray();
@@ -60,18 +79,20 @@ internal static class Objects
     // Prepare the close variant only for clients that request it.
     internal static class Closing
     {
-        internal static readonly byte[] Response = Make(true);
+        internal static readonly ReadOnlyMemory<byte> Response = Make(true);
         internal static readonly byte[] Probe = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok"u8.ToArray();
     }
 
-    static byte[] Make(bool close = false)
+    static ReadOnlyMemory<byte> Make(bool close = false)
     {
         var header = close
             ? "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nContent-Length: 1048576\r\n\r\n"u8
             : "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 1048576\r\n\r\n"u8;
-        byte[] data = new byte[header.Length + Size];
-        header.CopyTo(data);
-        new Random(53).NextBytes(data.AsSpan(header.Length));
+        int length = header.Length + Size;
+        byte[] storage = HttpResponseBuffer.Allocate(length, out int start);
+        var data = storage.AsMemory(start, length);
+        header.CopyTo(data.Span);
+        new Random(53).NextBytes(data.Span[header.Length..]);
         return data;
     }
 }

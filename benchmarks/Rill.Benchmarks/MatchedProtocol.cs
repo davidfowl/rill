@@ -19,16 +19,19 @@ internal struct MatchedState
 
 internal readonly struct MatchedProtocol : IProtocol<MatchedState>
 {
+    // Contract with peers/matched/wire.h. All languages pass the same
+    // capacities. wire_step writes into these buffers without a size argument.
     const uint Invalid = 1, FileReply = 2, Reset = 4, Close = 8;
+    const int InputBytes = 512, SmallOutputBytes = 160;
+    const int RedisRecordBytes = 71, RedisOutputBytes = 16 * RedisRecordBytes;
+    const int WireStateBytes = 32;
     static uint work;
-#if RILL_HTTP_LAYOUT
     static int fileStart;
 
-    // Read the header and body straight into their final storage. Keep the
-    // offset fixed even if a GC occurs between partial sends. "line" needs
-    // only 63 bytes of padding. Numeric controls vary the page offset.
-    static unsafe byte[] ReadFixture(string path, int size)
+    // Read straight into the same aligned storage as the HTTP sample.
+    static byte[] ReadFixture(string path, int size)
     {
+#if RILL_HTTP_LAYOUT
         string? placement = Environment.GetEnvironmentVariable("RILL_HTTP_SOURCE");
         if (placement is null or "array")
         {
@@ -38,34 +41,42 @@ internal readonly struct MatchedProtocol : IProtocol<MatchedState>
         }
         if (Environment.GetEnvironmentVariable("RILL_HTTP_OFFSET") != null)
             throw new ArgumentException("Select one HTTP layout control");
-        int mask = placement == "line" ? 63 : 4095;
-        int target = placement == "line" ? 0 : int.Parse(placement);
-        if ((uint)target > mask) throw new ArgumentOutOfRangeException(nameof(placement));
-        byte[] payload = GC.AllocateUninitializedArray<byte>(size + mask, pinned: true);
-        fixed (byte* p = payload)
-            fileStart = (target - (int)((nuint)p & (uint)mask)) & mask;
+        byte[] payload = placement == "line"
+            ? HttpResponseBuffer.Allocate(size, out fileStart)
+            : AtPageOffset(size, int.Parse(placement));
+#else
+        byte[] payload = HttpResponseBuffer.Allocate(size, out fileStart);
+#endif
         using var file = File.OpenRead(path);
         if (file.Length != size) throw new InvalidDataException("Incorrect HTTP fixture length");
         file.ReadExactly(payload.AsSpan(fileStart, size));
         return payload;
     }
 
-    // Diagnostic only. Compare the original array with a pinned fixture at
-    // controlled page offsets. Record the offset, never the address.
+#if RILL_HTTP_LAYOUT
+    // Linux diagnostic on hosts with 4 KiB pages. Vary the page offset
+    // without changing the wire bytes or the send path.
+    const int PageMask = 4096 - 1;
+    static unsafe byte[] AtPageOffset(int size, int target)
+    {
+        if ((uint)target > PageMask) throw new ArgumentOutOfRangeException(nameof(target));
+        byte[] pinned = GC.AllocateUninitializedArray<byte>(size + PageMask, pinned: true);
+        fixed (byte* p = pinned)
+            fileStart = (target - (int)((nuint)p & PageMask)) & PageMask;
+        return pinned;
+    }
+
+    // Preserve the two-allocation layout of the earlier offset experiment.
     static unsafe void Layout(int size)
     {
         if (Environment.GetEnvironmentVariable("RILL_HTTP_OFFSET") is { } text)
         {
-            int target = int.Parse(text);
-            if ((uint)target >= 4096) throw new ArgumentOutOfRangeException(nameof(target));
-            byte[] pinned = GC.AllocateUninitializedArray<byte>(size + 4095, pinned: true);
-            fixed (byte* p = pinned)
-                fileStart = (target - (int)((nuint)p & 4095)) & 4095;
+            byte[] pinned = AtPageOffset(size, int.Parse(text));
             fixture.AsSpan().CopyTo(pinned.AsSpan(fileStart));
             fixture = pinned;
         }
         fixed (byte* p = fixture)
-            Console.Error.WriteLine($"OFFSET,{(nuint)(p + fileStart) & 4095}");
+            Console.Error.WriteLine($"OFFSET,{(nuint)(p + fileStart) & PageMask}");
     }
 #endif
     static byte[] fixture = [];
@@ -76,29 +87,32 @@ internal readonly struct MatchedProtocol : IProtocol<MatchedState>
 
     internal static Server<MatchedProtocol, MatchedState> Start(string name, Options options)
     {
+        // These lengths are part of the wire.c benchmark contract. HTTP
+        // includes the 84-byte header. Redis stores all 1,000 encoded keys.
         (uint kind, int size) = name switch
         {
-            "http" => (0u, 1048660),
-            "redis" => (1u, 71000),
+            "http" => (0u, (1 << 20) + 84),
+            "redis" => (1u, 1_000 * RedisRecordBytes),
             "ws" => (2u, 0),
             _ => throw new ArgumentException(nameof(name))
         };
         work = kind;
-        if (Marshal.SizeOf<WireState>() != 32) throw new InvalidDataException("Incorrect ABI");
-#if RILL_HTTP_LAYOUT
+        if (Marshal.SizeOf<WireState>() != WireStateBytes) throw new InvalidDataException("Incorrect ABI");
         fileStart = 0;
         if (kind == 0)
         {
             fixture = ReadFixture("artifacts/peers/http.bin", size);
+#if RILL_HTTP_LAYOUT
             Layout(size);
+#endif
         }
         else
-#endif
         {
             fixture = size == 0 ? [] : File.ReadAllBytes($"artifacts/peers/{name}.bin");
             if (fixture.Length != size) throw new InvalidDataException("Incorrect fixture");
         }
-        return new(options with { MaxInputBytes = 512, Quantum = 2 * 1024 * 1024 });
+        // The base quantum fits a complete 1 MiB response plus headers.
+        return new(options with { MaxInputBytes = InputBytes, Quantum = 2 * 1024 * 1024 });
     }
 
 #if RILL_REUSE_OUTPUT
@@ -116,7 +130,7 @@ internal readonly struct MatchedProtocol : IProtocol<MatchedState>
     }
 #else
     public static void OnOpen(ref ConnectionContext c, ref MatchedState state) =>
-        state = new() { Output = new byte[work == 1 ? 1136 : 160] };
+        state = new() { Output = new byte[work == 1 ? RedisOutputBytes : SmallOutputBytes] };
 
 #endif
     public static unsafe void OnRead(ref ConnectionContext c, ref MatchedState state, ReadOnlySpan<byte> input)
@@ -124,27 +138,19 @@ internal readonly struct MatchedProtocol : IProtocol<MatchedState>
 #if RILL_REUSE_OUTPUT
         if (state.Output == null)
         {
-            state.Output = spare ?? new byte[work == 1 ? 1136 : 160];
+            state.Output = spare ?? new byte[work == 1 ? RedisOutputBytes : SmallOutputBytes];
             spare = null;
         }
 #endif
         ref var s = ref state.Wire;
-#if RILL_HTTP_LAYOUT
         fixed (byte* src = input, dst = state.Output, data = fixture.AsSpan(fileStart))
-#else
-        fixed (byte* src = input, dst = state.Output, data = fixture)
-#endif
             Step(ref s, work, src, (uint)input.Length, dst, data);
         if ((s.Flags & Invalid) != 0) { c.Abort(); return; }
         if (s.Consumed == 0) return;
         c.Consume((int)s.Consumed);
         if ((s.Flags & Reset) != 0 && Idle > TimeSpan.Zero) c.ScheduleAfter(Idle, 1);
         bool file = (s.Flags & FileReply) != 0;
-        int offset = 0;
-#if RILL_HTTP_LAYOUT
-        if (file) offset = fileStart;
-#endif
-        c.Write(file ? fixture : state.Output!, offset, (int)s.Bytes);
+        c.Write(file ? fixture : state.Output!, file ? fileStart : 0, (int)s.Bytes);
         if ((s.Flags & Close) != 0) c.Close();
     }
 

@@ -132,16 +132,16 @@ static class Tests
                     for (int k = 0; k < 12; k++) slow.Send(q);
                     Wait(() => mode == Scheduling.Rearm ? http.Stats.WrittenBytes > 0 : http.Stats.WouldBlock > 0);
                     using var other = new Peer(http.Port);
-                    other.Send(q); other.Expect(r);
+                    other.Send(q); other.Expect(r.Span);
                     Require(http.Stats.WrittenBytes < 13L * r.Length, "Slow reader should still have outstanding data");
-                    for (int k = 0; k < 12; k++) slow.Expect(r);
+                    for (int k = 0; k < 12; k++) slow.Expect(r.Span);
                     Require(http.Failure == null && http.Stats.Faults == 0, "Backpressure");
                 }
                 using (var cache = new Server(() => new CacheSession(), new() { Workers = 1, Policy = mode, BalancedPoll = poll }))
                 {
                     var (q, r) = Load.Request("redis", 23);
                     using var p = new Peer(cache.Port);
-                    p.Send(q.AsSpan(0, 9)); p.Send(q.AsSpan(9)); p.Expect(r);
+                    p.Send(q.AsSpan(0, 9)); p.Send(q.AsSpan(9)); p.Expect(r.Span);
                 }
                 using (var ws = new Server(() => new Realtime(), new() { Workers = 1, Policy = mode, BalancedPoll = poll }))
                 {

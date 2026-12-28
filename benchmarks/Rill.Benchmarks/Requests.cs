@@ -2,7 +2,7 @@ using System.Text;
 
 static partial class Load
 {
-    public static (byte[], byte[]) Request(string work, int id)
+    public static (byte[], ReadOnlyMemory<byte>) Request(string work, int id)
     {
         if (work == "http") return ("GET /object HTTP/1.1\r\nHost: localhost\r\n\r\n"u8.ToArray(), Objects.Response);
         if (work != "redis") throw new ArgumentException(work);

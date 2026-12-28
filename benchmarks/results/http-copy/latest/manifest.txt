@@ -1,0 +1,31 @@
+revision=c0409284c2365c6f49602ee2a8c21bdcd4a065ee cpus=0,1,2,3 workers=4 clients=8 rounds=8 warm=2 seconds=4 policy=SCHED_BATCH
+gc=server compiler=NativeAOT handshake=nettle page=4096
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               GenuineIntel
+Model name:                              INTEL(R) XEON(R) PLATINUM 8573C
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+erms=1 fsrm=1
+11.0.101
+Microsoft.NETCore.App 11.0.1
+3.10.2
+15.2.0
+rustc 1.100.1 (20ddd0171 2026-11-25)
+strace -- version 6.19
+perf version 7.0.14
+02545b052175fc8e2db147ad1303a327c7719e3459e149be2bcc7a9b104ff911  benchmarks/Rill.Benchmarks/MatchedProtocol.cs
+3bba34322dccbbfded83ffc9fd8e3ddb4cce4f2e54272f0500d12b31363c9276  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+6c23117dd8d879409457679e21f251795a5d17da18ad2e13da9659e8c683b59e  artifacts/peers/librill_wire.so
+49913ec11a48dc15b3f56989a4d33c3660f39586244c019ffa4fefd063540912  artifacts/peers/cpp-matched
+76f0a17dcf734d3f481462a18d66ff504633b2ed04b65d6b87f8931b867861b2  artifacts/peers/rust/release/tokio-matched
+5808e5295674585bb636c93439209e095b91f6cbbe01eb71974d161bacbc07c2  artifacts/http-copy-host/artifacts/peers/aot-speed/RillAot
+df0d0f9286ac0427468876e3ecdaffbd122b178ede5d240c786fcb61c16b7b2f  scripts/compare-http-copy.sh
+edfd0815416c1135e0dd7dcd1817872f61b21d8191b0f87bc16fcbf5be0c4938  scripts/http-copy-host.sh

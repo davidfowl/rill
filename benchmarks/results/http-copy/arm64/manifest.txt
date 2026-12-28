@@ -1,0 +1,28 @@
+revision=c0409284c2365c6f49602ee2a8c21bdcd4a065ee cpus=0,1,2,3 workers=4 clients=8 rounds=8 warm=2 seconds=4 policy=SCHED_BATCH
+gc=server compiler=NativeAOT handshake=nettle page=4096
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Vendor ID:                               ARM
+Model name:                              Neoverse-N2
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+11.0.101
+Microsoft.NETCore.App 11.0.1
+3.9.1
+13.3.0
+rustc 1.100.1 (20ddd0171 2026-11-25)
+strace -- version 6.8
+perf version 7.0.14
+02545b052175fc8e2db147ad1303a327c7719e3459e149be2bcc7a9b104ff911  benchmarks/Rill.Benchmarks/MatchedProtocol.cs
+3bba34322dccbbfded83ffc9fd8e3ddb4cce4f2e54272f0500d12b31363c9276  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+a46cdfbe4ef1e28a5a7737d117cff52379e83f44c522027d0d2c6949d263cdae  artifacts/peers/librill_wire.so
+3d239a47db1bc76c868588abd396b847d56bcf7f111220cec5f027f2b25f57b4  artifacts/peers/cpp-matched
+5b540fb992ad15c6e9e106befebfbfbc1ab3f55786656dec0da303ba452b4d81  artifacts/peers/rust/release/tokio-matched
+c7d82c03ef6e5f7abac89bda0651b9f362d719bff03faff07dd2b89f19427214  artifacts/http-copy-host/artifacts/peers/aot-speed/RillAot
+df0d0f9286ac0427468876e3ecdaffbd122b178ede5d240c786fcb61c16b7b2f  scripts/compare-http-copy.sh
+edfd0815416c1135e0dd7dcd1817872f61b21d8191b0f87bc16fcbf5be0c4938  scripts/http-copy-host.sh
