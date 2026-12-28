@@ -39,7 +39,7 @@ Each [server below](samples/README.md) accepts a port, scheduling policy and wor
 | [Streaming RESP](samples/Rill.Bulk/BulkProtocol.cs) | `dotnet run --project samples/Rill.Bulk -c Release` | A three-state parser, split delimiters and a 1 MiB payload through a 256-byte input buffer |
 | [HTTP/1.1](samples/Rill.Http/HttpProtocol.cs) | `dotnet run --project samples/Rill.Http -c Release` | A 1 MiB response, short writes and keep-alive |
 | [Redis GET](samples/Rill.Redis/RedisProtocol.cs) | `dotnet run --project samples/Rill.Redis -c Release` | Incremental RESP parsing and pipelined replies |
-| [WebSocket](samples/Rill.WebSockets/WebSocketProtocol.cs) | `dotnet run --project samples/Rill.WebSockets -c Release` | Session state, ordered updates and idle timers |
+| [WebSocket](samples/Rill.WebSockets/WebSocketProtocol.cs) | `dotnet run --project samples/Rill.WebSockets -c Release` | Stateful updates, streaming echo, fragmentation and idle timers |
 
 ## A connection protocol
 
@@ -130,7 +130,7 @@ The [Native AOT allocation probe](docs/footprint.md#native-aot-worker-allocation
 
 ### C# sample measurements
 
-The [WebSocket sample](samples/Rill.WebSockets/WebSocketProtocol.cs) uses its own C# parser and reuses a worker’s reply buffer after the write drains. With 4,096 idle sessions the standard Native AOT host used **6.46 MiB** of process RSS, or **6.86 MiB** with a five-minute timer on every connection. In [three local JIT trials with Server GC](docs/footprint.md#steady-state-allocations), the two workers recorded zero managed allocations during timed requests. One CI trial recorded 6,192 bytes per Redis worker and its unchanged retry recorded zero. The cause remains open. The counters exclude connection setup and client allocations.
+The [WebSocket sample](samples/Rill.WebSockets/WebSocketProtocol.cs) uses its own C# parser and reuses a worker’s reply buffer after the write drains. See [WebSocket conformance and measurements](docs/websocket.md) for the streaming implementation. The [earlier memory study](docs/footprint.md) recorded **6.46 MiB** of process RSS at 4,096 idle sessions, or **6.86 MiB** with a five-minute timer on every connection. In [three local JIT trials with Server GC](docs/footprint.md#steady-state-allocations), the two workers recorded zero managed allocations during timed requests. One CI trial recorded 6,192 bytes per Redis worker and its unchanged retry recorded zero. The cause remains open. The counters exclude connection setup and client allocations.
 
 [Reproduce the comparison](docs/footprint.md#reproduce-on-linux) · [Sample results](benchmarks/results/footprint/outputs/summary.md) · [Scheduler experiments](docs/matched.md) · [Four-server WebSocket comparison](docs/locality.md#optimized-comparison-with-sixteen-slots-per-sender) · [Earlier five-runtime study](docs/benchmarks.md#runtime-comparison) · [Heap and timing wheel](docs/deadlines.md) · [All measurements](benchmarks/results/README.md)
 

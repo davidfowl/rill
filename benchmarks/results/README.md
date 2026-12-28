@@ -4,6 +4,7 @@ Transport throughput runs use TCP loopback on Linux. The poller diagnostics also
 
 | Study | Data | How to repeat |
 |---|---|---|
+| C# WebSocket sample | [Autobahn](websocket/cases.csv) · [x64](websocket/x64/summary.md) · [Arm64](websocket/arm64/summary.md) · [Worker allocations](websocket/workloads-x64/allocations.csv) | [Protocol and results](../../docs/websocket.md) |
 | Native waits, wakeups and admission | [Linux](pollers/repeat/linux/summary.md) · [macOS](pollers/repeat/macos/summary.md) · [Windows](pollers/repeat/windows/summary.md) | [Methods and earlier run](../../docs/native-pollers.md) |
 | Arm64 matched transports | [Separate CPUs](arm64/isolated/summary.md) · [Shared CPUs](arm64/shared/summary.md) · [Timer control](arm64/refresh/summary.md) | [Benchmark design](../../docs/arm64.md) |
 | WebSocket senders on Arm64 | [CPU split](arm64/split/summary.md) · [Thread counts and depth](arm64/lanes/summary.md) | [Method](../../docs/arm64.md#does-the-client-have-headroom) |

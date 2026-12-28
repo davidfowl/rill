@@ -1,0 +1,18 @@
+baseline=67159f468d87540a7e534319c92f875711c0707a candidate=153fa0b79f1196956f81a7d580525afc300cca9d client=0,1 server=2,3
+compiler=NativeAOT gc=server wheel=1 finish=1 rounds=4 warm=2 seconds=4
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               GenuineIntel
+Model name:                              INTEL(R) XEON(R) PLATINUM 8573C
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+10.0.405
+f19157be1d509b167880bf8560ce36d3798bed31c7171ff1cee2fd00818f4181  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+e346125f4853f118ec17b4f1cf1cf5a5df5094b4b60293a69e55e66a36d8c236  baseline/artifacts/peers/aot/RillAot
+33ad1ad295a79feed4f37413892ccc069d3040aa48fc64d21d7928871ec1f896  candidate/artifacts/peers/aot/RillAot

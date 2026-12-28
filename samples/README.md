@@ -2,7 +2,7 @@
 
 Run each server from the repository root with .NET 10. All bind to IPv4 loopback. Press Enter in the server terminal to stop. The four servers below accept optional arguments in order for port, policy and worker count. Use port `0` for an OS-assigned port. The defaults are `Balanced` and two workers. Each server requests Server GC.
 
-The sample projects reference only Rill and the .NET runtime. The benchmark and Native AOT hosts [link the HTTP, Redis and WebSocket protocol files](Protocols.props). Those three samples use a [common frame handler](Common/ProtocolDriver.cs) to consume input, submit one response and reset a five-minute connection deadline on each complete frame. The benchmark selects its idle timeout separately.
+The sample projects reference only Rill and the .NET runtime. The benchmark and Native AOT hosts [link the HTTP, Redis and WebSocket protocol files](Protocols.props). HTTP and Redis use a [common frame handler](Common/ProtocolDriver.cs). WebSocket submits a borrowed array range directly. Each server refreshes an idle deadline as it makes progress. The benchmark selects its own timeout.
 
 These are narrow wire protocols for local experiments. They omit production features including TLS, authentication and general request validation. The Redis example implements a subset of RESP. It has no database or mutation commands.
 
@@ -72,7 +72,12 @@ redis-cli -h 127.0.0.1 -p 6379 GET 042
 
 ## Stateful WebSocket
 
-The [server](Rill.WebSockets/Program.cs) uses the hierarchical wheel for idle deadlines. Connect to `/state` and send a masked binary message with two signed 64-bit big-endian integers. The [protocol](Rill.WebSockets/WebSocketProtocol.cs) expects a sequence starting at one and a delta. The reply contains the sequence and the updated total for that connection. The sample supports ping and close, with unfragmented frames only.
+The [server](Rill.WebSockets/Program.cs) uses the hierarchical wheel for five-minute idle deadlines. Both endpoints accept masked WebSocket frames and handle control frames between fragments.
+
+* `/state` takes a 16-byte binary message with a sequence number starting at one and a signed delta. Both are signed 64-bit big-endian integers. The reply contains the sequence and the updated sum for this connection. Fragmentation preserves the same message boundary. An invalid sequence or sum overflow closes with code 1008.
+* `/echo` and `/` echo text and binary messages, including empty messages. The server validates UTF-8 across fragments and negotiates compatible `permessage-deflate` offers. It limits messages to 16 MiB and can send several frames per message.
+
+See the [protocol walkthrough](../docs/websocket.md) for partial input, output lifetime, limits, compression and Autobahn tests.
 
 ```sh
 dotnet run --project samples/Rill.WebSockets -c Release -- 8081 Balanced 2
@@ -97,6 +102,8 @@ socket.onmessage = ({ data }) => {
 ```
 
 ## Run the sample checks
+
+For WebSocket conformance on Linux, build the sample and run `bash scripts/autobahn.sh` with Docker and Node.js 24. The suite runs against an ephemeral loopback port.
 
 These commands launch the actual sample binaries on ephemeral ports, verify responses with independent clients and stop the servers.
 
