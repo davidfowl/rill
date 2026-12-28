@@ -72,3 +72,7 @@ After hashing the control results and revealing the key, the script builds a sep
 In three [V3 diagnostic runs](../benchmarks/results/refill/arm64/refills.md) at 315K/s, **199,546 of 215,112 misses (92.8%)** were late by the previous group's final verification. Of those, 183,413 were late by its first dispatch. At 150K/s, the three scheduled p99s were 187, 192 and 192 µs. On the [EPYC](../benchmarks/results/refill/x64/refills.md), group wall time occupied over 99.9% of both lanes at 315K/s, including waits. Even the 150K/s control missed 500 µs p99.
 
 Waiting for an older response, a sender being descheduled and a slow send can all delay later groups. The timing boundaries identify accumulated backlog without determining which side caused it. Independent client headroom at 315K/s remains unproven.
+
+## What if one reply is known to be slow?
+
+The [independent reply experiment](independent-replies.md) holds selected updates for at least 2 ms and checks whether other sessions can make progress. This placement pairs four senders with four workers. Use `bash scripts/blind-baseline.sh --paired` for the full FIFO client and `--paired-ready` for the epoll client. Each control runs its own eight pairs, using the same variation limits and 99% delivery floor as the isolated test. An isolated calibration cannot qualify a shared-CPU run.

@@ -1,9 +1,6 @@
 name: Independent WebSocket replies
 
 on:
-  push:
-    branches: [perf/independent-replies]
-    paths: [scripts/compare-independent.sh]
   workflow_dispatch:
 
 permissions:
@@ -41,7 +38,6 @@ jobs:
             -p:CppCompilerAndLinker=gcc -p:UseSharedCompilation=false -p:OptimizationPreference=Speed \
             -p:DefineConstants=RILL_REUSE_OUTPUT --artifacts-path "$PWD/artifacts/aot-build" -o artifacts/peers/aot-speed
           RILL_AOT_FINISH_BATCH=1 RILL_TIMERS=HierarchicalWheel node tests/matched.mjs --aot-speed
-
 
       - name: Rotate reply order and client CPU load
         run: bash scripts/compare-independent.sh "$PROFILE"

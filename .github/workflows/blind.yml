@@ -1,9 +1,6 @@
 name: Blinded WebSocket A/A
 
 on:
-  push:
-    branches: [perf/independent-replies]
-    paths: [scripts/blind-baseline.sh]
   workflow_dispatch:
     inputs:
       paired:
@@ -46,10 +43,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y nettle-dev
       - name: Run eight blinded pairs
-        if: github.event_name == 'workflow_dispatch' && !inputs.paired
+        if: ${{ !inputs.paired }}
         run: bash scripts/blind-baseline.sh ${{ inputs.current && '--current' || '' }}
       - name: Run eight blinded pairs per shared-CPU policy
-        if: github.event_name == 'push' || inputs.paired
+        if: inputs.paired
         run: |
           bash scripts/blind-baseline.sh --paired
           bash scripts/blind-baseline.sh --paired-ready

@@ -6,6 +6,8 @@
 
 ## How the test works
 
+The [reply-order follow-up](independent-replies.md) repeats the extra CPU work with a client that can verify independent sockets out of order. It also splits server and client costs into user and kernel time against the four-CPU budget.
+
 The [six-server comparison](net11.md) can tell us how busy each process was. To check whether a sender has room for more work, this study deliberately spends an extra **1 µs of thread CPU per update** on the client. Each group must already be due, and the previous group must have drained before the client spends this time. No deadline moves. At a 315K/s offer that requires at least 0.315 additional CPU seconds per second in the measured work loop to stay on time. It can replace time otherwise spent waiting.
 
 The [thread clock](../benchmarks/Rill.Benchmarks/SenderCpu.cs) excludes time when the sender is descheduled. It includes clock reads and overshoot. The client charges only the real updates in each group, skipping silent connections and capping the final group. Each report reconciles the work with per-thread CPU and verifies that progress, deadlines and counts agree with process totals. A pass with the extra work demonstrates tolerance to that perturbation on that machine. It cannot establish that an independent remote client has spare capacity.

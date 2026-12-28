@@ -144,6 +144,7 @@ jobs:
           bash -n scripts/compare-processes.sh
           bash -n scripts/compare-one-worker.sh
           bash -n scripts/compare-replies.sh
+          bash -n scripts/compare-independent.sh
           bash -n scripts/compare-event-order.sh
           bash -n scripts/compare-dispatch-replay.sh
           bash -n scripts/blind-baseline.sh
@@ -169,6 +170,9 @@ jobs:
             node scripts/one-worker-report.mjs "benchmarks/results/one-worker/$host"
             node scripts/reply-report.mjs "benchmarks/results/reply-waits/$host"
             node scripts/overlap-report.mjs "benchmarks/results/overlap/$host"
+            for profile in probe plain; do
+              node scripts/independent-report.mjs "benchmarks/results/independent/$host/$profile"
+            done
             node scripts/poll-batch-report.mjs "benchmarks/results/wait-storage/$host"
             node scripts/receive-report.mjs "benchmarks/results/wait-storage/$host"
             node scripts/worker-stages-report.mjs "benchmarks/results/array-writes/$host"
@@ -183,6 +187,9 @@ jobs:
           for host in x64 arm64; do
             node scripts/blind-baseline-report.mjs "benchmarks/results/blind/$host"
             node scripts/blind-baseline-report.mjs "benchmarks/results/refill/$host"
+            for order in fifo ready-all; do
+              node scripts/blind-baseline-report.mjs "benchmarks/results/independent/$host/blind-$order"
+            done
             node scripts/refill-report.mjs "benchmarks/results/refill/$host"
             node scripts/receive-report.mjs "benchmarks/results/poll-constants/$host"
             node scripts/event-order-report.mjs "benchmarks/results/event-order/$host"

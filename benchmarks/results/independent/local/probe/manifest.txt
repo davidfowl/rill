@@ -1,0 +1,31 @@
+revision=e68a6abbe2cad847faea2d3257b95a4eda26f381 profile=probe cpus=0,1,2,3 rounds=3 warm=2 seconds=4
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+sessions=4096 paired=4 policy=batch window=16 idle_ms=3000 slack_ns=1
+Linux 6.18.64 x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 0:0:0:0
+  2    2      0 1:1:1:0
+  3    3      0 1:1:1:0
+  4    4      0 2:2:2:0
+400000 100000
+11.0.101
+Microsoft.NETCore.App 11.0.1
+rustc 1.90.0 (1159e78c4 2025-09-14)
+14.2.0
+3.10.1
+8e94b8479eea3c1188b400d157a6a330878706b33fa2e5732c4dcb3d665d15de  artifacts/independent-probe/client/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
+1e1b0db48c146af5add79439180f25f7ec516abe69e75520155917b7ff426b3d  artifacts/independent-probe/client/bin/Rill.Benchmarks/release/Rill.dll
+5fa8bcc24d7a6dcf3179292cb132228cd7529cc6a6f510acd1e30422c94097e3  artifacts/independent-probe/stage/artifacts/peers/aot-speed/RillAot
+13bd92eb1af842e0391f9d54a11ea3d3e9c4d8050aceea498edcbcd1b6b04ffe  artifacts/peers/librill_wire.so
+0550a5f2c854922f8d0d053e94872e18366bced47b6ce7704ccbb09a7a5e18d4  scripts/compare-independent.sh
+6d8556a1caca8882d7b70bd394cf3dd51e2f9afa0d86c252037f0a166c97dec5  benchmarks/Rill.Benchmarks/ArrivalBatch.cs
+c42ec3e86dfaecb681a2b2ded418711f23f205b578b68e3c4dee666884a46f71  benchmarks/Rill.Benchmarks/RefreshLab.cs
+cb52f26669159b2d953a1bfc4a91e4bccd1cf5b7494171729c3c1a3f364aae2f  benchmarks/Rill.Benchmarks/Peer.cs
+d55bc149a44cc02e83c27d1e0eecd16c2c6493be390ea9a0c0ec10646053298b  benchmarks/Rill.Benchmarks/MatchedProtocol.cs

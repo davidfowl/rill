@@ -1,0 +1,35 @@
+revision=e68a6abbe2cad847faea2d3257b95a4eda26f381 profile=probe cpus=0,1,2,3 rounds=3 warm=2 seconds=4
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+sessions=4096 paired=4 policy=batch window=16 idle_ms=3000 slack_ns=1
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Vendor ID:                               ARM
+Model name:                              Neoverse-N2
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+13.3.0
+3.9.1
+0bd63a886329e5417ee2a193a736a822b4ab006a69eedd4b53e77ba37281f07d  artifacts/independent-probe/client/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
+7973ee91d803250a5d8ad361a53d4282748ff02a90b713d6bba22043a5ded259  artifacts/independent-probe/client/bin/Rill.Benchmarks/release/Rill.dll
+3947b98e031b05d3089b7562379de0c0011de226d6e26685afedc8829877f5e3  artifacts/independent-probe/stage/artifacts/peers/aot-speed/RillAot
+a46cdfbe4ef1e28a5a7737d117cff52379e83f44c522027d0d2c6949d263cdae  artifacts/peers/librill_wire.so
+0550a5f2c854922f8d0d053e94872e18366bced47b6ce7704ccbb09a7a5e18d4  scripts/compare-independent.sh
+6d8556a1caca8882d7b70bd394cf3dd51e2f9afa0d86c252037f0a166c97dec5  benchmarks/Rill.Benchmarks/ArrivalBatch.cs
+c42ec3e86dfaecb681a2b2ded418711f23f205b578b68e3c4dee666884a46f71  benchmarks/Rill.Benchmarks/RefreshLab.cs
+cb52f26669159b2d953a1bfc4a91e4bccd1cf5b7494171729c3c1a3f364aae2f  benchmarks/Rill.Benchmarks/Peer.cs
+d55bc149a44cc02e83c27d1e0eecd16c2c6493be390ea9a0c0ec10646053298b  benchmarks/Rill.Benchmarks/MatchedProtocol.cs

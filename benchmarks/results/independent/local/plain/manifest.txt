@@ -1,0 +1,33 @@
+revision=252ba78349a92ff06f9cd571dda02333107db284 profile=plain cpus=0,1,2,3 rounds=3 warm=2 seconds=4
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+sessions=4096 paired=4 policy=batch window=16 idle_ms=3000 slack_ns=1
+Linux 6.18.64 x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 0:0:0:0
+  2    2      0 1:1:1:0
+  3    3      0 1:1:1:0
+  4    4      0 2:2:2:0
+400000 100000
+11.0.101
+Microsoft.NETCore.App 11.0.1
+rustc 1.90.0 (1159e78c4 2025-09-14)
+14.2.0
+3.10.1
+f9a389814c0c1a35240a0bde9f74174cc6493b574957b6f5f5bf36072a853d36  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+c2f40b75c09dbfbce7d5f13e9b5bc7c13048445a458df3499d5334d34062876a  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+2fae77393dc568258bd27a70e8da04c1cc4cea4ee9854c756a8c2f399121c4f2  ./artifacts/peers/aot-speed/RillAot
+13bd92eb1af842e0391f9d54a11ea3d3e9c4d8050aceea498edcbcd1b6b04ffe  artifacts/peers/librill_wire.so
+0550a5f2c854922f8d0d053e94872e18366bced47b6ce7704ccbb09a7a5e18d4  scripts/compare-independent.sh
+6d8556a1caca8882d7b70bd394cf3dd51e2f9afa0d86c252037f0a166c97dec5  benchmarks/Rill.Benchmarks/ArrivalBatch.cs
+c42ec3e86dfaecb681a2b2ded418711f23f205b578b68e3c4dee666884a46f71  benchmarks/Rill.Benchmarks/RefreshLab.cs
+cb52f26669159b2d953a1bfc4a91e4bccd1cf5b7494171729c3c1a3f364aae2f  benchmarks/Rill.Benchmarks/Peer.cs
+d55bc149a44cc02e83c27d1e0eecd16c2c6493be390ea9a0c0ec10646053298b  benchmarks/Rill.Benchmarks/MatchedProtocol.cs
+01917417e40bfb7ee5a8884a60c6ab0857b8889b16f30fa47111f6b5332bfce8  artifacts/peers/cpp-matched
+c1d452a2f9f6141a503a9f3f21a13ca3d79fe2b9730726118bad9f6c8d29af9a  artifacts/peers/rust/release/tokio-matched
