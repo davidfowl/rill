@@ -158,6 +158,7 @@ if (args is ["quantum"])
     }
     return;
 }
+if (args is ["close-stress", var stressSeconds]) { CloseStress.Run(int.Parse(stressSeconds)); return; }
 if (args is ["heartbeats"]) { BoundTimersLab.Run(); return; }
 if (args is ["memory"]) { IdleMemory.Run(); return; }
 if (args is ["cycles"]) { IdleMemory.Run(true); return; }
