@@ -4,12 +4,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p artifacts
+case ${1:-lock} in
+  lock) profiles=(stock meter explicit explicit-meter); rounds=8 ;;
+  array) profiles=(stock meter array array-meter); rounds=16 ;;
+  *) echo "Expected lock or array" >&2; exit 2 ;;
+esac
 out=$PWD/artifacts/worker-stages
 if [[ -e $out ]]; then out=$(mktemp -d "$out.XXXXXXXX"); fi
 mkdir -p "$out"
 echo "Data in $out"
 probe=$PWD/benchmarks/peers/WorkerAllocations
-profiles=(stock meter explicit explicit-meter)
 app() { echo "$out/$1/build/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll"; }
 for profile in "${profiles[@]}"; do
   dir=$out/$profile
@@ -17,6 +21,9 @@ for profile in "${profiles[@]}"; do
   git archive HEAD Directory.Build.props global.json src samples benchmarks/Rill.Benchmarks | tar -x -C "$dir"
   (
     cd "$dir"
+    # Restore the pre-change sample for all controls, including the original
+    # lock study. Only the array profiles get the new sample write path.
+    if [[ $profile != array* ]]; then git apply --reverse --no-index "$probe/array.patch"; fi
     if [[ $profile == *meter ]]; then
       git apply --no-index "$probe/stages.patch"
       cp "$probe/WorkerMeter.cs" src/Rill/
@@ -27,7 +34,8 @@ for profile in "${profiles[@]}"; do
   )
 done
 {
-  echo "revision=$(git rev-parse HEAD) gc=server clients=8 workers=2 rounds=8"
+  echo "revision=$(git rev-parse HEAD) gc=server clients=8 workers=2 rounds=$rounds"
+  echo "study=${1:-lock}"
   uname -srmo
   LC_ALL=C lscpu | grep -E '^(Architecture|Model name|Thread\(s\) per core):'
   dotnet --version
@@ -36,15 +44,15 @@ done
 } > "$out/manifest.txt"
 export DOTNET_gcServer=1 RILL_API=inline-timed RILL_ALLOCATION_PROBES=1
 echo 'profile,reuse,hold_spins,total_B,enter_B,count' > "$out/handoff.csv"
-for profile in meter explicit-meter; do
+for profile in "${profiles[1]}" "${profiles[3]}"; do
   DOTNET_TieredCompilation=0 timeout 90s dotnet "$(app "$profile")" timer-handoff 2>"$out/setup-$profile.txt" |
     sed -e '1d' -e "s/^/$profile,/" >> "$out/handoff.csv"
   sed "s/^/$profile,/" "$out/setup-$profile.txt" >> "$out/manifest.txt"
 done
 echo "profile,$(dotnet "$(app stock)" allocations header)" > "$out/allocations.csv"
 echo 'profile,run,work,interval,rounds,worker0_B,worker1_B,gen0,gen1,gen2' > "$out/intervals.csv"
-echo 'profile,work,run,index,rounds,worker,bytes,poll,buffer,receive,send,protocol,timer,schedule_gate,due_gate,other' > "$out/regions.csv"
-for run in {1..8}; do
+echo 'profile,work,run,index,rounds,worker,bytes,poll,buffer,receive,send,protocol,timer,schedule_gate,due_gate,other,manager,table_length' > "$out/regions.csv"
+for ((run=1;run<=rounds;run++)); do
   for k in 0 1 3 2; do
     profile=${profiles[(run-1+k)%4]}
     echo "run=$run profile=$profile"
@@ -60,5 +68,6 @@ for run in {1..8}; do
 done
 # Nonzero readings are evidence. The separate uninstrumented CI gate still
 # rejects any nonzero sample. Here require all original and follow-up data.
-[[ $(wc -l < "$out/allocations.csv") == 97 && $(wc -l < "$out/intervals.csv") == 961 &&
-   $(wc -l < "$out/regions.csv") == 961 ]]
+[[ $(wc -l < "$out/allocations.csv") == $((12*rounds+1)) && $(wc -l < "$out/intervals.csv") == $((120*rounds+1)) &&
+   $(wc -l < "$out/regions.csv") == $((120*rounds+1)) ]]
+node scripts/worker-stages-report.mjs "$out"

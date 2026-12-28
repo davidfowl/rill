@@ -142,3 +142,17 @@
  if (args is ["allocations", "header"]) { Console.WriteLine(AllocationLab.Header); return; }
  if (args is ["allocations", var allocRun]) { AllocationLab.Run(int.Parse(allocRun)); return; }
  if (args is ["resident", "header"]) { Console.WriteLine(ResidentMemory.Header); return; }
+--- a/src/Rill/SharedPayload.cs
++++ b/src/Rill/SharedPayload.cs
+@@ -98,7 +98,10 @@
+
+     internal void Set(ReadOnlyMemory<byte> memory)
+     {
+-        if (MemoryMarshal.TryGetMemoryManager<byte, MemoryManager<byte>>(memory, out var manager, out start, out int length))
++        WorkerMeter.Mark(Region.Protocol);
++        bool managed = MemoryMarshal.TryGetMemoryManager<byte, MemoryManager<byte>>(memory, out var manager, out start, out int length);
++        WorkerMeter.Mark(Region.Manager);
++        if (managed)
+         {
+             source = manager;
+             Length = length;

@@ -1,0 +1,25 @@
+revision=166c896e337cacab9edb5be7360882137c15b4a0 gc=server clients=8 workers=2 rounds=8
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Model name:                              Neoverse-V3
+Thread(s) per core:                      1
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+517495b7f53c3f165f132894f4da1100ea4a2082bf6a5097142caf6c624bc52b  explicit-meter/build/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
+ce75ee71b87be37be16dd4b1773547ea059a3b19bf2d2ef5d050683a4786a9dd  explicit/build/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
+ed9a4f4ce9f3c3e447c916c29dd753be14fc46f67881fd5d638519ce7b8466df  meter/build/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
+8bd2ecdfdcf7672372b2b2aa69d352fbc1788ed8ede859a5d8327c845b8d1a35  stock/build/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
+a41c234252e6f3ee422b74948df73762345cffbe67ab14ad8f06a16536bc957a  explicit-meter/build/bin/Rill.Benchmarks/release/Rill.dll
+2696e01be11a4ea5c266cd5798c1e33d05dd0e80f1af3baa6dbe9077d862d1c4  explicit/build/bin/Rill.Benchmarks/release/Rill.dll
+07ee9dca9645b7ddea27f4292806bbf082390ea4895302d8e634f1525269ede0  meter/build/bin/Rill.Benchmarks/release/Rill.dll
+45f55b4ed6cd989447bef2b8d92ff6a23fab54b8665350a14048e642bd22665d  stock/build/bin/Rill.Benchmarks/release/Rill.dll
+meter,construct_B,2048,278528
+explicit-meter,construct_B,2048,311296

@@ -1,0 +1,10 @@
+deployment,mode,engine,run,replicas,admission_us,primer
+replicas,scheduled,match-aot-speed-wheel,1,4,206357,39375
+replicas,scheduled,match-tokio,1,4,205078,39375
+single,scheduled,match-aot-speed-wheel,1,0,,39375
+replicas,scheduled,match-kestrel,1,4,487025,39375
+replicas,scheduled,match-cpp,1,4,191654,39375
+single,scheduled,match-tokio,1,0,,39375
+replicas,scheduled,match-netty,1,4,851806,39375
+replicas,scheduled,match-libuv,1,4,217552,39375
+single,scheduled,match-cpp,1,0,,39375

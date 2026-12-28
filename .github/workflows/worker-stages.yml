@@ -24,8 +24,11 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 11.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Compare worker counters and isolate timer contention
-        run: bash scripts/compare-worker-stages.sh
+        run: bash scripts/compare-worker-stages.sh array
       - name: Preserve observations
         if: always()
         run: |
@@ -44,5 +47,6 @@ jobs:
           path: |
             artifacts/worker-stages/*.txt
             artifacts/worker-stages/*.csv
+            artifacts/worker-stages/*.md
             artifacts/worker-stages/*/*.log
           if-no-files-found: warn
