@@ -21,7 +21,9 @@ internal static unsafe class Native
     const int StreamSocket = 1, Tcp = 6, TcpNoDelay = 1;
     const int LinuxNoSignal = 0x4000;
     const int LinuxSocketLevel = 1, BsdSocketLevel = 0xffff;
-    const int PosixInterrupted = 4;
+    internal const int PosixInterrupted = 4; // EINTR
+    const int LinuxAgain = 11, MacAgain = 35, WsaWouldBlock = 10035;
+    const uint BsdFionbio = 0x8004667e, LinuxFionbio = 0x5421;
     const int LinuxCloseOnExec = 0x80000;
     const int LinuxFlags = 0x800 | LinuxCloseOnExec; // SOCK_NONBLOCK | SOCK_CLOEXEC
 
@@ -92,7 +94,7 @@ internal static unsafe class Native
         if (Win) closesocket(s); else close((int)s);
     }
     static nint Handle(nint value) => Win ? value : (nint)(int)value;
-    internal static bool Again(int code) => code == (Win ? 10035 : Mac ? 35 : 11);
+    internal static bool Again(int code) => code == (Win ? WsaWouldBlock : Mac ? MacAgain : LinuxAgain);
     internal static void Option(nint fd, int level, int key, int value) =>
         Check(setsockopt(fd, level, key, &value, sizeof(int)));
 
@@ -104,9 +106,9 @@ internal static unsafe class Native
         if (Mac) Option(fd, BsdSocketLevel, 0x1022, 1); // SO_NOSIGPIPE
         if (!async) return;
         uint mode = 1;
-        if (Win) Check(ioctlsocket(fd, 0x8004667e, ref mode));
-        else if (armMac) Check(DarwinIoctl((int)fd, 0x8004667eu, 0, 0, 0, 0, 0, 0, ref mode));
-        else Check(ioctl((int)fd, Mac ? 0x8004667eu : 0x5421u, ref mode));
+        if (Win) Check(ioctlsocket(fd, BsdFionbio, ref mode));
+        else if (armMac) Check(DarwinIoctl((int)fd, BsdFionbio, 0, 0, 0, 0, 0, 0, ref mode));
+        else Check(ioctl((int)fd, Mac ? BsdFionbio : LinuxFionbio, ref mode));
     }
     internal static nint Listen(int port, bool any, out int actual)
     {
@@ -133,9 +135,9 @@ internal static unsafe class Native
     // accept time. Let the acceptor rearm. Keep listener and resource errors fatal.
     internal static bool RetryAccept(int code)
     {
-        if (Win) return code is 10035 or 10053 or 10054;
-        if (Mac) return code is 4 or 35 or 53;
-        return code is 4 or 11 or 103 or 104 // EINTR, EAGAIN, ECONNABORTED, ECONNRESET
+        if (Win) return code is WsaWouldBlock or 10053 or 10054; // WSAECONNABORTED, WSAECONNRESET
+        if (Mac) return code is PosixInterrupted or MacAgain or 53; // ECONNABORTED
+        return code is PosixInterrupted or LinuxAgain or 103 or 104 // ECONNABORTED, ECONNRESET
             or 100 or 71 or 92 or 112      // ENETDOWN, EPROTO, ENOPROTOOPT, EHOSTDOWN
             or 64 or 113 or 95 or 101;      // ENONET, EHOSTUNREACH, EOPNOTSUPP, ENETUNREACH
     }

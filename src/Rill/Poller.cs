@@ -14,14 +14,17 @@ internal abstract unsafe class Poller : IDisposable
     internal abstract int Wait(Span<long> output, int timeoutUs);
     internal abstract void Wake();
     internal virtual void Disarm(nint fd, bool write) => throw new NotSupportedException();
-    protected static int Ms(int microseconds) => (microseconds + 999) / 1000;
+    // Integer-millisecond pollers must round up. Truncating a short
+    // positive wait to zero would busy-poll until the timer expires.
+    const int UsPerMs = 1_000, NsPerUs = 1_000;
+    protected static int Ms(int microseconds) => (microseconds + (UsPerMs - 1)) / UsPerMs;
     internal virtual bool Persistent => false;
     internal virtual bool Edge => false;
     public abstract void Dispose();
     internal static Poller Create(EpollMode mode = EpollMode.OneShot, bool preciseTimers = true) => OperatingSystem.IsWindows() ? new WindowsPoll() :
         OperatingSystem.IsMacOS() ? new Kqueue() : new Epoll(mode, preciseTimers);
 
-    static int Count(int n) => n < 0 && Error == 4 ? 0 : Check(n);
+    static int Count(int n) => n < 0 && Error == PosixInterrupted ? 0 : Check(n);
 
     [DllImport("libc", SetLastError = true)] static extern int eventfd(uint init, int flags);
     [DllImport("libc", SetLastError = true)] static extern int eventfd_write(int fd, ulong value);
@@ -30,7 +33,7 @@ internal abstract unsafe class Poller : IDisposable
     protected static void Signal(int fd, bool write)
     {
         int n;
-        do { n = write ? eventfd_write(fd, 1) : eventfd_read(fd, out _); } while (n < 0 && Error == 4);
+        do { n = write ? eventfd_write(fd, 1) : eventfd_read(fd, out _); } while (n < 0 && Error == PosixInterrupted);
         if (n < 0 && !Again(Error)) Check(n);
     }
 
@@ -47,7 +50,10 @@ internal abstract unsafe class Poller : IDisposable
         [DllImport("libc", SetLastError = true)] static extern int epoll_pwait2(int ep, byte* batch, int size, long* timeout, nint sigmask);
         bool highResolution;
         int pendingWake;
-        readonly int ep = Check(epoll_create1(0x80000));
+        // Linux sys/epoll.h control operations and readiness bits.
+        const int CloseOnExec = 0x80000, Add = 1, Delete = 2, Modify = 3;
+        const uint Readable = 1, Writable = 4;
+        readonly int ep = Check(epoll_create1(CloseOnExec));
         // Linux packs epoll_event on x64. Other supported layouts pad before
         // the 64-bit cookie. Reserve the larger size, decode at native stride.
         const int PackedEventBytes = 12, PaddedEventBytes = 16;
@@ -90,19 +96,20 @@ internal abstract unsafe class Poller : IDisposable
 #if RILL_POLL_PAIR
             if (ShortReads && key != -1 && !write) flags |= ReadHangup | Priority;
 #endif
-            *(uint*)e = (write ? 4u : 1u) | flags;
+            *(uint*)e = (write ? Writable : Readable) | flags;
             Unsafe.WriteUnaligned(e + stride - sizeof(long), key);
-            if (epoll_ctl(ep, first ? 1 : 3, (int)fd, e) < 0) Check(-1);
+            if (epoll_ctl(ep, first ? Add : Modify, (int)fd, e) < 0) Check(-1);
         }
-        internal override void Disarm(nint fd, bool write) => Check(epoll_ctl(ep, 2, (int)fd, null));
+        internal override void Disarm(nint fd, bool write) => Check(epoll_ctl(ep, Delete, (int)fd, null));
         int WaitNative(byte* batch, int length, int us)
         {
-            if (us % 1000 != 0 && highResolution)
+            if (us % UsPerMs != 0 && highResolution)
             {
-                long* ts = stackalloc long[2] { 0, us * 1000L };
+                long* ts = stackalloc long[2] { 0, (long)us * NsPerUs };
                 try
                 {
                     int rc = epoll_pwait2(ep, batch, length, ts, 0);
+                    // Fall back to epoll_wait on ENOSYS or EPERM.
                     if (rc >= 0 || Error is not (38 or 1)) return Count(rc);
                 }
                 catch (EntryPointNotFoundException) { }
@@ -146,6 +153,11 @@ internal abstract unsafe class Poller : IDisposable
 
     sealed class Kqueue : Poller
     {
+        // Darwin sys/event.h. Socket readiness is one-shot. The user
+        // event stays installed and clears on delivery to wake the worker.
+        const short ReadFilter = -1, WriteFilter = -2, UserFilter = -10;
+        const ushort Add = 1, Delete = 2, OneShot = 0x10, Clear = 0x20;
+        const uint NoteTrigger = 0x01000000;
         [StructLayout(LayoutKind.Sequential)]
         struct Event { public nint Ident; public short Filter; public ushort Flags; public uint Fflags; public nint Data, User; }
         [DllImport("libc", SetLastError = true)] static extern int kqueue();
@@ -153,32 +165,33 @@ internal abstract unsafe class Poller : IDisposable
         readonly int kq = Check(kqueue());
         internal Kqueue()
         {
-            var ev = new Event { Filter = -10, Flags = 0x21 }; // EVFILT_USER, ADD | CLEAR
+            var ev = new Event { Filter = UserFilter, Flags = Add | Clear };
             try { Check(kevent(kq, &ev, 1, null, 0, null)); }
             catch { Close(kq); throw; }
         }
         internal override void Wake()
         {
-            var ev = new Event { Filter = -10, Fflags = 0x01000000 }; // NOTE_TRIGGER
+            var ev = new Event { Filter = UserFilter, Fflags = NoteTrigger };
             Check(kevent(kq, &ev, 1, null, 0, null));
         }
         internal override void Arm(nint fd, bool write, bool first, long key)
         {
-            var ev = new Event { Ident = fd, Filter = (short)(write ? -2 : -1), Flags = 0x11, User = (nint)key };
+            var ev = new Event { Ident = fd, Filter = write ? WriteFilter : ReadFilter, Flags = Add | OneShot, User = (nint)key };
             Check(kevent(kq, &ev, 1, null, 0, null));
         }
         internal override int Wait(Span<long> output, int timeoutUs)
         {
-            long* ts = stackalloc long[2] { 0, timeoutUs * 1000L };
+            long* ts = stackalloc long[2] { 0, (long)timeoutUs * NsPerUs };
             Event* batch = stackalloc Event[output.Length];
             int n = Count(kevent(kq, null, 0, batch, output.Length, ts)), ready = 0;
             for (int i = 0; i < n; i++)
-                if (batch[i].Filter != -10) output[ready++] = (long)batch[i].User;
+                if (batch[i].Filter != UserFilter) output[ready++] = (long)batch[i].User;
             return ready;
         }
         internal override void Disarm(nint fd, bool write)
         {
-            var ev = new Event { Ident = fd, Filter = (short)(write ? -2 : -1), Flags = 2 }; // EV_DELETE
+            var ev = new Event { Ident = fd, Filter = write ? WriteFilter : ReadFilter, Flags = Delete };
+            // ENOENT means the one-shot event was already removed.
             if (kevent(kq, &ev, 1, null, 0, null) < 0 && Error != 2) Check(-1);
         }
         public override void Dispose() => Close(kq);
@@ -192,6 +205,10 @@ internal abstract unsafe class Poller : IDisposable
         readonly Dictionary<nint, (short Events, long Id)> armed = new();
         // Initial storage only. WSAPoll needs a snapshot of every armed socket.
         const int InitialSnapshotSlots = 64;
+        const short ReadNormal = 0x100, WriteNormal = 0x10; // Winsock POLLRDNORM, POLLWRNORM
+        // Monitor.Pulse wakes an empty poller but cannot interrupt an active
+        // WSAPoll. Recheck for newly armed sockets and wakeups at this cadence.
+        const int MaxSnapshotWaitMs = 2;
         Slot[] snapshot = new Slot[InitialSnapshotSlots];
         bool signalled;
         int cursor;
@@ -203,7 +220,7 @@ internal abstract unsafe class Poller : IDisposable
         {
             lock (armed)
             {
-                armed.Add(fd, ((short)(write ? 0x10 : 0x100), key));
+                armed.Add(fd, (write ? WriteNormal : ReadNormal, key));
                 Monitor.Pulse(armed);
             }
         }
@@ -220,7 +237,7 @@ internal abstract unsafe class Poller : IDisposable
                     snapshot[count++] = new Slot { Fd = pair.Key, Events = pair.Value.Events };
             }
             fixed (Slot* p = snapshot)
-                if (Check(WSAPoll(p, (uint)count, Math.Min(2, Ms(timeoutUs)))) == 0) return 0;
+                if (Check(WSAPoll(p, (uint)count, Math.Min(MaxSnapshotWaitMs, Ms(timeoutUs)))) == 0) return 0;
             int found = 0;
             lock (armed)
             {

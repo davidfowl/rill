@@ -119,13 +119,16 @@ internal sealed partial class Timers
         Place(at, id);
     }
 
+    // Lazy starting capacity per timer index. Both arrays double on demand.
+    const int InitialCapacity = 8;
+
     int Rent()
     {
         // Expired connection timers remain allocated until dispatch or cancellation.
         if (free == -1)
         {
             int old = slots.Length;
-            int size = Math.Max(8, checked(old * 2));
+            int size = Math.Max(InitialCapacity, checked(old * 2));
             Array.Resize(ref slots, size);
             Array.Resize(ref heap, size);
             for (int i = size - 1; i >= old; i--)
