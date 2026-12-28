@@ -39,21 +39,17 @@ jobs:
             "cpus=$([Environment]::ProcessorCount)"
             (dotnet --version)
           ) | Set-Content records/manifest.txt
-      - name: Close WebSockets for 30 seconds per backend, with and without protocol timers
+      - name: Close WebSockets for 30 seconds with immediate and deferred RIO closes
         run: |
-          # name = backend, protocol API, workers
-          $shapes = [ordered]@{
-            'iocp' = 'iocp','inline-timed'; 'iocp-posted' = 'posted','inline-timed'
-            'rio' = 'rio','inline-timed'; 'rio-untimed' = 'rio','inline'
-          }
+          # name = backend, milliseconds between the send shutdown and closesocket
+          $shapes = [ordered]@{ 'iocp' = 'iocp',0; 'rio' = 'rio',0; 'rio-linger-10' = 'rio',10; 'rio-linger-100' = 'rio',100 }
           $env:RILL_GC_STUDY = 'quiet'
           foreach ($round in 1,2,3) {
             foreach ($name in $shapes.Keys) {
-              $backend, $api = $shapes[$name]
+              $backend, $linger = $shapes[$name]
               $env:RILL_RIO = [int]($backend -eq 'rio')
               $env:RILL_IOCP = [int]($backend -ne 'rio')
-              $env:RILL_IOCP_POST = [int]($backend -eq 'posted')
-              $env:RILL_API = $api
+              $env:RILL_RIO_LINGER_MS = $linger
               $file = "records\close-$round-$name"
               cmd /c "dotnet $env:APP close-stress 30 > $file.csv 2> $file.log"
               if ($LASTEXITCODE) { Get-Content "$file.log"; throw "Stress failed for $name" }

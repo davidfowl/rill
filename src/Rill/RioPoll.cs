@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace Rill;
@@ -21,6 +22,23 @@ internal sealed class RioPoll : CompletionPoller
     // Diagnostic totals for the process. A socket closed while a request is
     // outstanding, and one closed with nothing outstanding.
     internal static long ClosedWithReceive, ClosedWithSend, ClosedIdle;
+    internal static int LingerMs;
+    const int MaxLingering = 1024;
+    readonly Queue<(nint Fd, long Due)> lingering = new();
+
+    // Returns microseconds until the oldest lingering socket is due, or -1.
+    long Reap(bool all)
+    {
+        long now = Stopwatch.GetTimestamp();
+        while (lingering.TryPeek(out var next))
+        {
+            if (!all && next.Due > now && lingering.Count <= MaxLingering)
+                return (next.Due - now) * 1_000_000 / Stopwatch.Frequency + 1;
+            lingering.Dequeue();
+            Native.Close(next.Fd);
+        }
+        return -1;
+    }
     internal long Completed { get; private set; }
     internal long Batches { get; private set; }
     internal RioQueue Queue => queue;
@@ -83,6 +101,7 @@ internal sealed class RioPoll : CompletionPoller
 
     public override void Dispose()
     {
+        Reap(true);
         if (Outstanding == 0) queue.Dispose();
     }
 
@@ -106,7 +125,13 @@ internal sealed class RioPoll : CompletionPoller
         if (fd != -1)
         {
             Interlocked.Increment(ref ClosedIdle);
-            Native.Close(fd);
+            if (LingerMs > 0 && !stopping)
+            {
+                // Experiment. Send FIN now and release the handle later.
+                Native.shutdown(fd, 1);
+                lingering.Enqueue((fd, Stopwatch.GetTimestamp() + LingerMs * Stopwatch.Frequency / 1000));
+            }
+            else Native.Close(fd);
         }
         // Stop closes every socket before Drain. Retain the slice lookup
         // through that final drain, even though live slots are already gone.
@@ -133,6 +158,8 @@ internal sealed class RioPoll : CompletionPoller
         int n = 0;
         while (n < output.Length && failed.TryDequeue(out ulong token)) output[n++] = Finish(token, -1);
         if (n != 0) return n;
+        long due = Reap(false);
+        if (due >= 0 && (timeoutUs < 0 || due < timeoutUs)) timeoutUs = (int)due;
         n = queue.Wait(records.AsSpan(0, output.Length), Ms(timeoutUs), Outstanding != 0);
         if (n != 0) Batches++;
         Completed += n;

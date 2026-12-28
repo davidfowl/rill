@@ -102,6 +102,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
     if (api == "matched") ThreadPlacement.Workers(server.ScheduleAt, options.Workers, work);
     Console.WriteLine(server.Port);
     using var gcStudy = GcStudy.Start(work);
+    RioPoll.LingerMs = int.Parse(Environment.GetEnvironmentVariable("RILL_RIO_LINGER_MS") ?? "0");
     while (Console.ReadLine() is string command)
     {
         if (command == "registered")
