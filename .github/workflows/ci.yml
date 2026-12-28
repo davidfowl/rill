@@ -90,6 +90,7 @@ jobs:
           bash -n scripts/compare-verification.sh
           bash -n scripts/trace-websockets.sh
           bash -n scripts/idle-waits.sh
+          bash -n scripts/probe-timer-allocations.sh
           node --check scripts/syscall-report.mjs
           node scripts/idle-waits-report.mjs benchmarks/results/syscalls/idle
           for host in x64 arm64 epyc; do
@@ -130,7 +131,7 @@ jobs:
             node scripts/fifo-report.mjs "benchmarks/results/fifo/$arch"
             node scripts/rate-report.mjs "benchmarks/results/rates/$arch"
             node scripts/poller-report.mjs "benchmarks/results/pollers/admission/$arch"
-            for study in dequeue readwait comparison waitbatch context; do
+            for study in dequeue readwait comparison waitbatch context isolated315; do
               node scripts/receive-report.mjs "benchmarks/results/$study/$arch"
               awk -F, 'NF!=12 || $9!=0 || $10!=0 || $11<4096 || $12<4096 {exit 1} END {if (NR!=3) exit 1}' \
                 "benchmarks/results/$study/$arch/allocations.csv"

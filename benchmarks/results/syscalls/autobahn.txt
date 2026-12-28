@@ -1,0 +1,22 @@
+runtime=f55f602887c46ee313ce017b9b366c0fb68dab34 sdk=10.0.405
+68277bf88f660d0c443667c1d36cf4d97d91d70d2a500bb3fef7b1a6dd098bac  samples/Rill.WebSockets/bin/Release/net10.0/Rill.WebSockets.dll
+7c28cdf986ff6f44124add931342598147c0b1e331e75201e1a7d9fb4e311608  samples/Rill.WebSockets/bin/Release/net10.0/Rill.dll
+image=crossbario/autobahn-testsuite@sha256:519915fb568b04c9383f70a1c405ae3ff44ab9e35835b085239c258b6fac3074
+core
+Group 1 — 16 passed, 0 informational, 0 failed
+Group 2 — 11 passed, 0 informational, 0 failed
+Group 3 — 7 passed, 0 informational, 0 failed
+Group 4 — 10 passed, 0 informational, 0 failed
+Group 5 — 20 passed, 0 informational, 0 failed
+Group 6 — 145 passed, 0 informational, 0 failed
+Group 7 — 34 passed, 3 informational, 0 failed
+Group 9 — 54 passed, 0 informational, 0 failed
+Group 10 — 1 passed, 0 informational, 0 failed
+301 cases checked
+deflate12
+Group 12 — 90 passed, 0 informational, 0 failed
+90 cases checked
+deflate13
+Group 13 — 126 passed, 0 informational, 0 failed
+126 cases checked
+323735db39a6ffc43266f3df5092e66e50afa871ef5aa940bba2c9b20be79d76  benchmarks/results/websocket/cases.csv

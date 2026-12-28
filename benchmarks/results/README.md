@@ -4,6 +4,7 @@ Transport throughput runs use TCP loopback on Linux. The poller diagnostics also
 
 | Study | Data | How to repeat |
 |---|---|---|
+| Six stacks with independent CPU masks | [EPYC](isolated315/x64/summary.md) · [Neoverse N2](isolated315/arm64/summary.md) | [315K/s schedule and saturation](../../docs/isolated315.md) |
 | Linux admission and idle waits | [System calls](syscalls/runtime/calls.csv) · [Idle wakeups](syscalls/idle/summary.md) · [EPYC](syscalls/epyc/summary.md) · [Xeon](syscalls/x64/summary.md) · [N2](syscalls/arm64/summary.md) | [strace, TCP_INFO and worker placement](../../docs/syscalls.md) |
 | C# WebSocket CPU, GC and memory | [TCP echo and counter](ws-cost/local/summary.md) · [Hosted x64](ws-cost/x64/summary.md) · [Arm64](ws-cost/arm64/summary.md) | [Callbacks, generated assembly and connection churn](../../docs/ws-cost.md) |
 | WebSocket sender capacity | [EPYC](reserve/epyc/summary.md) · [Xeon](reserve/x64/summary.md) · [Neoverse N2](reserve/arm64/summary.md) | [Group scheduling and client CPU](../../docs/reserve.md) |

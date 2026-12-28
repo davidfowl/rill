@@ -86,6 +86,8 @@ The [protocol contract](docs/protocol.md) covers pause, resume, yield, close, ab
 
 ## Benchmarks
 
+The [latest six-stack comparison](docs/isolated315.md) gives the client and server two logical CPUs each. Rill delivered **100.72 Gbit/s on EPYC and 102.62 Gbit/s on Neoverse N2**, with the lowest idle WebSocket RSS on both machines. Tokio led saturated WebSocket throughput on both. No stack reached 4M GETs/s or sustained the 315K/s WebSocket schedule in these runs. See the [Linux syscall and idle measurements](docs/syscalls.md) for the cost of accepting and maintaining connections.
+
 The [Arm64 study](docs/arm64.md) runs six TCP servers with the same compiled application protocol and verified loopback clients. Each table shows the median of three trials on one machine. The machines have different CPUs, so compare rows **within** a table. These early results describe specific workloads and builds.
 
 HTTP uses ordinary writes of 1 MiB bodies. Redis pipelines 16 GETs. WebSocket clients check sequence numbers and running totals across 4,096 stateful sessions. Four silent sessions must expire. WebSocket throughput, server CPU and send p99 come from saturation tests. The idle column comes from a separate test with five-minute deadlines.
