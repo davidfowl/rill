@@ -1,5 +1,7 @@
 # Does cheaper socket interop speed up Rill?
 
+For the current buffer lifetimes, JIT listings and Native AOT costs, see [passing spans to native calls](span-interop.md).
+
 [Measured source](https://github.com/davidfowl/rill/commit/3838d8fcd31022fb017a41f0f6c07ca5cd602a6b) · [Hosted runs](https://github.com/davidfowl/rill/actions/runs/52235072406) · [CPU profiles](tokio-cpu.md#what-the-compilers-generated)
 
 **Keep normal binding.** Direct linking shrank the generated send and receive stubs on both architectures. Across 375 application trials, neither alternative consistently reduced server CPU per verified update. On the hosted EPYC, both cost more scheduled WebSocket CPU than regular Rill in all five rounds. The native helper would also require an extra build and a different contract for the last error.

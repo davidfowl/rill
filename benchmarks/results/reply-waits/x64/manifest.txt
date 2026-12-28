@@ -1,0 +1,40 @@
+revision=fa13ed5336b541a203841f52e34584d44563594b cpus=0,1,2,3 rounds=3 probes=2 warm=2 seconds=4
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+sessions=4096 one_credit=48 idle_ms=3000 offer=315000 group=16 slack_ns=1 loaded_ns=1000
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               GenuineIntel
+Model name:                              Intel(R) Xeon(R) 6973P-C
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+15.2.0
+3.10.2
+8ec027809817c9d8acdc55a2ac2ea00c4abffd78aa95e8087743c75484c0804d  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+a2a825366d201d825be4929a5a0ccf4e0b641cac49a902fe07972259e31de30f  artifacts/reply-build/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
+5d73a0ca6b1f887ab507a07d99d1341af121372342939c7f24f5529b8cc9ccbb  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+6c23117dd8d879409457679e21f251795a5d17da18ad2e13da9659e8c683b59e  artifacts/peers/librill_wire.so
+0dacef36e6b3f8b29fd18e990a1a03bb26b28f57277cf527a1edc7e21ac57e00  artifacts/peers/aot-speed/RillAot
+49913ec11a48dc15b3f56989a4d33c3660f39586244c019ffa4fefd063540912  artifacts/peers/cpp-matched
+76f0a17dcf734d3f481462a18d66ff504633b2ed04b65d6b87f8931b867861b2  artifacts/peers/rust/release/tokio-matched
+193ac4e48975e98562ab97aacf01f9d6aa1d595b40c30bf38819ab5277c5b331  scripts/compare-replies.sh
+c5ae08060b88516f2695578dd5b6cfb7ce3dc273c462354f923678c3a4f1dc72  benchmarks/Rill.Benchmarks/ArrivalBatch.cs
+b7b948dac3512f0e17553d5bef33f13b966b09a9142943035c710234c7dd0f3a  benchmarks/Rill.Benchmarks/RefreshLab.cs
+28f79f5f21ab099fa67dcb8114bb9ecfea8ced08eb7c261782c75cb3e60b146c  benchmarks/Rill.Benchmarks/ReplyWaits.cs
+e431f4c42f15eab6e35c8b5e1a7b9ddb5b692fa1c101e5b79c457aef2c7df69a  benchmarks/Rill.Benchmarks/ThreadSwitches.cs

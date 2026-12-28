@@ -4,6 +4,9 @@ Transport throughput runs use TCP loopback on Linux. The poller diagnostics also
 
 | Study | Data | How to repeat |
 |---|---|---|
+| Spans at the native boundary | [x64 JIT](span-interop/local/summary.md) · [x64 AOT](span-interop/x64/summary.md) · [Arm64 AOT](span-interop/arm64/summary.md) | [Buffer lifetime, code size, allocation and TCP workloads](../../docs/span-interop.md) |
+| WebSocket client reply order | [Local x64](reply-waits/local/summary.md) · [Hosted x64](reply-waits/x64/summary.md) · [Arm64](reply-waits/arm64/summary.md) | [Sender wakeups and scheduled traffic](../../docs/reply-waits.md) |
+| Order of events returned from epoll | [Hosted x64](event-order/x64/summary.md) · [Arm64](event-order/arm64/summary.md) | [Server experiment](../../docs/reply-waits.md#changing-the-server) |
 | One isolated WebSocket server CPU | [Local x64](one-worker/local/summary.md) · [Hosted x64](one-worker/x64/summary.md) · [Arm64](one-worker/arm64/summary.md) | [Sender headroom, CPU and latency](../../docs/one-worker.md) |
 | Timer gate contention and costs | [Local x64](timer-gate/local/timing.md) · [Hosted x64](timer-gate/x64/timing.md) · [Arm64](timer-gate/arm64/timing.md) | [Lock entry, deadlines and real WebSockets](../../docs/timer-gate.md) |
 | One listener and four pinned processes | [Local x64](process-placement/local/summary.md) · [Hosted x64](process-placement/x64/summary.md) · [Arm64](process-placement/arm64/summary.md) | [CPU, scheduled latency and aggregate memory](../../docs/process-placement.md) |

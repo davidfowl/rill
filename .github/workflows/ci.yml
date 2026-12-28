@@ -124,6 +124,11 @@ jobs:
           bash -n scripts/compare-jit-allocations.sh
           bash -n scripts/compare-processes.sh
           bash -n scripts/compare-one-worker.sh
+          bash -n scripts/compare-replies.sh
+          bash -n scripts/compare-event-order.sh
+          bash -n scripts/compare-span-calls.sh
+          node scripts/span-calls-report.mjs benchmarks/results/span-interop/local
+          git apply --check benchmarks/peers/SocketCalls/bridge.patch
           bash -n scripts/compare-timer-gate.sh
           bash -n scripts/timer-gate-codegen.sh
           bash -n scripts/compare-timer-memory.sh
@@ -136,6 +141,7 @@ jobs:
           for host in local x64 arm64; do
             node scripts/process-report.mjs "benchmarks/results/process-placement/$host"
             node scripts/one-worker-report.mjs "benchmarks/results/one-worker/$host"
+            node scripts/reply-report.mjs "benchmarks/results/reply-waits/$host"
             node scripts/worker-stages-report.mjs "benchmarks/results/array-writes/$host"
             node scripts/worker-stages-report.mjs "benchmarks/results/worker-stages/$host"
             node scripts/worker-stages-report.mjs "benchmarks/results/timer-gate/$host"
@@ -144,6 +150,8 @@ jobs:
           node scripts/timer-gate-report.mjs benchmarks/results/timer-gate/local/reverse
           node scripts/jit-allocations-report.mjs benchmarks/results/jit-probes/local
           for host in x64 arm64; do
+            node scripts/event-order-report.mjs "benchmarks/results/event-order/$host"
+            node scripts/event-order-report.mjs "benchmarks/results/span-interop/$host"
             node scripts/ring-client-report.mjs "benchmarks/results/ring-client/$host"
             node scripts/worker-snapshots-report.mjs "benchmarks/results/worker-snapshots/$host"
             node scripts/worker-snapshots-report.mjs "benchmarks/results/net11-workers/$host"
@@ -285,6 +293,11 @@ jobs:
           bash scripts/compare-stamps.sh check
           node tests/split.mjs
           node tests/shards.mjs
+      - name: Verify full-group client reads and voluntary switch accounting
+        run: |
+          dotnet build benchmarks/Rill.Benchmarks -c Release -m:1 -p:UseSharedCompilation=false \
+            -p:DefineConstants=RILL_REPLY_WAITS --artifacts-path "$PWD/artifacts/reply-build"
+          node tests/replies.mjs
       - name: Check paced warm-up, partial refills and progress at each cutoff
         run: |
           dotnet build benchmarks/Rill.Benchmarks -c Release --artifacts-path "$PWD/artifacts/timeline" \

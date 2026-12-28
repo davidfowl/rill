@@ -1,9 +1,6 @@
 name: WebSocket reply order
 
 on:
-  push:
-    branches: [perf/reply-waits]
-    paths: [.github/workflows/reply-waits.yml, scripts/compare-replies.sh]
   workflow_dispatch:
 
 permissions:
@@ -43,6 +40,8 @@ jobs:
         run: dotnet build benchmarks/Rill.Benchmarks -c Release -m:1 -p:UseSharedCompilation=false -p:DefineConstants=RILL_REPLY_WAITS --artifacts-path "$PWD/artifacts/reply-build"
       - name: Compare FIFO and tail-first reads
         run: bash scripts/compare-replies.sh
+      - name: Validate the rotation and reconcile sender counters
+        run: node scripts/reply-report.mjs artifacts/reply-waits
       - name: Preserve process, task and sender counters
         if: always()
         run: |

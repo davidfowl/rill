@@ -1,0 +1,33 @@
+revision=2f97073cd6f8190096075e3c3e3565e3fc821874 cpus=0,1,2,3 rounds=4 warm=2 seconds=4
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V45 96-Core Processor
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+941f89ccc7f95286a5265ef57dd379593cd7e4916cc233f1ef93e4b387f03316  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+c2a2f1a8ad6d6ddb1d9b15a547adda5aa03d0f679ba53c1a74b07ade0f7b26cc  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+6e4591ee2ba18c143eec35011aed31407a63b3d264fcc3a5391d345435afaa85  scripts/compare-event-order.sh
+7bc9316922dcd59ae0f2bf6b3631eefb2c4fecbf687ebe60f346022c189d1a98  forward/src/Rill/Scheduler.cs
+6c23117dd8d879409457679e21f251795a5d17da18ad2e13da9659e8c683b59e  forward/artifacts/peers/librill_wire.so
+8cb1b4c1431d687aaa74a523a61cb9980b6c3107996464cb442d1b3abeca5ef3  forward/artifacts/peers/aot-speed/RillAot
+e56cd95d917012d828fe8d060c8f8757082472a3ebd13f4582f01ebe78e135ad  reverse/src/Rill/Scheduler.cs
+6c23117dd8d879409457679e21f251795a5d17da18ad2e13da9659e8c683b59e  reverse/artifacts/peers/librill_wire.so
+af1c8fec6a7f5c684d06d77a97b96f74ea63224011aaf2025647272465ec8564  reverse/artifacts/peers/aot-speed/RillAot

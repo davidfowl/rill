@@ -1,9 +1,6 @@
-name: Poll batch order
+name: Poll batch order and span interop
 
 on:
-  push:
-    branches: [perf/reply-waits]
-    paths: [.github/workflows/event-order.yml, scripts/compare-event-order.sh]
   workflow_dispatch:
     inputs:
       study:
@@ -22,7 +19,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     env:
-      STUDY: ${{ inputs.study || 'span-interop' }}
+      STUDY: ${{ inputs.study }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,6 +40,8 @@ jobs:
           dotnet benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll fixtures artifacts/peers
       - name: Test both servers and alternate WebSocket, HTTP and Redis trials
         run: bash scripts/compare-event-order.sh "$STUDY"
+      - name: Validate the paired trials and generate the report
+        run: node scripts/event-order-report.mjs "artifacts/$STUDY"
       - name: Preserve all measurements
         if: always()
         run: |

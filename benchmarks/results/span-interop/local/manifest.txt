@@ -1,0 +1,8 @@
+revision=4f8e9fda2f0b74e3c88a183c4e967c9c340cb1b8 pointer=2f97073cd6f8190096075e3c3e3565e3fc821874 cpu=4 rounds=8 gc=server tiered=0
+Linux 6.18.64 x86_64 GNU/Linux
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Microsoft.NETCore.App 11.0.1
+2f304e67ab9168e512bd459e3aff5043cfb61b0d40ed60c61e8d80082249487f  pointer/src/Rill/Native.cs
+3f235729eb0a1c6904c75080dcee8dde0d1672cf15b164475712328ece760cbf  pointer/build/bin/SocketCalls/release/SocketCalls.dll
+e0daa1ce4b184debb6ab53e4c2b73282ed0805fe3c209b1f1506f8b303c239f9  span/src/Rill/Native.cs
+ea0437b56ce2989d627b5d3ec1a85b749c5a069d11023e4a5cd6316459b1a463  span/build/bin/SocketCalls/release/SocketCalls.dll

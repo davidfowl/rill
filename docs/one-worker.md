@@ -1,5 +1,7 @@
 # How much can one WebSocket worker serve?
 
+The [reply order study](reply-waits.md) follows up by counting voluntary context switches during verification and varying the order of reads without changing sends.
+
 **A third sender reduced Rill’s median saturation rate on all three hosts.** The server was already using almost a full logical CPU with two senders. On the local EPYC the extra sender coincided with a rise from 5.84 to 7.30 µs of server kernel CPU per update. Server user CPU moved from 0.71 to 0.78 µs. Any transport comparison here depends on how the client delivers work.
 
 [Local EPYC 9V74](../benchmarks/results/one-worker/local/summary.md) · [Hosted Xeon 6975P-C](../benchmarks/results/one-worker/x64/summary.md) · [Hosted Neoverse N2](../benchmarks/results/one-worker/arm64/summary.md) · [Hosted jobs](https://github.com/davidfowl/rill/actions/runs/52252399234)

@@ -1,0 +1,40 @@
+revision=6962618410d2b26e16087746eb3775ddc1f2d7cc cpus=0,1,2,3 rounds=4 warm=2 seconds=4
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Vendor ID:                               ARM
+Model name:                              Neoverse-V3
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+f27c4fcd454d3df61c4ea995b6b152521a2bdb3d7b7a2c297c6349f9c00632a3  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+612e9107954ab73c5698869c1cecfeb2c88ea8c8ae477debfedf4ea73015d684  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+50ca75e5e2028ce92967e9f0b5ba5c0bae017d7cc10dd24fe89b421dcd8bac7b  scripts/compare-event-order.sh
+7bc9316922dcd59ae0f2bf6b3631eefb2c4fecbf687ebe60f346022c189d1a98  pointer/src/Rill/Scheduler.cs
+a46cdfbe4ef1e28a5a7737d117cff52379e83f44c522027d0d2c6949d263cdae  pointer/artifacts/peers/librill_wire.so
+b563daa43d0e0f8be49712dd56845427a04f7476644bb8ede9f84572f41990d4  pointer/artifacts/peers/aot-speed/RillAot
+2f304e67ab9168e512bd459e3aff5043cfb61b0d40ed60c61e8d80082249487f  pointer/src/Rill/Native.cs
+c27e989d060615aa98b1ec13ebdfa0ead4eae8af63e7e4c9096d694303097a08  pointer/src/Rill/Poller.cs
+9621f2ce1c5acbcb84b270a30759bdeb5d8a59bad7c171a725124ae2b6e93196  pointer/src/Rill/RingMemory.cs
+pointer/artifacts/peers/aot-speed/RillAot 2242936
+d4c4fed328077acc1d413a5f89df5f0349e763c26c7c13dd491a13ea3a0f07d5  span/src/Rill/Scheduler.cs
+a46cdfbe4ef1e28a5a7737d117cff52379e83f44c522027d0d2c6949d263cdae  span/artifacts/peers/librill_wire.so
+bed22ea68b63ee68c817205c1ee94ead068325dca490217bc22740d8e650c23b  span/artifacts/peers/aot-speed/RillAot
+e0daa1ce4b184debb6ab53e4c2b73282ed0805fe3c209b1f1506f8b303c239f9  span/src/Rill/Native.cs
+a4246d322e9ea0241e14c161beba620b9602c6ee1895770a210c1ea5a6a8a8e7  span/src/Rill/Poller.cs
+c3855d8c0b80cfe9a906f120f753d652364c8936dd3c0c925d65878cd993e41b  span/src/Rill/RingMemory.cs
+span/artifacts/peers/aot-speed/RillAot 2242952
+pointer=2f97073cd6f8190096075e3c3e3565e3fc821874
