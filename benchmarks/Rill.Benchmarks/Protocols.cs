@@ -29,7 +29,7 @@ internal sealed class CacheSession : ISession, IProtocol
     public Reply Receive(ReadOnlySpan<byte> input) => Cache.Parse(input, reply);
 }
 
-internal sealed class Realtime : ISession, IProtocol
+internal sealed class Realtime : ISession, IProtocol, IDisposable
 {
     RealtimeState state = new();
     public static string Accept(string nonce) => Convert.ToBase64String(SHA1.HashData(
@@ -42,4 +42,6 @@ internal sealed class Realtime : ISession, IProtocol
     public void OnTimer(ref ConnectionContext c, int timerId) => c.Abort();
     public void OnRead(ref ConnectionContext c, ReadOnlySpan<byte> input) => ProtocolDriver.Apply(ref c, state.Parse(input));
     public Reply Receive(ReadOnlySpan<byte> input) => state.Parse(input);
+    public void OnWritable(ref ConnectionContext c) => state.Written();
+    public void Dispose() => state.Close();
 }

@@ -6,6 +6,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)Rill.Http/HttpRequest.cs" Link="Samples/HttpRequest.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Rill.Http/HttpProtocol.cs" Link="Samples/HttpProtocol.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Rill.Redis/RedisProtocol.cs" Link="Samples/RedisProtocol.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)Rill.WebSockets/WebSocketProtocol.cs" Link="Samples/WebSocketProtocol.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Rill.WebSockets/WebSocket*.cs" Link="Samples/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

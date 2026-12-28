@@ -30,6 +30,7 @@ sealed class RuntimePeer : IEndpoint, IDisposable
     {
         bool matched = name.StartsWith("match-", StringComparison.Ordinal);
         bool wheel = name is "wheel" or "match-wheel" or "match-aot-wheel" or "match-aot-speed-wheel";
+        if (name == "aot" && Environment.GetEnvironmentVariable("RILL_SAMPLE_WHEEL") == "1") wheel = true;
         bool limitPoll = name == "match-limit", finishBatch = name == "match-batch";
         string policy = name switch
         {

@@ -6,7 +6,7 @@ using Lab;
 static class UpgradeTests
 {
     static byte[] Request(string key) => Encoding.ASCII.GetBytes(
-        $"GET /state HTTP/1.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n\r\n");
+        $"GET /state HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n\r\n");
 
     static void Require(bool value)
     {

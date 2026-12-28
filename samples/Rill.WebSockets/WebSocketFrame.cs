@@ -1,0 +1,152 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using static System.Buffers.Binary.BinaryPrimitives;
+
+namespace Rill.Samples;
+
+internal enum Opcode : byte { Continue, Text, Binary, Close = 8, Ping, Pong }
+
+internal readonly record struct WebSocketFrame(Opcode Code, bool Final, bool Compressed, int Length, uint Mask, int Header)
+{
+    internal const int MaxMessage = 16 * 1024 * 1024;
+    // Positive results are close codes. Zero with Header == 0 needs more input.
+    internal static int Read(ReadOnlySpan<byte> input, bool deflate, out WebSocketFrame frame)
+    {
+        frame = default;
+        if (input.Length < 2) return 0;
+        bool final = (input[0] & 128) != 0;
+        bool compressed = (input[0] & 64) != 0;
+        var code = (Opcode)(input[0] & 15);
+        int length = input[1] & 127;
+        if ((input[0] & 0x30) != 0 || (input[1] & 128) == 0 ||
+            (compressed && (!deflate || code is not (Opcode.Text or Opcode.Binary))) ||
+            code is > Opcode.Binary and < Opcode.Close or > Opcode.Pong ||
+            (code >= Opcode.Close && (!final || length > 125)) ||
+            (code == Opcode.Close && length == 1)) return 1002;
+        int maskAt = 2;
+        if (length == 126)
+        {
+            if (input.Length < 4) return 0;
+            length = ReadUInt16BigEndian(input[2..]);
+            if (length < 126) return 1002;
+            maskAt = 4;
+        }
+        else if (length == 127)
+        {
+            if (input.Length < 10) return 0;
+            long wide = ReadInt64BigEndian(input[2..]);
+            if (wide < 65536) return 1002;
+            if (wide > MaxMessage) return 1009;
+            length = (int)wide;
+            maskAt = 10;
+        }
+        if (input.Length < maskAt + 4) return 0;
+        frame = new(code, final, compressed, length, ReadUInt32LittleEndian(input[maskAt..]), maskAt + 4);
+        return 0;
+    }
+
+    // Rill supports little-endian targets. Rotate by the consumed bytes
+    // before decoding the next piece of the same masked frame.
+    internal static void Decode(ReadOnlySpan<byte> source, Span<byte> target, uint mask)
+    {
+        target = target[..source.Length];
+        int i = 0;
+        if (Vector.IsHardwareAccelerated && source.Length >= Vector<byte>.Count)
+        {
+            var key = new Vector<uint>(mask);
+            ref byte src = ref MemoryMarshal.GetReference(source);
+            ref byte dst = ref MemoryMarshal.GetReference(target);
+            for (; i <= source.Length - Vector<byte>.Count; i += Vector<byte>.Count)
+            {
+                var word = Unsafe.ReadUnaligned<Vector<uint>>(ref Unsafe.Add(ref src, i));
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref dst, i), word ^ key);
+            }
+        }
+        for (; i <= source.Length - 4; i += 4)
+            WriteUInt32LittleEndian(target[i..], ReadUInt32LittleEndian(source[i..]) ^ mask);
+        for (; i < source.Length; i++) target[i] = (byte)(source[i] ^ (mask >> (8 * (i & 3))));
+    }
+}
+
+// Allocated only for the echo route. Preserve the frame mask, message type
+// and partial UTF-8 scalar across arbitrary receive and continuation cuts.
+internal sealed class EchoStream(bool deflate) : IDisposable
+{
+    internal const int Chunk = 16384 - 4;
+    internal int Remaining;
+    internal uint Mask;
+    internal bool Final;
+    internal Opcode Outgoing;
+    internal readonly bool Deflate = deflate;
+    internal bool Compressed;
+    WebSocketDeflate? decoder;
+    Opcode message;
+    int total, decoded;
+    byte needed, low, high;
+
+    internal int Begin(in WebSocketFrame frame)
+    {
+        if ((frame.Code == Opcode.Continue) != (message != Opcode.Continue)) return 1002;
+        if (frame.Length > WebSocketFrame.MaxMessage - total) return 1009;
+        if (frame.Code != Opcode.Continue)
+        {
+            message = frame.Code;
+            Compressed = frame.Compressed;
+        }
+        Outgoing = frame.Code;
+        total += frame.Length;
+        Final = frame.Final;
+        Remaining = frame.Length;
+        Mask = frame.Mask;
+        return 0;
+    }
+
+    internal int CheckPayload(ReadOnlySpan<byte> data)
+    {
+        if (data.Length > WebSocketFrame.MaxMessage - decoded) return 1009;
+        decoded += data.Length;
+        return message == Opcode.Text && !Validate(data) ? 1007 : 0;
+    }
+
+    public void Dispose() => decoder?.Dispose();
+
+    internal int Advance(ReadOnlySpan<byte> data, bool last)
+    {
+        int error = Compressed ? (decoder ??= new()).Check(data, this, last) : CheckPayload(data);
+        if (error != 0) return error;
+        if (last && needed != 0) return 1007;
+        Remaining -= data.Length;
+        Mask = BitOperations.RotateRight(Mask, (data.Length & 3) * 8);
+        Outgoing = Opcode.Continue;
+        if (last)
+        {
+            message = Opcode.Continue;
+            total = decoded = 0;
+        }
+        return 0;
+    }
+
+    // Only the first continuation byte has special bounds. Reject overlong
+    // sequences, surrogate scalars and values above U+10FFFF immediately.
+    bool Validate(ReadOnlySpan<byte> data)
+    {
+        foreach (byte b in data)
+        {
+            if (needed != 0)
+            {
+                if (b < low || b > high) return false;
+                needed--;
+                low = 0x80;
+                high = 0xbf;
+                continue;
+            }
+            if (b < 0x80) continue;
+            if (b < 0xc2 || b > 0xf4) return false;
+            needed = b < 0xe0 ? (byte)1 : b < 0xf0 ? (byte)2 : (byte)3;
+            low = b == 0xe0 ? (byte)0xa0 : b == 0xf0 ? (byte)0x90 : (byte)0x80;
+            high = b == 0xed ? (byte)0x9f : b == 0xf4 ? (byte)0x8f : (byte)0xbf;
+        }
+        return true;
+    }
+}
