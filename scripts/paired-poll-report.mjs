@@ -1,5 +1,6 @@
 // Join only counters with the same run, arrival policy and server binary.
-import {readFileSync,writeFileSync} from 'node:fs'
+import {existsSync,readFileSync,writeFileSync} from 'node:fs'
+import {createHash} from 'node:crypto'
 import {join} from 'node:path'
 import assert from 'node:assert/strict'
 
@@ -97,4 +98,31 @@ const gc=['','## Diagnostic GC counters','',
   '| Allocated bytes | Gen 0 | Gen 1 | Gen 2 | Pause ticks |',
   '|---:|---:|---:|---:|---:|',row(['allocated_B','gen0','gen1','gen2','pause_ticks'].map(sum)),'',
   '[Placement and binary hashes](manifest.txt) · [All trials](pressure.csv) · [Poll and allocation deltas](poll.csv)','']
-writeFileSync(join(dir,'summary.md'),[...lines,...stats,...usage,...gc].join('\n'))
+const kernel=[]
+if (['trace.csv','traced.csv','tracer.txt'].some(name=>existsSync(join(dir,name)))) {
+  const tracer=read('tracer.txt')
+  const hash=createHash('sha256').update(readFileSync(join(dir,'manifest.txt'))).digest('hex')
+  assert(tracer.endsWith(hash+'  -'))
+  assert(tracer.split('\n')[0].endsWith(' client='+a+','+b+' server='+c+','+d))
+  const trace=csv('trace.csv'), traced=csv('traced.csv')
+  assert.deepEqual(traced.map(t=>t.profile),profiles)
+  assert.deepEqual([...new Set(trace.map(t=>t.profile))],profiles)
+  kernel.push('## Server strace with continuous refills','',
+    'Separate 1.5-second attachments. One per server. Only completed calls with decoded results count. Tracing affects coalescing, parking and throughput. Columns after the raw send count are calls per 1,000 completed 18-byte sends.','',
+    '| Profile | Sends | 22 B receives | Empty receives | Epoll waits | Epoll ctl | Futex | Yield |',
+    '|---|---:|---:|---:|---:|---:|---:|---:|')
+  for (const t of traced) {
+    assert.deepEqual([t.engine,t.rate,t.clients,t.expired,t.idle_ms,t.ordering,t.workers,t.senders,t.window,t.refill,t.pacing],
+      [trials.find(o=>o.profile===t.profile).engine,0,4096,4,3000,'shuffle',2,2,16,1,'unpaced'])
+    const slice=trace.filter(s=>s.profile===t.profile)
+    assert(slice.every(s=>Number.isSafeInteger(s.count)&&s.count>0))
+    const count=(call,result)=>slice.filter(s=>s.call===call&&(result===undefined||s.result===result)).reduce((n,s)=>n+s.count,0)
+    const send=count('sendto',18), recv=count('recvfrom',22)
+    const waits=count('epoll_wait')+count('epoll_pwait')+count('epoll_pwait2')
+    assert(send>1000 && recv>1000 && waits>0)
+    kernel.push(row([t.profile,send,...[recv,count('recvfrom','EAGAIN'),waits,count('epoll_ctl'),count('futex'),count('sched_yield')]
+      .map(n=>(1000*n/send).toFixed(1))]))
+  }
+  kernel.push('','[Trace configuration](tracer.txt) · [Call counts](trace.csv) · [Diagnostic runs](traced.csv)','')
+}
+writeFileSync(join(dir,'summary.md'),[...lines,...stats,...usage,...gc,...kernel].join('\n'))

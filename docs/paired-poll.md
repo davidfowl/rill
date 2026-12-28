@@ -37,6 +37,21 @@ The driver saved about a third of the native waits while forwarding half the eve
 * Private edge triggering incurred one would-block return per update. The short-read hint eliminated those probes and lowered scheduled CPU cost on all hosts. Its continuous throughput median fell on all three. It did not consistently beat the stock level-triggered binary. The local diagnostic level control itself ran at 274.30K/s continuous versus 310.19K/s stock. Keep build effects and trial variability in view.
 * Across 123,871,341 replies in 108 diagnostic windows, 106 recorded zero allocated bytes. Two recorded 120 bytes each, in [Xeon pair-edge continuous round 2](../benchmarks/results/paired-poll/x64/poll.csv) and [N2 pair-level scheduled round 3](../benchmarks/results/paired-poll/arm64/poll.csv). No window recorded a collection or GC pause. The samples cannot attribute the two allocations to individual call sites. Each positive control allocated 4,120 bytes. Stock Rill's continuous active RSS medians were 4.51, 5.99 and 5.30 MiB on EPYC, Xeon and N2 respectively.
 
+## Did the counters match the syscalls?
+
+The [local strace pass](../benchmarks/results/paired-poll/local/summary.md#server-strace-with-continuous-refills) reuses the server binaries above. It uses the [updated client](../benchmarks/results/paired-poll/local/tracer.txt) with a fix for interrupted connections during setup. One 1.5-second attachment per server during continuous refills counts completed calls across its threads. Each rate below is per 1,000 successful 18-byte sends.
+
+| Server | Successful 22-byte receives | Empty receives | Epoll waits | Futex calls |
+|---|---:|---:|---:|---:|
+| Stock Rill | 1,000 | 0 | 232.5 | 0 |
+| Tokio | 1,000 | 0 | 48.5 | 33.6 |
+| C++ epoll | 1,000 | 0 | 244.8 | 0 |
+| Rill edge | 1,000.1 | 1,000.1 | 204.9 | 0 |
+| Rill short | 1,000 | 0 | 216.6 | 0 |
+| Rill pair-short | 1,000 | 0 | 227.8 | 2.9 |
+
+No server made an epoll_ctl call in its sampled interval. The edge probe really did issue a second recvfrom that returned EAGAIN. The short-read path removed it. The shared short-read driver made slightly **more** waits per reply under tracing, reversing the untraced ordering. Stopping threads at syscall boundaries changes which sockets are ready together. Use the untraced counters for the scheduling comparison. A monitor wait can complete without a kernel futex call, and a futex call can return without sleeping. Neither number measures time waiting.
+
 ## What changes
 
 In the [CPU profiles and strace study](tokio-cpu.md), Tokio collected more ready streams per syscall. Its Linux runtime can share one I/O driver across workers. Rill normally has a poller per worker with a fixed owner per stream under the balanced policy. This experiment changes who can **collect** readiness. The same home worker still runs each protocol, applies backpressure and owns each deadline. Tokio can also move work between threads. We leave that variable alone.
@@ -87,7 +102,8 @@ Install the [matched peer prerequisites](../.github/workflows/paired-poll.yml) a
 ```sh
 MATCH_HANDSHAKE=nettle bash scripts/build-matched.sh
 bash scripts/compare-paired-poll.sh
+bash scripts/trace-paired-poll.sh artifacts/paired-poll
 node scripts/paired-poll-report.mjs benchmarks/results/paired-poll/local
 ```
 
-The harness checks HTTP, Redis and WebSocket interoperability for each mode before measuring WebSockets. Fresh output goes under artifacts/paired-poll with a unique suffix if needed. The archive retains all rows including slow trials, CPU placement, tool versions and binary hashes. The [report](../scripts/paired-poll-report.mjs) recomputes medians and verifies the trial matrix.
+The harness checks HTTP, Redis and WebSocket interoperability for each mode before measuring WebSockets. Fresh output goes under artifacts/paired-poll with a unique suffix if needed. Pass that directory to the optional [trace script](../scripts/trace-paired-poll.sh) on Linux hosts that allow strace to attach to the benchmark child. It verifies the server hashes and writes a separate report under the study directory. The archive retains all rows including slow trials, CPU placement, tool versions and binary hashes. The [report](../scripts/paired-poll-report.mjs) recomputes medians and verifies the trial matrix.

@@ -97,6 +97,7 @@ jobs:
           bash -n scripts/compare-verification.sh
           bash -n scripts/compare-ring-client.sh
           bash -n scripts/compare-paired-poll.sh
+          bash -n scripts/trace-paired-poll.sh
           for host in local x64 arm64; do
             node scripts/paired-poll-report.mjs "benchmarks/results/paired-poll/$host"
           done

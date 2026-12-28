@@ -1,0 +1,5 @@
+client_revision=9d6fe490582ef049409a3b348293e9ad64c22f4b client=0,1 server=2,3
+strace -- version 6.13
+Linux 6.18.64 x86_64 GNU/Linux
+d050f6874fe43d261078acc7c6ace88b9acd12901b5950d43bb3d42f4781e484  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+f425b6337b8436b94e3e219f12ae5c8feb01ed3199e1b802a53cdd1ed40ff966  -

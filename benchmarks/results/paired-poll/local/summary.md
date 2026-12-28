@@ -78,3 +78,21 @@ Totals across 36 measured windows and 44870822 replies. Each positive control re
 | 0 | 0 | 0 | 0 | 0 |
 
 [Placement and binary hashes](manifest.txt) · [All trials](pressure.csv) · [Poll and allocation deltas](poll.csv)
+
+## Server strace with continuous refills
+
+Separate 1.5-second attachments. One per server. Only completed calls with decoded results count. Tracing affects coalescing, parking and throughput. Columns after the raw send count are calls per 1,000 completed 18-byte sends.
+
+| Profile | Sends | 22 B receives | Empty receives | Epoll waits | Epoll ctl | Futex | Yield |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| stock | 25396 | 1000.0 | 0.0 | 232.5 | 0.0 | 0.0 | 0.0 |
+| tokio | 19718 | 1000.0 | 0.0 | 48.5 | 0.0 | 33.6 | 0.0 |
+| cpp | 23867 | 1000.0 | 0.0 | 244.8 | 0.0 | 0.0 | 0.0 |
+| level | 24719 | 1000.0 | 0.0 | 215.1 | 0.0 | 0.0 | 0.0 |
+| edge | 16648 | 1000.1 | 1000.1 | 204.9 | 0.0 | 0.0 | 0.0 |
+| short | 24892 | 1000.0 | 0.0 | 216.6 | 0.0 | 0.0 | 0.0 |
+| pair-level | 18557 | 999.9 | 485.2 | 767.2 | 0.0 | 0.6 | 0.1 |
+| pair-edge | 17619 | 1000.0 | 999.9 | 242.0 | 0.0 | 1.9 | 0.0 |
+| pair-short | 26598 | 1000.0 | 0.0 | 227.8 | 0.0 | 2.9 | 0.0 |
+
+[Trace configuration](tracer.txt) · [Call counts](trace.csv) · [Diagnostic runs](traced.csv)
