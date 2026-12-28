@@ -15,6 +15,9 @@ switch (args)
     case ["check", var pid, var list, var profile, var mode]:
         Placement(int.Parse(pid), list, profile, mode);
         break;
+    case ["split", var pid, var client, var server, var mode]:
+        Split(int.Parse(pid), client, server, mode);
+        break;
     case ["disjoint", var client, var send, var server, var work, var senders, var workers]:
         Verify(int.Parse(client), send, "Generator", int.Parse(senders), "RILL_WS_SENDER_CPUS");
         Verify(int.Parse(server), work, "Rill", int.Parse(workers), "RILL_WS_WORKER_CPUS");
@@ -23,7 +26,7 @@ switch (args)
         Slices(int.Parse(parent), log, int.Parse(run), long.Parse(ns));
         break;
     default:
-        throw new ArgumentException("Expected cpus, check, disjoint or slices");
+        throw new ArgumentException("Expected cpus, check, split, disjoint or slices");
 }
 
 static string Field(string path, string name)
@@ -123,6 +126,24 @@ static void Placement(int parent, string list, string profile, string mode)
         Thread.Sleep(50);
     } while (Stopwatch.GetElapsedTime(start).TotalSeconds < 5);
     throw new TimeoutException("Missing pinned workers or clients");
+}
+
+// The split study confines both processes, then pins the two WS lanes within each mask.
+static void Split(int parent, string client, string server, string mode)
+{
+    int[] senders = client.Split(',').Select(int.Parse).ToArray();
+    int[] workers = server.Split(',').Select(int.Parse).ToArray();
+    if (senders.Length != 2 || workers.Length != 2 || senders.Union(workers).Count() != 4)
+        throw new ArgumentException("Expected two disjoint CPU pairs");
+    int child = Child(parent) ?? throw new IOException("Missing server");
+    foreach (var (pid, cpus) in new[] { (parent, senders), (child, workers) })
+    {
+        if (!Mask($"/proc/{pid}").SequenceEqual(cpus.Order()) || Policy($"/proc/{pid}") != 0)
+            throw new InvalidDataException($"Unexpected process mask or scheduling policy for {pid}");
+        if (mode == "ws" && Pinned(pid, cpus, 0, 1, 0) == null)
+            throw new InvalidDataException($"Missing pinned threads for {pid}");
+    }
+    Console.WriteLine($"{client},{server},{(mode == "ws" ? 2 : 0)}");
 }
 
 static void Verify(int pid, string mask, string prefix, int count, string variable)

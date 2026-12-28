@@ -1,0 +1,114 @@
+diff --git a/src/Rill/Connections.cs b/src/Rill/Connections.cs
+index 86ae966..259df6a 100644
+--- a/src/Rill/Connections.cs
++++ b/src/Rill/Connections.cs
+@@ -190,6 +190,34 @@ internal struct Connection(nint fd, int home)
+     // keeps at most one buffer of this size between connections.
+     internal const int InitialInputBytes = 4 * 1024;
+
++    // The worker and its spare are exclusive for one turn. A second read
++    // with a retained prefix goes through Tail, which takes ownership of
++    // that same array before compacting or growing it.
++    public Span<byte> ReceiveSpace(int max, ref byte[]? spare) =>
++        Input == null && End == 0 && spare != null
++            ? spare.AsSpan(0, Math.Min(spare.Length, max))
++            : Tail(max, ref spare);
++
++    // Run before any publish, including pauses, yields and blocked writes.
++    // Another worker may own the next turn.
++    public void FinishInput(ref byte[]? spare)
++    {
++        if (Start != End)
++        {
++            if (Input == null)
++            {
++                Input = spare;
++                spare = null;
++            }
++            return;
++        }
++        Start = End = 0;
++        if (Input == null) return;
++        if (spare == null && Input.Length <= InitialInputBytes) spare = Input;
++        else ArrayPool<byte>.Shared.Return(Input);
++        Input = null;
++    }
++
+     public Span<byte> Tail(int max, ref byte[]? spare)
+     {
+         if (Input == null)
+diff --git a/src/Rill/Scheduler.cs b/src/Rill/Scheduler.cs
+index 33ade31..c9be2c4 100644
+--- a/src/Rill/Scheduler.cs
++++ b/src/Rill/Scheduler.cs
+@@ -406,11 +406,7 @@ public sealed partial class Server<TProtocol, TState>
+                         if (home.Completion == null || home.FinishClose(id, ref c)) server.Drop(id);
+                         continue;
+                     }
+-                    if (c.Start == c.End)
+-                    {
+-                        if (spare == null && c.Input is { Length: <= Connection.InitialInputBytes }) { spare = c.Input; c.Input = null; }
+-                        c.Release();
+-                    }
++                    c.FinishInput(ref spare);
+                     // Publication must be last: the slot may be serviced and reused immediately.
+                     if (Protocols || Completion != null) { home.Publish(id, ref c, status); continue; }
+                     if (status == Outcome.Runnable) home.Push(id);
+diff --git a/src/Rill/Transport.cs b/src/Rill/Transport.cs
+index 77ddd92..7d4357e 100644
+--- a/src/Rill/Transport.cs
++++ b/src/Rill/Transport.cs
+@@ -114,7 +114,7 @@ public sealed partial class Server<TProtocol, TState>
+                 if (c.Start != c.End)
+                 {
+                     int available = c.End - c.Start;
+-                    var input = c.Input.AsSpan(c.Start, available);
++                    var input = (c.Input ?? spare).AsSpan(c.Start, available);
+                     int start = c.Start;
+                     var readContext = new ConnectionContext(ref c, id, home.Timers, config.MaxResponseBytes, true);
+                     TProtocol.OnRead(ref readContext, ref state, input);
+@@ -130,7 +130,7 @@ public sealed partial class Server<TProtocol, TState>
+                 // Buffered frames, output and budget yields take precedence.
+                 if (exhausted) return Outcome.Read;
+ #endif
+-                Span<byte> tail = c.Tail(config.MaxInputBytes, ref spare);
++                Span<byte> tail = c.ReceiveSpace(config.MaxInputBytes, ref spare);
+                 if (tail.IsEmpty) return Outcome.Closed;
+                 if (!drain && tail.Length > budget) tail = tail[..budget];
+                 int read = home.Completion == null ? Native.Read(c.Fd, tail) : home.Completion.Read(id, c.Fd, tail);
+diff --git a/tests/Rill.Tests/Tests.cs b/tests/Rill.Tests/Tests.cs
+index 0f9660f..4355eb8 100644
+--- a/tests/Rill.Tests/Tests.cs
++++ b/tests/Rill.Tests/Tests.cs
+@@ -193,6 +193,31 @@ static class Tests
+         try
+         {
+             // A pool bucket can be larger than the protocol's actual limit.
++            var firstRead = c.ReceiveSpace(7, ref spare);
++            Require(firstRead.Length == 7 && c.Input == null && spare == initial, "First read took the spare");
++            c.Start = c.End = 7;
++            c.FinishInput(ref spare);
++            Require(c.End == 0 && c.Start == 0 && spare == initial && c.Input == null, "Consumed read retained storage");
++            "abcdefg"u8.CopyTo(c.ReceiveSpace(7, ref spare));
++            c.End = 7;
++            c.Start = 2;
++            c.FinishInput(ref spare);
++            Require(c.Input == initial && spare == null, "Unread bytes still belong to the worker");
++            spare = System.Buffers.ArrayPool<byte>.Shared.Rent(Connection.InitialInputBytes);
++            spare.AsSpan(0, 7).Fill(0);
++            var suffix = c.ReceiveSpace(7, ref spare);
++            Require(suffix.Length == 2 && c.Input.AsSpan(0, 5).SequenceEqual("cdefg"u8), "Different worker lost suffix");
++            c.Start = c.End;
++            c.FinishInput(ref spare);
++            Require(c.Input == null && spare != initial, "Replaced a different worker's spare");
++            initial = spare!;
++            "abcdefg"u8.CopyTo(c.ReceiveSpace(7, ref spare));
++            c.End = 7;
++            c.Start = 3;
++            Require(c.ReceiveSpace(7, ref spare).Length == 3 && spare == null &&
++                c.Input.AsSpan(0, 4).SequenceEqual("defg"u8), "Second read lost the borrowed prefix");
++            c.Start = c.End;
++            c.FinishInput(ref spare);
+             var tail = c.Tail(7, ref spare);
+             Require(spare == null && c.Input == initial && tail.Length == 7, "Spare or input limit lost");
+             "abcdefg"u8.CopyTo(tail);

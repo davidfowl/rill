@@ -1,0 +1,91 @@
+name: Receive storage with disjoint clients
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [perf/receive-borrow]
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, macos-latest]
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - run: git apply benchmarks/peers/BorrowInput.patch
+      - run: dotnet run -c Release --project tests/Rill.Tests
+
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build identical application code for all four servers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-dev libfmt-dev libssl-dev nettle-dev
+          MATCH_HANDSHAKE=nettle bash scripts/build-matched.sh
+          stage=artifacts/receive-study
+          rid=linux-x64
+          if [[ $(uname -m) == aarch64 ]]; then rid=linux-arm64; fi
+          for name in control borrow; do
+            dir=$stage/$name
+            mkdir -p "$dir/artifacts/peers"
+            git archive HEAD Directory.Build.props global.json src samples tests/Rill.Tests benchmarks/Rill.Benchmarks \
+              benchmarks/peers/RillAot 'benchmarks/peers/*.cs' | tar -x -C "$dir"
+            cp artifacts/peers/{librill_wire.so,http.bin,redis.bin} "$dir/artifacts/peers/"
+            if [[ $name == borrow ]]; then git apply --directory="$dir" benchmarks/peers/BorrowInput.patch; fi
+            (cd "$dir"
+              dotnet publish benchmarks/peers/RillAot -c Release -r "$rid" -m:1 -p:CppCompilerAndLinker=gcc \
+                -p:UseSharedCompilation=false -p:OptimizationPreference=Speed -p:DefineConstants=RILL_REUSE_OUTPUT \
+                --artifacts-path "$PWD/build" -o artifacts/peers/aot-speed)
+          done
+          for tool in Placement BlindOrder ReceiveStudy; do
+            dotnet build "scripts/$tool.cs" -c Release -o "$stage/tools"
+          done
+      - name: Verify the candidate including real io_uring
+        run: |
+          cd artifacts/receive-study/borrow
+          RILL_TEST_RING=1 dotnet run -c Release --project tests/Rill.Tests
+      - name: Check blind variation and alternate the four servers
+        run: dotnet artifacts/receive-study/tools/ReceiveStudy.dll artifacts/receive-study artifacts/split-receive
+      - name: Preserve source identities and process counters
+        if: always()
+        run: |
+          cd artifacts/split-receive
+          for file in manifest.txt key.txt pressure.csv lanes.csv tcp.csv placement.csv network.csv resident.csv; do
+            if [[ -s $file ]]; then
+              echo "BEGIN $file"
+              cat "$file"
+              echo "END $file"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: split-receive-${{ matrix.runner }}
+          path: artifacts/split-receive/
+          if-no-files-found: warn
