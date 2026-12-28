@@ -17,6 +17,9 @@ if (Environment.GetEnvironmentVariable("RILL_API") == "matched")
     using var peer = MatchedProtocol.Start(args[0], options);
     ThreadPlacement.Workers(peer.ScheduleAt, options.Workers, args[0]);
     Wait(peer);
+#if RILL_DELAY_REPLY
+    MatchedProtocol.ReportDelays();
+#endif
     return;
 }
 switch (args[0])

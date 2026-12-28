@@ -5,6 +5,21 @@ using static System.Diagnostics.Stopwatch;
 // is due. Every update keeps its individual target and cost.
 internal static class ArrivalBatch
 {
+    // A reply out of order can stay outstanding for a full rotation.
+    // Reserve only the prefix that can actually be sent, before advancing
+    // the shared arrival counter. Active credits exclude silent sessions.
+    internal static int ReadySlots(ReadOnlySpan<long> pending, int start, int offset, int free, bool silent)
+    {
+        int count = 0, slot = offset - start;
+        for (int i = 0; i < pending.Length && count < free; i++)
+        {
+            if (pending[slot] != 0) break;
+            if (!silent || (start + slot) % 1024 != 0) count++;
+            if (++slot == pending.Length) slot = 0;
+        }
+        return count;
+    }
+
     // The direct client drains the entire group before refilling. Move
     // just the last position to the front. The socket and both clocks
     // travel together, including in a short final group or at lane wrap.

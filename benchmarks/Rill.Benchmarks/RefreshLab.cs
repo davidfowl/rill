@@ -184,23 +184,25 @@ static class RefreshLab
         string ordering = details ? Environment.GetEnvironmentVariable("RILL_WS_ORDER") ?? "linear" : "linear";
         if (idleMs is not (0 or 3000) || ordering is not ("linear" or "shuffle" or "paired")) throw new ArgumentException();
         string completions = details ? Environment.GetEnvironmentVariable("RILL_WS_COMPLETIONS") ?? "fifo" : "fifo";
-        if (completions is not ("fifo" or "ready" or "tail")) throw new ArgumentException(nameof(completions));
+        if (completions is not ("fifo" or "ready" or "ready-all" or "tail")) throw new ArgumentException(nameof(completions));
         bool tailFirst = completions == "tail";
-        bool readyFirst = completions == "ready";
+        bool drainEvents = completions == "ready-all";
+        bool readyFirst = drainEvents || completions == "ready";
+        bool readyBatch = readyFirst && pacing is "pooled-sleep" or "pooled-batch";
+        if (drainEvents && !readyBatch)
+            throw new ArgumentException("Draining returned events requires grouped pooled pacing");
         if (readyFirst && !OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
         int probes = details ? int.Parse(Environment.GetEnvironmentVariable("RILL_WS_READ_PROBES") ?? "0") : 0;
         if (probes is < 0 or > 256 || (probes > 0 && (readyFirst || !OperatingSystem.IsLinux())))
             throw new ArgumentException("Read probes require Linux FIFO mode and a limit from 0 through 256");
         if (eager && (!OperatingSystem.IsLinux() || readyFirst || rate <= 0 || probes != 0))
             throw new ArgumentException("Eager pacing requires a positive rate, Linux FIFO mode and no read retries");
-        if (batch && (readyFirst || rate <= 0 || probes != 0))
-            throw new ArgumentException("Batched pacing requires a positive rate, FIFO and no read retries");
+        if ((batch || pooled) && (readyFirst && !readyBatch || rate <= 0 || probes != 0))
+            throw new ArgumentException("Grouped or pooled pacing requires a positive rate, no read retries and a compatible completion order");
         if (elastic && (!OperatingSystem.IsLinux() || refill > window / 2))
             throw new ArgumentException("Elastic pacing requires Linux and room for at least two refills");
         if (sleep && (!OperatingSystem.IsLinux() || !Environment.Is64BitProcess || Frequency != 1_000_000_000))
             throw new PlatformNotSupportedException("Sleep pacing requires 64-bit Linux with a nanosecond clock");
-        if (pooled && (readyFirst || rate <= 0 || probes != 0))
-            throw new ArgumentException("Pooled pacing requires a positive rate, FIFO and no read retries");
 #if RILL_SENDER_TRACE
         if (readyFirst || eager || probes != 0 || rate <= 0)
             throw new ArgumentException("Trace a paced FIFO run without read retries");
@@ -226,6 +228,15 @@ static class RefreshLab
             throw new ArgumentException("The arrival timeline needs a paced run and a nanosecond clock");
 #endif
         string driver = details ? Environment.GetEnvironmentVariable("RILL_WS_DRIVER") ?? "direct" : "direct";
+#if RILL_DELAY_REPLY
+        bool delay = Environment.GetEnvironmentVariable("RILL_WS_DELAY") == "1";
+        if (delay && (!details || engine != "match-aot-speed-wheel" || pacing is not ("pooled-batch" or "pooled-sleep") ||
+            masks != "buffer" || driver != "direct" || shards))
+            throw new ArgumentException("Delayed replies need one matched Rill AOT server and direct pooled buffered groups");
+#else
+        if (Environment.GetEnvironmentVariable("RILL_WS_DELAY") == "1")
+            throw new ArgumentException("Build the client and server with RILL_DELAY_REPLY");
+#endif
 #if RILL_REFILL_TRACE
         if (driver != "direct" || completions != "fifo" || window != refill ||
             pacing is not ("pooled-batch" or "pooled-sleep") || Frequency != 1_000_000_000)
@@ -354,6 +365,7 @@ static class RefreshLab
                         long late = 0, beforeSend = 0, afterSend = 0;
                         long starts = 0, completionsInWindow = 0, hits = 0, empty = 0;
                         var timestamps = new long[readyFirst ? end - start : window];
+                        var partial = readyFirst ? new Peer.PendingReply[end - start] : null;
                         var targets = new long[timestamps.Length];
                         var buffer = masks == "buffer" ? new byte[8192] : null;
                         int maskPosition = 8192;
@@ -413,7 +425,9 @@ static class RefreshLab
                                     // Refill only the free tail of the window. Older replies
                                     // stay in flight. Silent slots take space but no ordinal.
                                     int free = fillTo - pending;
-                                    int size = timedIdle ? ArrivalBatch.ActiveSlots(start, end, offset, free) : free;
+                                    int size = readyBatch ? ArrivalBatch.ReadySlots(timestamps, start, offset, free, timedIdle)
+                                        : timedIdle ? ArrivalBatch.ActiveSlots(start, end, offset, free) : free;
+                                    if (readyBatch) fillTo = pending + size;
                                     if (size > 0)
                                     {
                                         trace.Enter(Phase.Pace, GetTimestamp());
@@ -498,8 +512,15 @@ static class RefreshLab
                                                 RandomNumberGenerator.Fill(buffer);
                                                 maskPosition = 0;
                                             }
-                                            if (io != null) io.Stage(peers[id], id % 17 - 8, buffer.AsSpan(maskPosition, 4));
-                                            else peers[id].Update(id % 17 - 8, buffer.AsSpan(maskPosition, 4));
+                                            int delta = id % 17 - 8;
+#if RILL_DELAY_REPLY
+                                            // Pooled groups increment ordinal before encoding.
+                                            // Exclude setup, free-running warm-up and the paced primer.
+                                            if (delay && paced && origin == startTime && ordinal % MatchedProtocol.DelayEvery == 0)
+                                                delta = MatchedProtocol.DelayMarker;
+#endif
+                                            if (io != null) io.Stage(peers[id], delta, buffer.AsSpan(maskPosition, 4));
+                                            else peers[id].Update(delta, buffer.AsSpan(maskPosition, 4));
                                             maskPosition += 4;
                                         }
                                         trace.Enter(Phase.Other, GetTimestamp());
@@ -531,7 +552,10 @@ static class RefreshLab
 #if RILL_REPLY_WAITS
                                 bool first = true;
 #endif
-                                for (int j = 0; j < n; j++)
+                                // A fixed refill can leave a readable reply sitting
+                                // behind the next pacing wait. Optionally consume the rest
+                                // of this epoll batch without waiting for another event.
+                                for (int j = 0; j < n || (drainEvents && head < length); j++)
                                 {
                                     int id, slot;
                                     if (poller != null)
@@ -567,7 +591,17 @@ static class RefreshLab
                                     if (!timed || !timedIdle || id % 1024 != 0)
                                     {
                                         trace.Enter(Phase.Verify, GetTimestamp());
-                                        if (probe)
+                                        if (partial != null)
+                                        {
+                                            if (!partial[slot].TryRead(peers[id]))
+                                            {
+                                                // Preserve the timestamp, socket credit and partial
+                                                // bytes. Only a verified reply counts against n.
+                                                j--;
+                                                continue;
+                                            }
+                                        }
+                                        else if (probe)
                                         {
                                             if (!(elastic ? peers[id].VerifyHead(reply, ref received, true) : peers[id].TryVerify()))
                                             {

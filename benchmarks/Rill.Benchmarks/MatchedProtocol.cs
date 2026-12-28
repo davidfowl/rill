@@ -15,6 +15,9 @@ internal struct MatchedState
 {
     public WireState Wire;
     public byte[]? Output;
+#if RILL_DELAY_REPLY
+    public long HeldAt;
+#endif
 }
 
 internal readonly struct MatchedProtocol : IProtocol<MatchedState>
@@ -27,6 +30,17 @@ internal readonly struct MatchedProtocol : IProtocol<MatchedState>
     const int WireStateBytes = 32;
     static uint work;
     static int fileStart;
+#if RILL_DELAY_REPLY
+    // Fixture only. The marker is outside both the setup id range and
+    // the normal update range. The wire format and state checks stay intact.
+    internal const int DelayMarker = 1 << 20;
+    internal const int DelayEvery = 2048;
+    static readonly TimeSpan Hold = TimeSpan.FromMilliseconds(2);
+    const int ReleaseTimer = 2;
+    static int held, released;
+    internal static void ReportDelays() =>
+        Console.Error.WriteLine($"HOLDS,{DelayEvery},{(long)Hold.TotalMicroseconds},{held},{released}");
+#endif
 
     // Read straight into the same aligned storage as the HTTP sample.
     static byte[] ReadFixture(string path, int size)
@@ -141,16 +155,45 @@ internal readonly struct MatchedProtocol : IProtocol<MatchedState>
         }
 #endif
         ref var s = ref state.Wire;
+#if RILL_DELAY_REPLY
+        long before = s.Total;
+#endif
         Step(ref s, work, in MemoryMarshal.GetReference(input), (uint)input.Length,
             ref state.Output![0], in MemoryMarshal.GetReference(fixture.AsSpan(fileStart)));
         if ((s.Flags & Invalid) != 0) { c.Abort(); return; }
         if (s.Consumed == 0) return;
         c.Consume((int)s.Consumed);
         if ((s.Flags & Reset) != 0 && Idle > TimeSpan.Zero) c.ScheduleAfter(Idle, 1);
+#if RILL_DELAY_REPLY
+        if (work == 2 && s.Bytes == 18 && s.Total - before == DelayMarker)
+        {
+            // Hold only this reply. Other connections on the worker can run.
+            // Pausing reads keeps the output buffer exclusive until release.
+            c.PauseReads();
+            state.HeldAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            c.ScheduleAfter(Hold, ReleaseTimer);
+            Interlocked.Increment(ref held);
+            return;
+        }
+#endif
         bool file = (s.Flags & FileReply) != 0;
         c.Write(file ? fixture : state.Output!, file ? fileStart : 0, (int)s.Bytes);
         if ((s.Flags & Close) != 0) c.Close();
     }
 
-    public static void OnTimer(ref ConnectionContext c, ref MatchedState state, int timerId) => c.Abort();
+    public static void OnTimer(ref ConnectionContext c, ref MatchedState state, int timerId)
+    {
+#if RILL_DELAY_REPLY
+        if (timerId == ReleaseTimer)
+        {
+            if (!c.ReadsPaused || System.Diagnostics.Stopwatch.GetElapsedTime(state.HeldAt) < Hold)
+                throw new IOException("Early or duplicate reply release");
+            c.ResumeReads();
+            c.Write(state.Output!, 0, (int)state.Wire.Bytes);
+            Interlocked.Increment(ref released);
+            return;
+        }
+#endif
+        c.Abort();
+    }
 }

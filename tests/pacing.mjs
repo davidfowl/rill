@@ -4,7 +4,8 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 
 const app = 'benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll'
-function pressure(...args){
+const pressure=(...args)=>run('fifo',...args)
+function run(completions,...args){
   const lanes = ['pooled-sleep','pooled-due'].includes(args.at(-1))
   // Charge both initial fills and short refills, including at lane wrap.
   const work = lanes ? 1000 : 0
@@ -12,7 +13,7 @@ function pressure(...args){
   const r = spawnSync('dotnet',[app,'pressure',...args],{
     encoding:'utf8', timeout:60000,
     env:{...process.env, RILL_WS_ORDER:'shuffle', RILL_WS_READ_PROBES:'0', RILL_WS_IDLE_MS:'3000',
-      RILL_WS_COMPLETIONS:'fifo', RILL_GC:'server', RILL_WS_LANES:lanes?'1':'0',
+      RILL_WS_COMPLETIONS:completions, RILL_GC:'server', RILL_WS_LANES:lanes?'1':'0',
       RILL_WS_PACED_WARMUP:lanes?'1':'0', RILL_WS_CLIENT_WORK_NS:String(work), RILL_WS_TIMER_SLACK_NS:String(slack)}
   })
   assert.equal(r.status,0,r.stderr)
@@ -79,12 +80,16 @@ console.log('Verified '+p.updates+' pooled arrivals and per-socket progress')
 
 // Full and partial refills cross silent slots and wrap. With a seven-slot
 // refill, ten older positions stay pending and the final group is short.
-for (const pacing of ['batch','sleep','pooled-batch','pooled-sleep','pooled-due']) for (const refill of ['17','7']) {
-  const row = pressure('match-rill','1024','4','1','3','2','3','17',refill,'buffer','20003',pacing)
+const cases=['batch','sleep','pooled-batch','pooled-sleep','pooled-due'].flatMap(p=>[[p,'17','fifo'],[p,'7','fifo']])
+cases.push(['pooled-batch','7','ready'],['pooled-sleep','7','ready-all'])
+for (const [pacing,refill,completions] of cases) {
+  const row = run(completions,'match-rill','1024','4','1','3','2','3','17',refill,'buffer','20003',pacing)
   assert.equal(row.length,keys.length)
   const b = Object.fromEntries(keys.map((k,i)=>[k,row[i]]))
   assert.equal(b.pacing,pacing)
   assert.equal(b.refill,refill)
+  assert.equal(b.completions,completions)
+  if (completions!=='fifo') assert.ok(+b.client_polls>=Math.ceil(80012/17))
   assert.equal(+b.expired,1)
   assert.equal(+b.updates,80012)
   if (pacing==='pooled-due') {

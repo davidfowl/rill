@@ -319,6 +319,17 @@ static class Tests
             Wait(() => p.VerifyHead(data, ref n, probe));
             Require(n == 0, "Partial head was not cleared");
         }
+
+        using var other = new Peer(server.Port);
+        Peer.PendingReply a = default, b = default;
+        p.Send([1]);
+        Wait(() => !a.TryRead(p) && a.Received == 3);
+        other.Send([1, 2]);
+        Wait(() => b.TryRead(other));
+        Require(!a.TryRead(p) && a.Received == 3 && b.Received == 0, "Interleaved replies lost their partial frames");
+        p.Send([2]);
+        Wait(() => a.TryRead(p));
+        Require(a.Received == 0, "Completed socket retained partial state");
     }
 
     static void TestRefillTrace()
@@ -343,6 +354,17 @@ static class Tests
 
     static void TestArrivalBatch()
     {
+        // A slow reply can survive a full lap. Do not reserve arrivals
+        // beyond it or charge the silent position when wrapping.
+        long[] pending = [0, 0, 0, 0, 0];
+        Require(ArrivalBatch.ReadySlots(pending, 1023, 1026, 5, true) == 4, "Silent slot charged");
+        Require(ArrivalBatch.ReadySlots(pending, 1023, 1026, 5, false) == 5, "Active slot skipped");
+        pending[2] = 123;
+        Require(ArrivalBatch.ReadySlots(pending, 1023, 1026, 5, true) == 3, "Claim crossed a pending reply");
+        Require(ArrivalBatch.ReadySlots(pending, 1023, 1026, 2, true) == 2, "Claim exceeded available credits");
+        Require(ArrivalBatch.ReadySlots(pending, 1023, 1024, 3, true) == 0, "Silent position before busy socket");
+        Require(ArrivalBatch.ReadySlots(pending, 1023, 1025, 3, false) == 0, "Busy socket reused");
+
         // Includes a silent position (1024), lane wrap and a partial final
         // group. Reordering must preserve every socket's two timestamps.
         const int first = 1011, endExclusive = 1035;

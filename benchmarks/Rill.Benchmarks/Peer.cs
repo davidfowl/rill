@@ -1,11 +1,24 @@
 using System.Text;
 using System.Security.Cryptography;
+using System.Runtime.CompilerServices;
 using static System.Buffers.Binary.BinaryPrimitives;
 using Rill;
 namespace Lab;
 
 internal sealed class Peer(int port) : IDisposable
 {
+    // A level-triggered readiness event can cover a single byte. Each
+    // socket retains its own partial frame while others complete first.
+    internal struct PendingReply
+    {
+        [InlineArray(18)]
+        struct Frame { byte first; }
+        Frame data;
+        int received;
+        internal readonly int Received => received;
+        internal bool TryRead(Peer peer) => peer.VerifyHead(data, ref received, true);
+    }
+
     internal readonly nint Fd = Native.Connect(port);
     long sequence, total;
 #if RILL_ARRIVALS

@@ -51,6 +51,11 @@ export function checkTrial(t,order,overlap=false) {
   assert.equal(t.completions,order==='tail'?'tail':'fifo')
   assert.equal(t.pacing,paced?'pooled-sleep':'unpaced')
   assert.equal(t.rate,overlap && t.mode.startsWith('control')?180000:paced?315000:0)
+  checkCounters(t,paced)
+}
+
+export function checkCounters(t,paced) {
+  const workers=t.workers
   assert.equal(t.primer,t.rate/8)
   assert.equal(t.ordering,paced?'paired':'shuffle')
   assert.equal(t.masks,'buffer')
