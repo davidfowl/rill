@@ -122,6 +122,18 @@ jobs:
           done
           bash -n scripts/compare-allocations.sh
           bash -n scripts/compare-jit-allocations.sh
+          bash -n scripts/compare-processes.sh
+          bash -n scripts/compare-worker-stages.sh
+          bash -n scripts/write-path-codegen.sh
+          git apply --check --reverse benchmarks/peers/WorkerAllocations/array.patch
+          git apply --check benchmarks/peers/WorkerAllocations/{stages,explicit}.patch
+          for host in local x64 arm64; do
+            node scripts/process-report.mjs "benchmarks/results/process-placement/$host"
+            node scripts/worker-stages-report.mjs "benchmarks/results/array-writes/$host"
+          done
+          for host in x64 arm64; do
+            node scripts/worker-stages-report.mjs "benchmarks/results/worker-stages/$host"
+          done
           node scripts/jit-allocations-report.mjs benchmarks/results/jit-probes/local
           for host in x64 arm64; do
             node scripts/ring-client-report.mjs "benchmarks/results/ring-client/$host"

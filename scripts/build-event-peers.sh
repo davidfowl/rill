@@ -7,6 +7,7 @@ out=artifacts/peers
 mkdir -p "$out/netty"
 version=4.1.127.Final
 base=https://repo.maven.apache.org/maven2/io/netty
+mirror=https://maven-central.storage-download.googleapis.com/maven2/io/netty
 case $(uname -m) in
   x86_64) native=linux-x86_64 ;;
   aarch64) native=linux-aarch_64 ;;
@@ -18,7 +19,15 @@ while read -r digest jar; do
   module=${jar%-$version*}
   path="$out/netty/$jar"
   if [[ ! -f "$path" ]]; then
-    curl --fail --silent --show-error --location "$base/$module/$version/$jar" --output "$path"
+    # Hosted runners can share a rate-limited Maven Central address.
+    # Keep incomplete downloads out of the classpath on a failed attempt.
+    fetch=(curl --fail --silent --show-error --location --retry 2 --retry-max-time 20 --max-time 45 --output "$path.part")
+    if ! "${fetch[@]}" "$base/$module/$version/$jar"; then
+      base=$mirror
+      "${fetch[@]}" "$base/$module/$version/$jar"
+    fi
+    echo "$digest  $path.part" | sha256sum --check -
+    mv "$path.part" "$path"
   fi
   echo "$digest  $path" | sha256sum --check -
   cp_entries+=("$path")

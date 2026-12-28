@@ -4,6 +4,8 @@ Transport throughput runs use TCP loopback on Linux. The poller diagnostics also
 
 | Study | Data | How to repeat |
 |---|---|---|
+| One listener and four pinned processes | [Local x64](process-placement/local/summary.md) · [Hosted x64](process-placement/x64/summary.md) · [Arm64](process-placement/arm64/summary.md) | [CPU, scheduled latency and aggregate memory](../../docs/process-placement.md) |
+| Timed worker allocations | [Locks x64](worker-stages/x64/summary.md) · [Arm64](worker-stages/arm64/summary.md) · [Sample writes x64](array-writes/x64/summary.md) · [Arm64](array-writes/arm64/summary.md) | [Worker checkpoints and controls](../../docs/footprint.md#worker-allocation-checkpoints) |
 | Ordinary HTTP writes and kernel copy cost | [Local x64](http-copy/local/summary.md) · [Hosted x64 A](http-copy/latest/summary.md) · [Hosted x64 B](http-copy/noble/summary.md) · [Arm64](http-copy/arm64/summary.md) | [Response allocation, offsets and CPU](../../docs/http-copy.md) |
 | Native AOT socket calls on .NET 11 | [Local x64](socket-calls/local/calls.md) · [Hosted x64](socket-calls/x64/calls.md) · [Arm64](socket-calls/arm64/calls.md) | [Binding, errno, generated code and TCP workloads](../../docs/socket-calls.md) |
 | Six transports on .NET 11 | [Local EPYC](net11/local/summary.md) · [Hosted EPYC](net11/x64/summary.md) · [Neoverse V3](net11/arm64/summary.md) | [Throughput, scheduled CPU, latency and RSS](../../docs/net11.md) |

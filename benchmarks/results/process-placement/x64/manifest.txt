@@ -1,0 +1,58 @@
+revision=b2b928d3b981431965efe4d5e9271bb443fc605c cpus=0,1,2,3 rounds=3 warm=2 seconds=4 policy=SCHED_BATCH
+workers=4 senders=4 sessions=4096 offer=315000 group=16 slack_ns=1 extra_ns=1000
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V45 96-Core Processor
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+15.2.0
+openjdk version "21.0.13.1" 2026-11-17 LTS
+OpenJDK Runtime Environment Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS)
+OpenJDK 64-Bit Server VM Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS, mixed mode, sharing)
+3.10.2
+libuv 1.51.0
+d4c46ba1cf56e2f6f80e4134b56fa0ec781f266e2ed5fd346cb431c5d11096ef  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+35daa1e28c42f345710096631397850cb31f8fc8cfb2b7ba8b6dd1e28718c073  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+ee61299aa8743a304d181675ae85303b9ed205142b3cffb4778ed0f2630945f9  benchmarks/peers/Kestrel/bin/Release/net11.0/Rill.KestrelPeer.dll
+6c23117dd8d879409457679e21f251795a5d17da18ad2e13da9659e8c683b59e  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+04e1fe529fb0ea62e116fb0313611e2e10a5a6d2dc8d282ec23337a3c8bff9e6  artifacts/peers/aot-speed/RillAot
+49913ec11a48dc15b3f56989a4d33c3660f39586244c019ffa4fefd063540912  artifacts/peers/cpp-matched
+76f0a17dcf734d3f481462a18d66ff504633b2ed04b65d6b87f8931b867861b2  artifacts/peers/rust/release/tokio-matched
+9438795c5adf737d4923886bedcea50d1f531a07b314d9924d9e097ea168334d  artifacts/peers/uv-matched
+6199d181461040b0c5cb20329eb0869fe70f842600e284e1e69b9bf085d55145  artifacts/peers/libnetty_wire.so
+137032dfe9dbbe78f60d56e7df5797992a49b5eaaa8d2e9640d5b687ccdb8457  artifacts/peers/netty/MatchedPeer$1.class
+4ae3292784157d148c00517e283a96e7d676617f3ed7e0cb333c2b83819bed0b  artifacts/peers/netty/MatchedPeer.class
+4a0a17dc5a58d910c56545be6912b9923cfe902522dc1df268e774bc22443eb6  artifacts/peers/netty/netty-buffer-4.1.127.Final.jar
+187d21cee1a114f43b87be235f66c83828bdd0a3e0c1cdfebedaa37748e6e470  artifacts/peers/netty/netty-codec-4.1.127.Final.jar
+a6732bb70dc15ed96aa33ecca82c0d7b20f8ff41adf04f74f168f626adf359e8  artifacts/peers/netty/netty-common-4.1.127.Final.jar
+88b6892bc1321d32409392e5b9f94e59d8e800678c029c71e7c0d76daf6050d0  artifacts/peers/netty/netty-handler-4.1.127.Final.jar
+a57ee62deb54ed99690db2696039f0f768a65c974677946ed48b2a2d8510ded3  artifacts/peers/netty/netty-resolver-4.1.127.Final.jar
+0d1ad82bc658f9919ca750cebe2571d4b0ae4514ec781964091f405343760e92  artifacts/peers/netty/netty-transport-4.1.127.Final.jar
+a39452eb911cb60068da6cdfd00e513b0a06e195b064fc44bd6fbfbc43c9527e  artifacts/peers/netty/netty-transport-classes-epoll-4.1.127.Final.jar
+3d03f27eea1cd23357a56a96e1eeedfeb3d74fa0ba4d5c36a862bd035056275b  artifacts/peers/netty/netty-transport-native-epoll-4.1.127.Final-linux-x86_64.jar
+0e3a45e3ce1fe034ca8b32c1579afa5f06729ca6427b7b0610528c4ef37c6e50  artifacts/peers/netty/netty-transport-native-unix-common-4.1.127.Final.jar
+181b19b3a363594c59ec55de0c60fd10750e626d8e8147a0a6525e5a43054a77  scripts/compare-processes.sh
+9a70300c66640f3d230b81f842a2ae16e2c2f9d6527d27b12eaf62bd0c275c15  benchmarks/Rill.Benchmarks/RefreshLab.cs
+11ba880b182ac4acef7b030f568ac4c59c73bcdf8b1eb909f054285b84be8c08  benchmarks/Rill.Benchmarks/RuntimePeer.cs
+05a5ca15eb6c4f0a32e18f4441b1b716c5f4f12253056559edce9893f123da4f  benchmarks/Rill.Benchmarks/RuntimeHosts.cs

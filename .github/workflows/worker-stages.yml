@@ -1,10 +1,13 @@
 name: Timed worker allocation stages
 
 on:
-  push:
-    branches: [perf/process-placement]
-    paths: [.github/workflows/worker-stages.yml, scripts/compare-worker-stages.sh, 'benchmarks/peers/WorkerAllocations/**']
   workflow_dispatch:
+    inputs:
+      study:
+        description: Compare sample writes or timer locks
+        type: choice
+        default: array
+        options: [array, lock]
 
 permissions:
   contents: read
@@ -28,7 +31,9 @@ jobs:
         with:
           node-version: 24
       - name: Compare worker counters and isolate timer contention
-        run: bash scripts/compare-worker-stages.sh array
+        env:
+          STUDY: ${{ inputs.study }}
+        run: bash scripts/compare-worker-stages.sh "$STUDY"
       - name: Preserve observations
         if: always()
         run: |

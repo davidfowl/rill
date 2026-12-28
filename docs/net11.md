@@ -1,5 +1,7 @@
 # Six transports on .NET 11
 
+See also the [pinned process comparison](process-placement.md) for a six-way test with one listener per CPU, extra client work and idle memory totals.
+
 [Source](https://github.com/davidfowl/rill/commit/e57dc0eccb7b4e1129d8a9f3bea563e2973faf65) · [Hosted comparisons](https://github.com/davidfowl/rill/actions/runs/52228964720) · [Worker diagnostics](https://github.com/davidfowl/rill/actions/runs/52229813336) · [Sender scheduling](capacity.md)
 
 Rill reached **154.91 Gbit/s of HTTP bodies and 5.615 million Redis GETs/s** on Neoverse V3. At the 315K/s WebSocket offer it verified **314,992 updates/s** by cutoff. Server CPU was **5.01 µs/update** and scheduled p99 was **39.305 ms**. Both exceeded the budgets of 4.5 µs and 0.5 ms. On this host Rill led Tokio on all three median rates, while libuv was slightly ahead on Redis and saturated WebSockets. The latter two differences between Rill and libuv are under half a percent.
