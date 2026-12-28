@@ -63,6 +63,8 @@ The [fresh control](https://github.com/davidfowl/rill/actions/runs/52283645188) 
 | [Neoverse V3](../benchmarks/results/refill/arm64/summary.md) | 1/8 | 16/16 | 314,992.25 | 4.54 | 1,780.5 |
 | [EPYC 9V45](../benchmarks/results/refill/x64/summary.md) | 3/8 | 0/16 | 195,249.25 | 8.12 | 2,386,100 |
 
+A [local control](../benchmarks/results/refill/local/summary.md) then tested [08c9534](https://github.com/davidfowl/rill/commit/08c9534ede2a79ca9d16bf0db183ea36f05a2b12) on an EPYC 9V74 guest with four CPUs of quota. No pair met every spread limit and no trial reached the delivery floor. Median throughput was 226,049.375 verified updates/s at 5.84 µs of server CPU and 1,633,900 µs scheduled p99. At 315K/s the [instrumented client](../benchmarks/results/refill/local/refills.md) spent over 99.7% of sender wall time inside groups, including waits. The host and build both changed, so this run cannot isolate the effect of the monitoring changes.
+
 ### Was the next update already late when the previous group finished?
 
 After hashing the control results and revealing the key, the script builds a separate client with `RILL_REFILL_TRACE`. The server executable stays fixed. Each sender verifies in FIFO order and empties its window before claiming more work. For each missed deadline, the [probe](../benchmarks/Rill.Benchmarks/RefillTrace.cs) finds the first timestamp at least 500 µs past that update's intended arrival. It uses the start and finish of the previous group on that sender, the first active send of this group, the update's own dispatch and its verification. Each miss enters one category. A [second check](../scripts/refill-report.mjs) reconciles both lanes with the independent dispatch and scheduled histograms.
