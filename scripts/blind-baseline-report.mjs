@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto'
 import {readFileSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {budgets, spread} from './repeatability.mjs'
+import {checkLanes} from './reply-checks.mjs'
 import {lines, median, near, read, table} from './trial-tables.mjs'
 
 const dir = process.argv[2] ?? 'artifacts/blind'
@@ -11,8 +12,16 @@ const sha = file=>createHash('sha256').update(readFileSync(join(dir,file))).dige
 const manifest = lines(dir,'manifest.txt')
 const source = /^source=([0-9a-f]{40}) harness=([0-9a-f]{40}) rid=linux-(x64|arm64) pairs=8$/.exec(manifest[0])
 assert.ok(source && (source[1]===source[2] || source[1]==='e57dc0eccb7b4e1129d8a9f3bea563e2973faf65'))
-const placement = /^study=isolated315 client=(\d+),(\d+) server=(\d+),(\d+) policy=SCHED_OTHER warm=4 seconds=4$/.exec(manifest[1])
-assert.ok(placement && new Set(placement.slice(1).map(Number)).size===4)
+const shared = /^study=paired315 cpus=(\d+),(\d+),(\d+),(\d+) policy=SCHED_BATCH warm=2 seconds=4 slack_ns=1 completions=(fifo|ready-all)$/.exec(manifest[1])
+const placement = shared ?? /^study=isolated315 client=(\d+),(\d+) server=(\d+),(\d+) policy=SCHED_OTHER warm=4 seconds=4$/.exec(manifest[1])
+assert.ok(placement && new Set(placement.slice(1,5).map(Number)).size===4)
+const workers=shared?4:2, replies=shared?.[5]??'fifo'
+const lanes=shared?read(dir,'lanes'):[]
+if (shared) {
+  assert.equal(source[1],source[2])
+  assert.equal(manifest.at(-2),sha('lanes.csv')+'  lanes.csv')
+  assert.equal(lanes.length,64)
+}
 assert.equal(manifest[2],'gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle')
 assert.ok(manifest.some(s=>s.startsWith('Microsoft.NETCore.App 11.')))
 assert.equal(manifest.at(-1),sha('pressure.csv')+'  pressure.csv')
@@ -32,8 +41,13 @@ assert.equal(trials.length,16)
 for (const [i,t] of trials.entries()) {
   assert.ok(t.run===i+1 && t.engine==='match-aot-speed-wheel' && t.rate===315000 && t.updates===1260000 &&
     t.clients===4096 && t.expired===4 && t.idle_ms===3000 && t.least>0 && t.least*4092<=t.updates &&
-    t.most*4092>=t.updates && t.workers===2 && t.senders===2 && t.window===16 && t.refill===16 &&
-    t.ordering==='shuffle' && t.completions==='fifo' && t.masks==='buffer' && t.pacing==='pooled-batch')
+    t.most*4092>=t.updates && t.workers===workers && t.senders===workers && t.window===16 &&
+    t.refill===(replies==='fifo'?16:8) && t.completions===replies && t.masks==='buffer' &&
+    t.ordering===(shared?'paired':'shuffle') && t.pacing===(shared?'pooled-sleep':'pooled-batch'))
+  if(shared) {
+    checkLanes({...t,mode:'high'},lanes.filter(l=>l.run===t.run))
+    if(replies==='ready-all') assert.ok(t.client_polls>=Math.ceil(t.updates/t.window))
+  }
   assert.ok(t.seconds>=4 && t.cpu_s>0 && t.client_cores>0 && t.p99_us>0 &&
     t.scheduled_p99_us>=Math.max(t.dispatch_p99_us,t.p99_us))
   near(t.updates_s,t.updates/t.seconds)
@@ -43,7 +57,7 @@ for (const [i,t] of trials.entries()) {
   for (const n of [t.dispatch_by_end,t.verified_by_end,t.dispatch_miss_500us,t.scheduled_miss_500us])
     assert.ok(Number.isSafeInteger(n) && n>=0 && n<=t.updates)
   assert.ok(t.verified_by_end>0 && t.verified_by_end<=t.dispatch_by_end &&
-    t.dispatch_by_end-t.verified_by_end<=32 && t.dispatch_miss_500us<=t.scheduled_miss_500us)
+    t.dispatch_by_end-t.verified_by_end<=workers*16 && t.dispatch_miss_500us<=t.scheduled_miss_500us)
 }
 assert.equal(manifest[3],'assignment_sha256='+sha('key.txt'))
 const key = lines(dir,'key.txt')
@@ -53,7 +67,9 @@ assert.equal([...key[1]].sort().join(''),'AAAABBBB')
 
 const out = ['# Blinded WebSocket A/A control','',
   'All 16 trials use one Native AOT binary with SHA-256 `'+binary+'`. A salted commitment fixes the first label of each pair before timing. The key is revealed after hashing the complete trial file. Each label runs first four times.','',
-  'Two senders and two workers use disjoint CPU masks. Each fresh process gets four seconds to warm up, then 315,000 updates/s for four seconds. Verified/s counts replies by cutoff. Latency and CPU include the drain. Misses count delays of at least 500 µs.','']
+  (shared?'Four sender and worker pairs share four CPUs with '+replies+' verification. Each fresh process gets two seconds':
+    'Two senders and two workers use disjoint CPU masks. Each fresh process gets four seconds')+
+  ' to warm up, then 315,000 updates/s for four seconds. Verified/s counts replies by cutoff. Latency and CPU include the drain. Misses count delays of at least 500 µs.','']
 const row = table(out,'Pair','Run','Label','Verified/s','Server µs/update','Dispatch p99 µs','Scheduled p99 µs','Dispatch misses','Scheduled misses')
 const deltas = []
 for (const [i,first] of [...key[1]].entries()) {

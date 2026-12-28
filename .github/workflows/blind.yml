@@ -1,8 +1,15 @@
 name: Blinded WebSocket A/A
 
 on:
+  push:
+    branches: [perf/independent-replies]
+    paths: [scripts/blind-baseline.sh]
   workflow_dispatch:
     inputs:
+      paired:
+        description: Run both shared-CPU verification policies on the checked-out revision
+        type: boolean
+        default: false
       current:
         description: Calibrate the checked-out revision and trace group deadlines after scoring
         type: boolean
@@ -39,15 +46,26 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y nettle-dev
       - name: Run eight blinded pairs
+        if: github.event_name == 'workflow_dispatch' && !inputs.paired
         run: bash scripts/blind-baseline.sh ${{ inputs.current && '--current' || '' }}
+      - name: Run eight blinded pairs per shared-CPU policy
+        if: github.event_name == 'push' || inputs.paired
+        run: |
+          bash scripts/blind-baseline.sh --paired
+          bash scripts/blind-baseline.sh --paired-ready
       - name: Check identical-binary variation
-        if: inputs.require_repeatable
+        if: inputs.require_repeatable && !inputs.paired
         run: node scripts/blind-baseline-report.mjs artifacts/${{ inputs.current && 'blind-current' || 'blind' }} --require-repeatable
+      - name: Check shared-CPU variation
+        if: inputs.require_repeatable && inputs.paired
+        run: |
+          node scripts/blind-baseline-report.mjs artifacts/blind-fifo --require-repeatable
+          node scripts/blind-baseline-report.mjs artifacts/blind-ready-all --require-repeatable
       - name: Save measurements
         if: always()
         run: |
           cd artifacts
-          for file in blind/* blind-current/*; do
+          for file in blind/* blind-current/* blind-fifo/* blind-ready-all/*; do
             if [[ -s $file ]]; then
               echo "BEGIN $file"
               cat "$file"
@@ -61,4 +79,6 @@ jobs:
           path: |
             artifacts/blind/
             artifacts/blind-current/
+            artifacts/blind-fifo/
+            artifacts/blind-ready-all/
           if-no-files-found: warn

@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
-# A/A control for the isolated315 WebSocket rows in benchmarks/results/net11.
+# A/A controls for isolated315 and the two shared-CPU reply policies.
 # Both consecutive trials in each pair launch exactly the same program.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 out=$root/artifacts/blind
 harness=$(git rev-parse HEAD)
+workers=2 warm=4 refill=16 replies=fifo pacing=pooled-batch policy=other
 case $* in
   '') revision=e57dc0eccb7b4e1129d8a9f3bea563e2973faf65 ;;
   --current) revision=$harness; out=$root/artifacts/blind-current ;;
-  *) echo 'usage: bash scripts/blind-baseline.sh [--current]' >&2; exit 1 ;;
+  --paired|--paired-ready)
+    revision=$harness
+    workers=4 warm=2 pacing=pooled-sleep policy=batch
+    if [[ $1 == --paired-ready ]]; then refill=8 replies=ready-all; fi
+    out=$root/artifacts/blind-$replies
+    ;;
+  *) echo 'usage: bash scripts/blind-baseline.sh [--current|--paired|--paired-ready]' >&2; exit 1 ;;
 esac
 case $(uname -sm) in
   "Linux x86_64") rid=linux-x64 ;;
@@ -52,7 +59,11 @@ PY
 commitment=$(printf '%s\n' "$key" | sha256sum | cut -d' ' -f1)
 {
   echo "source=$revision harness=$harness rid=$rid pairs=8"
-  echo "study=isolated315 client=$a,$b server=$c,$d policy=SCHED_OTHER warm=4 seconds=4"
+  if [[ $workers == 4 ]]; then
+    echo "study=paired315 cpus=$cpus policy=SCHED_BATCH warm=2 seconds=4 slack_ns=1 completions=$replies"
+  else
+    echo "study=isolated315 client=$a,$b server=$c,$d policy=SCHED_OTHER warm=4 seconds=4"
+  fi
   echo 'gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle'
   echo "assignment_sha256=$commitment"
   uname -srmo
@@ -66,33 +77,48 @@ commitment=$(printf '%s\n' "$key" | sha256sum | cut -d' ' -f1)
 } | tee "$out/manifest.txt"
 
 export RILL_GC=server RILL_GC_REPORT=1 RILL_GROUP_SLOTS=0 RILL_AOT_FINISH_BATCH=1
-export RILL_WS_IDLE_MS=3000 RILL_WS_ORDER=shuffle RILL_WS_COMPLETIONS=fifo RILL_WS_PACED_WARMUP=1
+export RILL_WS_IDLE_MS=3000 RILL_WS_ORDER=shuffle RILL_WS_COMPLETIONS=$replies RILL_WS_PACED_WARMUP=1
 export RILL_WS_SENDER_CPUS=$a,$b RILL_SERVER_CPUS=$c,$d
+if [[ $workers == 4 ]]; then
+  export RILL_WS_ORDER=paired RILL_WS_TIMER_SLACK_NS=1 RILL_WS_LANES=1
+  export RILL_SERVER_CPUS=$cpus RILL_WS_WORKER_CPUS=$cpus RILL_WS_SENDER_CPUS=$cpus
+fi
 dotnet "$app" pressure header > "$out/pressure.csv"
 trial() {
   local driver=$1 run=$2 rate=$3 csv=$4
   sha256sum --check --status "$out/binaries.sha256"
   log=$stage/$run.log
-  if ! chrt --other 0 taskset -c "$a,$b" dotnet "$driver" pressure match-aot-speed-wheel \
-      4096 4 4 "$run" 2 2 16 16 buffer "$rate" pooled-batch >> "$csv" 2>"$log"; then
+  if ! chrt "--$policy" 0 taskset -c "$RILL_WS_SENDER_CPUS" dotnet "$driver" pressure match-aot-speed-wheel \
+      4096 4 "$warm" "$run" "$workers" "$workers" 16 "$refill" buffer "$rate" "$pacing" >> "$csv" 2>"$log"; then
     cat "$log" >&2
     exit 1
   fi
   grep -qx "PRIMED,$((rate / 8))" "$log"
-  grep -qx 'RillAot GC=server processors=2' "$log"
+  grep -qx "RillAot GC=server processors=$workers" "$log"
+  if [[ $workers == 4 ]]; then
+    for lane in 0 1 2 3; do grep -Eq "^SLACK,$lane,[1-9][0-9]*,1$" "$log"; done
+    awk -F, -v run="$run" '
+      /^SLACK,/ {prior[$2]=$3; slack[$2]=$4}
+      /^WORK,/ {exit 1}
+      /^LANE,/ {print run "," substr($0,6) "," prior[$2] "," slack[$2] ",0,0"}' "$log" >> "$out/lanes.csv"
+  fi
   grep -qx 'RillAot finish=True timers=HierarchicalWheel' "$log"
   if grep -q '^READY,' "$log"; then exit 1; fi
 }
+if [[ $workers == 4 ]]; then
+  echo 'run,lane,updates,dispatched,verified,cpu_ns,dispatch_p99_us,p99_us,scheduled_p99_us,dispatch_misses,scheduled_misses,max_dispatch_us,max_scheduled_us,prior_slack_ns,slack_ns,extra_ns,work_ns' > "$out/lanes.csv"
+fi
 for run in {1..16}; do
   echo "Trial $run of 16"
   trial "$app" "$run" 315000 "$out/pressure.csv"
 done
 sha256sum --check --status "$out/binaries.sha256"
+if [[ $workers == 4 ]]; then (cd "$out" && sha256sum lanes.csv) | tee -a "$out/manifest.txt"; fi
 (cd "$out" && sha256sum pressure.csv) | tee -a "$out/manifest.txt"
 printf '%s\n' "$key" > "$out/key.txt"
 node "$root/scripts/blind-baseline-report.mjs" "$out"
 
-if [[ $revision == "$harness" ]]; then
+if [[ $revision == "$harness" && $workers == 2 ]]; then
   # Keep the blind control free of probe code. Rebuild just the client
   # separately, after freezing the control records and revealing the key.
   dotnet build benchmarks/Rill.Benchmarks -c Release -m:1 -p:UseSharedCompilation=false \
