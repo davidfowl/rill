@@ -1,0 +1,51 @@
+name: Stateful counter bursts
+
+on:
+  push:
+    branches: [perf/ws-counter]
+    paths: [.github/workflows/counter-bursts.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Compare single and buffered C# WebSocket updates
+        env:
+          WS_REVISION: 089cf41046731c496ff94429ef6143cce101f24f
+        run: |
+          bash scripts/compare-counter-bursts.sh
+          cd artifacts/counter-burst.*
+          for file in manifest.txt pressure.csv burst.csv; do
+            echo "BEGIN $file"
+            cat "$file"
+            echo "END $file"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: counter-bursts-${{ matrix.runner }}
+          path: |
+            artifacts/counter-burst.*/manifest.txt
+            artifacts/counter-burst.*/summary.md
+            artifacts/counter-burst.*/*.csv
+            artifacts/counter-burst.*/*.log
+          if-no-files-found: warn
