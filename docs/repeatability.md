@@ -67,6 +67,15 @@ A [local control](../benchmarks/results/refill/local/summary.md) then tested [08
 
 A [second local control](../benchmarks/results/refill/cloud-x64/summary.md) tested [fec8b97](https://github.com/davidfowl/rill/commit/fec8b97cca6382f04de0a845ab09d868fdb70381) on a four-CPU KVM guest reporting a 2.1 GHz Xeon. One of eight pairs met every spread limit and no trial reached the delivery floor. Median throughput was 186,819 verified updates/s at 7.76 µs of server CPU and 2,768,450 µs scheduled p99. The verified rate fell from 202,365 in run 1 to 141,402 in run 15, so the host itself drifted during the control. The client spent 8.71–10.95 µs per update against the 6.35 µs that two CPUs allow. In the [instrumented runs](../benchmarks/results/refill/cloud-x64/refills.md) the three 150K/s trials delivered the offer with scheduled p99s of 29,495, 55,869 and 69,055 µs. This guest has no spare CPUs for extra senders, so it cannot test client headroom at a fixed server placement.
 
+The [hosted control](https://github.com/davidfowl/rill/actions/runs/52352358503) for the same revision failed on both runners. Neither delivered 99% of the offer in any trial.
+
+| Host | Pairs within variation limits | Trials above delivery floor | Median verified/s | Server µs/update | Client µs/update | Scheduled p99 µs |
+|---|---:|---:|---:|---:|---:|---:|
+| [EPYC 9V74](../benchmarks/results/refill/fec8b97-x64/summary.md) | 1/8 | 0/16 | 167,904.125 | 9.59 | 10.35–10.93 | 3,455,300 |
+| [Neoverse N2](../benchmarks/results/refill/fec8b97-arm64/summary.md) | 1/8 | 0/16 | 218,979.375 | 7.16 | 7.23–8.61 | 1,719,450 |
+
+Server and client CPU together cost about 20 µs per update on the EPYC and 15 µs on the N2. At 315K/s that needs roughly 6.3 and 4.7 logical CPUs, above the four these runners expose. The three 150K/s diagnostics delivered the offer on both, with scheduled p99 of 21,816–55,030 µs on the [EPYC](../benchmarks/results/refill/fec8b97-x64/refills.md) and 2,141–8,577 µs on the [N2](../benchmarks/results/refill/fec8b97-arm64/refills.md). Giving senders more CPUs while the server keeps its two requires a host with more than four.
+
 ### Was the next update already late when the previous group finished?
 
 After hashing the control results and revealing the key, the script builds a separate client with `RILL_REFILL_TRACE`. The server executable stays fixed. Each sender verifies in FIFO order and empties its window before claiming more work. For each missed deadline, the [probe](../benchmarks/Rill.Benchmarks/RefillTrace.cs) finds the first timestamp at least 500 µs past that update's intended arrival. It uses the start and finish of the previous group on that sender, the first active send of this group, the update's own dispatch and its verification. Each miss enters one category. A [second check](../scripts/refill-report.mjs) reconciles both lanes with the independent dispatch and scheduled histograms.
