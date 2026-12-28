@@ -48,10 +48,7 @@ jobs:
           RILL_AOT_FINISH_BATCH=1 RILL_TIMERS=HierarchicalWheel node tests/matched.mjs --shared --aot-speed
       - name: Measure WebSocket arrivals
         run: |
-          if [[ $LAB == segments ]]; then
-            dotnet benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll poller-study | grep '^accept' | tee artifacts/accept.csv
-            bash scripts/compare-verification.sh "$LAB"
-          elif [[ $LAB == verification || $LAB == ownership || $LAB == reserve ]]; then
+          if [[ $LAB == verification || $LAB == ownership || $LAB == reserve || $LAB == segments ]]; then
             bash scripts/compare-verification.sh "$LAB"
           elif [[ $LAB == rates* ]]; then
             bash scripts/compare-rates.sh "$LAB"
@@ -63,7 +60,6 @@ jobs:
         with:
           name: ${{ env.LAB }}
           path: |
-            artifacts/accept.csv
             artifacts/${{ env.LAB }}/manifest.txt
             artifacts/${{ env.LAB }}/*.csv
             artifacts/${{ env.LAB }}/summary.md

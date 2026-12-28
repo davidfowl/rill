@@ -88,6 +88,13 @@ jobs:
           done
           bash -n scripts/compare-poll-batches.sh
           bash -n scripts/compare-verification.sh
+          bash -n scripts/trace-websockets.sh
+          bash -n scripts/idle-waits.sh
+          node --check scripts/syscall-report.mjs
+          node scripts/idle-waits-report.mjs benchmarks/results/syscalls/idle
+          for host in x64 arm64 epyc; do
+            node scripts/segments-report.mjs "benchmarks/results/syscalls/$host"
+          done
           bash -n scripts/compare-context.sh
           bash -n scripts/compare-stamps.sh
           node --check scripts/context-report.mjs
@@ -224,7 +231,8 @@ jobs:
           RILL_WS_COMPLETIONS=ready RILL_WS_ORDER=shuffle dotnet "$app" pressure match-limit 1024 4 1 1 1 3 16 4 buffer 20000 2>artifacts/clock.log
           grep '^CLOCK,server,Rill 0,Send,' artifacts/clock.log
           grep '^CLOCK,client,Generator 0,Receive,' artifacts/clock.log
-          RILL_WS_READ_PROBES=8 RILL_WS_ORDER=shuffle dotnet "$app" pressure match-rill 1024 4 1 1 1 2 16 1 buffer 20000
+          RILL_WS_TCPINFO=1 RILL_WS_READ_PROBES=8 RILL_WS_ORDER=shuffle dotnet "$app" pressure match-rill 1024 4 1 1 1 2 16 1 buffer 20000 2>artifacts/tcp-info.log
+          grep '^TCPINFO,1023,80000,' artifacts/tcp-info.log
       - name: Check the alternative WebSocket handshake on all matched transports
         run: |
           MATCH_HANDSHAKE=nettle bash scripts/build-wire.sh

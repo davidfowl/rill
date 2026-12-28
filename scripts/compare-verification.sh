@@ -51,6 +51,9 @@ readelf -d artifacts/peers/librill_wire.so | grep 'NEEDED.*libnettle\.' >/dev/nu
   sha256sum "$app" artifacts/peers/{librill_wire.so,aot-speed/RillAot,cpp-matched,rust/release/tokio-matched,uv-matched,libnetty_wire.so,netty/Matched*.class} \
     benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll
 } | tee "$out/manifest.txt"
+if [[ $study == segments ]]; then
+  dotnet "$app" poller-study | grep '^accept' | tee "$out/accept.csv"
+fi
 echo "scenario,profile,$(dotnet "$app" pressure header)" | tee "$out/pressure.csv"
 if [[ $study == verification ]]; then
   echo "scenario,profile,run,updates,posted,return_p99_us,after_write_p99_us,peak,waits,wait_ns,longest_wait_ns,writer_cpu_ns,reader_cpu_ns,write_ns,write_p99_us,write_max_us,return_miss_500us" | tee "$out/split.csv"

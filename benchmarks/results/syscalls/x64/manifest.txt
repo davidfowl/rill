@@ -1,0 +1,34 @@
+revision=f37aa6585a303a88cdb35d704c1912372b114eff client=0,1 server=2,3 workers=2 rounds=3 warm=2 seconds=4
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               GenuineIntel
+Model name:                              INTEL(R) XEON(R) PLATINUM 8573C
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+cpu=0 siblings=0-1 L2=0-1
+cpu=1 siblings=0-1 L2=0-1
+cpu=2 siblings=2-3 L2=2-3
+cpu=3 siblings=2-3 L2=2-3
+10.0.405
+3.10.2
+rustc 1.100.1 (20ddd0171 2026-11-25)
+15.2.0
+openjdk version "21.0.13.1" 2026-11-17 LTS
+OpenJDK Runtime Environment Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS)
+OpenJDK 64-Bit Server VM Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS, mixed mode, sharing)
+73c78fee199a34000409fc4d4bbf6237b0a5b6a5a84a5607fe22cc103532af60  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+6c23117dd8d879409457679e21f251795a5d17da18ad2e13da9659e8c683b59e  artifacts/peers/librill_wire.so
+c05eaced5fe0e8dcf0a49e97104872c3e3eda3eb6ac4c5ecbbd08dcd0291a9cd  artifacts/peers/aot-speed/RillAot
+49913ec11a48dc15b3f56989a4d33c3660f39586244c019ffa4fefd063540912  artifacts/peers/cpp-matched
+76f0a17dcf734d3f481462a18d66ff504633b2ed04b65d6b87f8931b867861b2  artifacts/peers/rust/release/tokio-matched
+9438795c5adf737d4923886bedcea50d1f531a07b314d9924d9e097ea168334d  artifacts/peers/uv-matched
+6199d181461040b0c5cb20329eb0869fe70f842600e284e1e69b9bf085d55145  artifacts/peers/libnetty_wire.so
+137032dfe9dbbe78f60d56e7df5797992a49b5eaaa8d2e9640d5b687ccdb8457  artifacts/peers/netty/MatchedPeer$1.class
+4ae3292784157d148c00517e283a96e7d676617f3ed7e0cb333c2b83819bed0b  artifacts/peers/netty/MatchedPeer.class
+2a114d549dd1b3b7fb8d29dcf8e73888852f7bb874bee21a4fb6b6ce22271cc8  benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll

@@ -1,5 +1,7 @@
 # Where does the WebSocket worker spend its CPU time?
 
+For the latest Native AOT measurements, see [Linux syscall counts, socket setup and idle waits](syscalls.md).
+
 **Sending a reply was the most expensive operation in the one-worker test.** Linux charged the server 7.54 µs of kernel CPU per verified update in the diagnostic build. The sampled send boundary cost about 5.78 µs of CPU, including native interop. This identifies a call worth profiling. It cannot tell us which TCP, copying or wakeup functions took that time.
 
 [Uninstrumented trials](../benchmarks/results/readiness/summary.md) · [Thread and TCP snapshots](../benchmarks/results/readiness/kernel) · [Sampled calls, one worker](../benchmarks/results/readiness/calls/summary.md) · [Two workers](../benchmarks/results/readiness/calls2/summary.md)

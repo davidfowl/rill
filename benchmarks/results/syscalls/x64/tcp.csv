@@ -1,0 +1,4 @@
+scenario,profile,run,sockets,updates,bytes_sent,bytes_received,bytes_retransmitted,data_out,data_in,segs_out,segs_in,retransmits,rwnd_limited_us,sndbuf_limited_us
+info315,rill,1,4092,1260000,27720000,22680000,0,1260000,1260000,1272276,1260000,0,0,0
+info315,rill,2,4092,1260000,27720000,22680000,0,1260000,1260000,1272080,1260000,0,0,0
+info315,rill,3,4092,1260000,27720000,22680000,0,1260000,1260000,1272212,1260000,0,0,0

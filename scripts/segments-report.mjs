@@ -77,4 +77,22 @@ for (const t of tcp) {
   assert(values.every(n=>Number.isSafeInteger(n) && n>=0))
   output.push('| '+values.join(' | ')+' |')
 }
+const admission = read('accept.csv').trim().split('\n')
+assert.equal(admission.length,9)
+output.push('','## Linux admission','',
+  'Each column is the median time in microseconds per accepted stream over 128 batches of 16. Connections are established before each batch and socket options are verified after it. The last column takes the median of the three runs.','',
+  '| Setup | Run 1 | Run 2 | Run 3 | Median |','|---|---:|---:|---:|---:|')
+for (const name of ['accept','accept4','accept4-inherit']) {
+  const medians = [1,2,3].map(run => {
+    const prefix = [name,16,run,16,0,''].join(',')
+    const match = admission.filter(line=>line.startsWith(prefix))
+    assert.equal(match.length,1,prefix)
+    const ticks = match[0].slice(prefix.length).split(' ').map(Number).sort((x,y)=>x-y)
+    assert.equal(ticks.length,128)
+    assert(ticks.every(t=>Number.isSafeInteger(t) && t>0))
+    // Linux Stopwatch frequency is 1 GHz on both measured architectures.
+    return (ticks[63]+ticks[64])/32000
+  })
+  output.push('| '+name+' | '+[...medians,medians.toSorted((x,y)=>x-y)[1]].map(n=>n.toFixed(3)).join(' | ')+' |')
+}
 writeFileSync(join(dir,'summary.md'),output.join('\n')+'\n')

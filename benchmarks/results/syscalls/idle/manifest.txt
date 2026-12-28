@@ -1,0 +1,9 @@
+before=f37aa6585a303a88cdb35d704c1912372b114eff after=f55f602887c46ee313ce017b9b366c0fb68dab34 harness=3768c60846d15c48df02705058bcac371381e265 CLK_TCK=100
+Linux 6.18.64 x86_64 GNU/Linux
+strace -- version 6.13
+10.0.405
+89ebf0b0b5dceb21a9522d403f3d92528147a9652a7067764e3ee26311b0a1cb  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+13bd92eb1af842e0391f9d54a11ea3d3e9c4d8050aceea498edcbcd1b6b04ffe  librill_wire.so
+f952322e256bd9994eed574f0ccaa992969fa277adfa3972ace6d311328c5449  before/artifacts/peers/aot-speed/RillAot
+fa36215c54bae7709fad7b0f65009211ef7513b273755f08ff415d436cb3bc4f  after/artifacts/peers/aot-speed/RillAot
+client=working-tree-with-network-trace-marker-disabled

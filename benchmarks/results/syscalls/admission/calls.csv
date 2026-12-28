@@ -1,0 +1,32 @@
+phase,call,count
+setup,accept4 EAGAIN,4089
+setup,accepted,4096
+setup,client SOCK_STREAM|SOCK_CLOEXEC,4096
+setup,client TCP_NODELAY,4096
+setup,listener EPOLL_CTL_ADD level,1
+setup,server TCP_NODELAY,1
+server,epoll_pwait2 ready,75
+server,epoll_wait detached,1
+server,epoll_wait ready,2189
+server,epoll_wait timeout,37
+server,futex detached,5
+server,read detached,2
+server,recvfrom 512 0 returned 22,14811
+server,sendto 18 MSG_NOSIGNAL returned 18,14810
+server,sendto detached,1
+client,epoll_wait detached,1
+client,futex,6
+client,futex detached,2
+client,getpid,8
+client,mmap,8
+client,mprotect,40
+client,munmap,6
+client,openat detached,1
+client,read detached,1
+client,recvfrom 18 0 returned 18,17183
+client,recvfrom detached,1
+client,restart_syscall,1
+client,restart_syscall detached,3
+client,sched_yield,9
+client,sendto 22 MSG_NOSIGNAL returned 22,17194
+client,sendto detached,1

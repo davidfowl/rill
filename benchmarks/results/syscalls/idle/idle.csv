@@ -1,0 +1,13 @@
+version,run,mode,rss_KiB,timed_out,ready,detached,elapsed_ms,cpu_ticks,voluntary,involuntary
+before,1,trace,4712,619,0,5,,,,
+after,1,trace,4780,15,0,5,,,,
+after,1,passive,4780,,,,3265,1,15,0
+before,1,passive,4792,,,,3257,2,650,0
+after,2,trace,4804,15,0,5,,,,
+before,2,trace,4780,640,0,5,,,,
+before,2,passive,4784,,,,3261,3,650,0
+after,2,passive,4796,,,,3265,0,15,0
+before,3,trace,4844,633,0,5,,,,
+after,3,trace,4848,15,0,5,,,,
+after,3,passive,4716,,,,3256,0,15,0
+before,3,passive,4784,,,,3256,1,645,0

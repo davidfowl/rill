@@ -22,6 +22,8 @@ sealed class NetworkProbe(RuntimePeer server, int workers) : IDisposable
 
     internal void Start()
     {
+        if (Environment.GetEnvironmentVariable("RILL_TRACE_NETWORK") == "1")
+            Console.Error.WriteLine($"MEASURE {server.Pid}");
         guest = RefreshLab.GuestCpu();
         throttled = RefreshLab.Throttled();
         client.Refresh();

@@ -1,0 +1,2 @@
+machine=linux arch=X64 cpus=1 frequency=1000000000 runtime=.NET 10.0.16 os=Debian GNU/Linux 13 (trixie)
+taskset -c 4 dotnet benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll poller-study

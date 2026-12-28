@@ -1,0 +1,8 @@
+revision=239167a33ac5d7caa8101439f8d327ef1ae29d60
+Linux 6.18.64 x86_64 GNU/Linux
+strace -- version 6.13
+10.0.405
+ece0bd350e24bc9f78ca65ffe99d3a1216ed7965cdfab6495b4353fc9c926ad9  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+8fac004b737af02711a935a3926cf8bdce05b1ebf39021b7e3b824dd1a6d5b19  artifacts/peers/aot-speed/RillAot
+13bd92eb1af842e0391f9d54a11ea3d3e9c4d8050aceea498edcbcd1b6b04ffe  artifacts/peers/librill_wire.so
+runtime=f37aa6585a303a88cdb35d704c1912372b114eff client=working-tree-with-TCP_INFO-disabled
