@@ -14,6 +14,7 @@ internal static class CloseStress
         const int Batch = 128;
         using var remote = new Remote("ws", "Balanced", "2");
         long closes = 0, clean = 0, resetAfterReply = 0, resetBeforeReply = 0, resetPartial = 0, earlier = 0, other = 0;
+        var clock = Stopwatch.StartNew();
         var first = new List<string>();
         int index = 0;
         long batchStart = 0;
@@ -22,7 +23,6 @@ internal static class CloseStress
             if (first.Count < 24)
                 first.Add($"{clock.Elapsed.TotalMilliseconds:F1} ms, socket {index} of batch, {Stopwatch.GetElapsedTime(batchStart).TotalMilliseconds:F1} ms into its closes: {what}");
         }
-        var clock = Stopwatch.StartNew();
         Span<byte> reply = stackalloc byte[2];
         Span<byte> close = [0x88, 0x80, 1, 2, 3, 4];
         while (clock.Elapsed.TotalSeconds < seconds)
