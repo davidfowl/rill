@@ -70,7 +70,7 @@ jobs:
         run: |
           Get-ChildItem -File records | ForEach-Object {
             "BEGIN $($_.Name)"
-            Get-Content $_.FullName | Where-Object { $_ -notmatch '^GC(LOG|PIN),' -or $_ -match '^GCLOG' }
+            Get-Content $_.FullName | Where-Object { $_ -notmatch "^GC(LOG|PIN)," }
             "END $($_.Name)"
           }
       - uses: actions/upload-artifact@v4

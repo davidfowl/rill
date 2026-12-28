@@ -130,6 +130,8 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
     CallTiming.Report("server");
 #endif
     gcStudy?.Report(server.RioRegisteredBytes, server.Stats.Active);
+    if (options.UseRio)
+        Console.Error.WriteLine($"RIOCLOSE,{RioPoll.ClosedIdle},{RioPoll.ClosedWithReceive},{RioPoll.ClosedWithSend}");
     server.Dispose();
     if (server.Failure is { } failure) throw failure;
     return;

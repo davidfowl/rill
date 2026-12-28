@@ -18,6 +18,9 @@ internal sealed class RioPoll : CompletionPoller
     readonly Queue<ulong> failed = new();
     RioQueue.Slice staged;
     readonly RioQueue.Result[] records = new RioQueue.Result[Options.MaxEventsPerPoll];
+    // Diagnostic totals for the process. A socket closed while a request is
+    // outstanding, and one closed with nothing outstanding.
+    internal static long ClosedWithReceive, ClosedWithSend, ClosedIdle;
     internal long Completed { get; private set; }
     internal long Batches { get; private set; }
     internal RioQueue Queue => queue;
@@ -90,6 +93,7 @@ internal sealed class RioPoll : CompletionPoller
         // Closing a RIO socket cancels both directions. The original targets
         // still own their respective registrations until dequeue.
         ref var session = ref CollectionsMarshal.GetValueRefOrNullRef(sessions, Id(token));
+        if (WriteBit(token)) Interlocked.Increment(ref ClosedWithSend); else Interlocked.Increment(ref ClosedWithReceive);
         if (session.Closed) return;
         session.Closed = true;
         Native.Close(fd);
@@ -99,7 +103,11 @@ internal sealed class RioPoll : CompletionPoller
 
     internal void Detach(int id, nint fd, bool stopping)
     {
-        if (fd != -1) Native.Close(fd);
+        if (fd != -1)
+        {
+            Interlocked.Increment(ref ClosedIdle);
+            Native.Close(fd);
+        }
         // Stop closes every socket before Drain. Retain the slice lookup
         // through that final drain, even though live slots are already gone.
         if (stopping || !sessions.Remove(id, out var session)) return;
