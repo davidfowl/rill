@@ -40,7 +40,7 @@ internal static class CompletionTests
             // Repeat every RIO lifetime check with a larger receive range,
             // bulk send registrations and a prewarmed send pool.
             foreach (var backend in new[] { new Options { UseRio = true },
-                new Options { UseRio = true, RioReceiveBytes = 512, RioBulkSendBytes = 65536, RioWarmSends = 8 },
+                new Options { UseRio = true, RioReceiveBytes = 512, RioBulkSendBytes = 65536, RioWarmSends = 1 },
                 new Options { UseRio = true, RioReceiveBytes = 4096 }, new Options { UseIocp = true, PostOnlyIocp = true } })
             {
                 var options = backend with { Workers = 2, PollBatch = 1, ConnectionTimers = TimerIndex.HierarchicalWheel };

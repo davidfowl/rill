@@ -104,7 +104,7 @@ This follow-up is **unmeasured**. The results above predate it.
 * `RioBulkSendBytes` adds a second pool of larger registrations, a multiple of the page size up to 1 MiB. The worker rents one only when the pending output exceeds a page and returns it at completion. Short replies keep using single pages. At 64 KiB a 1 MiB HTTP body needs 17 sends.
 * `RioWarmSends` registers that many send pages on each worker at startup and reserves the session table, so a first burst of writers neither allocates nor registers.
 
-The [workflow](../.github/workflows/rio-comparison.yml) now rotates ordinary IOCP and five RIO shapes through four rounds of the three application checks. It records turns, CPU, p99, allocation and the high-water registered bytes per trial. It also repeats the 4,096-socket idle snapshot at 512 and 4,096 bytes. The [validator](../scripts/RioReport.cs) checks accounting and registration bounds and adds a table when these records exist. The Windows tests repeat every RIO lifetime check with 512-byte receives, 64 KiB bulk sends and a prewarmed pool, and with 4,096-byte receives.
+The [workflow](../.github/workflows/rio-comparison.yml) now rotates ordinary IOCP and five RIO shapes through four rounds of the three application checks. It records turns, CPU, p99, allocation and the high-water registered bytes per trial. It also repeats the 4,096-socket idle snapshot at 512 and 4,096 bytes. The [validator](../scripts/RioReport.cs) checks accounting and registration bounds and adds a table when these records exist. The Windows tests repeat every RIO lifetime check with 512-byte receives, 64 KiB bulk sends and one prewarmed send page, and with 4,096-byte receives.
 
 ## Reproduce
 
