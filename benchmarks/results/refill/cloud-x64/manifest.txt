@@ -1,0 +1,19 @@
+source=fec8b97cca6382f04de0a845ab09d868fdb70381 harness=fec8b97cca6382f04de0a845ab09d868fdb70381 rid=linux-x64 pairs=8
+study=isolated315 client=0,1 server=2,3 policy=SCHED_OTHER warm=4 seconds=4
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+assignment_sha256=6a0abcdb19b5d5278de5b01d61442f9f7ff44a25e013886151ff19549efa84dd
+Linux 6.18.44-fc-v5796 x86_64 GNU/Linux
+Architecture:                            x86_64
+Model name:                              Intel(R) Xeon(R) Processor @ 2.10GHz
+Thread(s) per core:                      1
+Hypervisor vendor:                       KVM
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+11.0.101
+Microsoft.NETCore.App 11.0.1
+13.3.0
+3.9.1
+a8b8ca14d74c33c028bf1e30a15e9a5cb697b61193f04dcf8ddf303f5bb33af5  pressure.csv
