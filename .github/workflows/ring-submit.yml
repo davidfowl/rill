@@ -1,0 +1,77 @@
+name: Linux receive submission
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [perf/ring-submit]
+    paths: [scripts/compare-ring-submit.sh]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, ubuntu-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build and verify three matched transports
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-dev libfmt-dev libssl-dev nettle-dev
+          MATCH_HANDSHAKE=nettle bash scripts/build-matched.sh
+          rid=linux-x64
+          if [[ $(uname -m) == aarch64 ]]; then rid=linux-arm64; fi
+          RILL_TEST_RING=1 dotnet run --project tests/Rill.Tests -c Release --no-build
+          publish() {
+            dotnet publish benchmarks/peers/RillAot -c Release -r "$rid" -m:1 \
+              -p:CppCompilerAndLinker=gcc -p:UseSharedCompilation=false -p:OptimizationPreference=Speed \
+              -p:DefineConstants=RILL_REUSE_OUTPUT%3BRILL_RING_SUBMIT"$1" --artifacts-path "$PWD/artifacts/$2" -o "$3"
+          }
+          publish '' ring-build artifacts/peers/aot-speed
+          dst=artifacts/ring-probe/artifacts/peers
+          publish %3BRILL_RING_COUNTS ring-counts "$dst/aot-speed"
+          ln -s "$PWD"/artifacts/peers/{librill_wire.so,http.bin,redis.bin} "$dst/"
+          export RILL_AOT_FINISH_BATCH=1 RILL_TIMERS=HierarchicalWheel
+          node tests/matched.mjs --aot-speed
+          for io in ring batch; do
+            RILL_AOT_IO=$io node tests/matched.mjs --poll-trial
+          done
+
+      - name: Run blind immediate controls and rotate the five servers
+        run: bash scripts/compare-ring-submit.sh
+      - name: Preserve process and sender counters
+        if: always()
+        run: |
+          cd artifacts/ring-submit
+          for file in manifest.txt pressure.csv lanes.csv tcp.csv counts.csv network.csv resident.csv \
+            blind/{manifest.txt,pressure.csv,lanes.csv,key.txt,binaries.sha256,scripts.sha256}; do
+            if [[ -s $file ]]; then
+              echo "BEGIN $file"
+              cat "$file"
+              echo "END $file"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ring-submit-${{ matrix.runner }}
+          path: |
+            artifacts/ring-submit/*.txt
+            artifacts/ring-submit/*.csv
+            artifacts/ring-submit/*.md
+            artifacts/ring-submit/*.log
+            artifacts/ring-submit/blind/
+          if-no-files-found: warn

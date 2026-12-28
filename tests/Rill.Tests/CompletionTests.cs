@@ -25,11 +25,13 @@ internal static class CompletionTests
         if (!windows && !(OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("RILL_TEST_RING") == "1"))
             return;
 
-        foreach (bool zero in windows ? new[] { false, true } : new[] { false })
+        foreach (bool alternate in new[] { false, true })
         {
-            var backend = new Options { UseIocp = windows, UseIoUring = !windows, IocpZeroByteReads = zero };
+            var backend = new Options { UseIocp = windows, UseIoUring = !windows,
+                IocpZeroByteReads = windows && alternate, BatchRingReceives = !windows && alternate };
             foreach (var policy in new[] { Scheduling.Balanced, Scheduling.Steal })
             {
+                if (backend.BatchRingReceives && policy == Scheduling.Steal) continue;
                 var options = backend with
                 {
                     Workers = 2, Policy = policy, PollBatch = 1,
@@ -37,7 +39,7 @@ internal static class CompletionTests
                 };
                 Reuse(options);
                 Backpressure(options);
-                Console.WriteLine($"{(windows ? "IOCP" : "io_uring")} {policy} zero={zero} passed fragmented reads, timer writes, slot reuse, duplex abort and shutdown");
+                Console.WriteLine($"{(windows ? "IOCP" : "io_uring")} {policy} zero={backend.IocpZeroByteReads} batch={backend.BatchRingReceives} passed fragmented reads, timer writes, slot reuse, duplex abort and shutdown");
             }
             Burst(backend with { Workers = 1, PollBatch = 8 });
         }

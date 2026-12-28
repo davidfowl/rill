@@ -7,7 +7,7 @@ namespace Rill;
 
 // A home worker drains its own CQ. A thief can submit on behalf of that
 // worker, so SQ publication and io_uring_enter share a producer gate.
-internal sealed class UringPoll : CompletionPoller
+internal sealed class UringPoll : CompletionPoller, IReceiveIssuer
 {
     // Linux UAPI. Data tokens are positive and fit in a signed 64-bit word.
     const byte PollAdd = 6, AsyncCancel = 14, Send = 26, Recv = 27;
@@ -26,6 +26,12 @@ internal sealed class UringPoll : CompletionPoller
     const int SubmissionEntries = 64, MaxCompletionEntries = 65_536;
     readonly RingMemory ring;
     readonly object producer = new();
+    readonly bool batchReads;
+    ReceiveBatch pending;
+#if RILL_RING_COUNTS
+    long reads, enters, waits, groups;
+    uint largest;
+#endif
     int signal = -1, wakePosted;
     bool wakeArmed;
 
@@ -36,8 +42,9 @@ internal sealed class UringPoll : CompletionPoller
     [DllImport("libc", SetLastError = true)]
     static extern int ppoll(ref PollFd fd, nuint count, in Timespec timeout, nint sigmask);
 
-    internal UringPoll(CompletionPool pool, int endpoints) : base(pool)
+    internal UringPoll(CompletionPool pool, int endpoints, bool batchReads = false) : base(pool)
     {
+        this.batchReads = batchReads;
         uint capacity = (uint)Math.Clamp(2L * endpoints, SubmissionEntries, MaxCompletionEntries);
         ring = new RingMemory(SubmissionEntries, completionEntries: capacity);
         try
@@ -69,8 +76,44 @@ internal sealed class UringPoll : CompletionPoller
             request.Length = (uint)length;
             request.OperationFlags = send ? NoSignal : 0;
         }
+        if (request.Opcode == Recv)
+        {
+#if RILL_RING_COUNTS
+            reads++;
+#endif
+            if (batchReads)
+            {
+                // No thieves in this mode. Flush *before* accepting a new
+                // target so a failed Start never rolls back a live read.
+                if (pending.Count == ring.p.SqCount) FlushReads();
+                pending.Stage(Word(ring.Sq, ring.p.Sq.Tail), ring.Slots, in request);
+                return;
+            }
+        }
         Issue(in request);
     }
+
+    void FlushReads()
+    {
+        if (pending.Count == 0) return;
+#if RILL_RING_COUNTS
+        groups++;
+        largest = Math.Max(largest, pending.Count);
+#endif
+        pending.Flush(this, ring.Sq, in ring.p.Sq, ring.Slots);
+    }
+
+    long IReceiveIssuer.SubmitReads(uint count, out int error)
+    {
+#if RILL_RING_COUNTS
+        enters++;
+#endif
+        long n = Enter(EnterSyscall, ring.fd, count, 0, 0, 0, 0);
+        error = n < 0 ? Marshal.GetLastPInvokeError() : 0;
+        return n;
+    }
+
+    void IReceiveIssuer.RejectRead(ulong token) => Complete(token, -1);
 
     protected override void Cancel(nint fd, ulong token, nint address) =>
         Issue(new Submission { Opcode = AsyncCancel, Fd = -1, Address = token, Id = CancelId });
@@ -79,6 +122,9 @@ internal sealed class UringPoll : CompletionPoller
     {
         lock (producer)
         {
+            // Includes close during shutdown after joining the worker.
+            // Never issue a cancel or release an fd ahead of a staged read.
+            if (batchReads) FlushReads();
             var sq = ring.Sq;
             ref var offsets = ref ring.p.Sq;
             ref uint head = ref Word(sq, offsets.Head);
@@ -86,6 +132,9 @@ internal sealed class UringPoll : CompletionPoller
             uint start = PollRing.Publish(sq, in offsets, ring.Slots, in request);
             while (true)
             {
+#if RILL_RING_COUNTS
+                enters++;
+#endif
                 long n = Enter(EnterSyscall, ring.fd, 1, 0, 0, 0, 0);
                 if (n == 1) return;
                 int error = Marshal.GetLastPInvokeError();
@@ -118,6 +167,9 @@ internal sealed class UringPoll : CompletionPoller
         {
             lock (producer)
             {
+#if RILL_RING_COUNTS
+                enters++;
+#endif
                 long n = Enter(EnterSyscall, ring.fd, 0, 0, GetEvents, 0, 0);
                 if (n < 0 && Error != PosixInterrupted) throw new Win32Exception(Error);
             }
@@ -130,6 +182,9 @@ internal sealed class UringPoll : CompletionPoller
             Seconds = timeoutUs / MicrosecondsPerSecond,
             Nanoseconds = timeoutUs % MicrosecondsPerSecond * NanosecondsPerMicrosecond
         };
+#if RILL_RING_COUNTS
+        waits++;
+#endif
         int ready = ppoll(ref fd, 1, in ts, 0);
         if (ready < 0 && Error == PosixInterrupted) return;
         Check(ready);
@@ -138,6 +193,7 @@ internal sealed class UringPoll : CompletionPoller
 
     protected override int Receive(Span<long> output, int timeoutUs)
     {
+        if (batchReads) FlushReads();
         if (!wakeArmed)
         {
             Issue(new Submission { Opcode = PollAdd, Fd = signal, OperationFlags = (uint)Readable, Id = WakeId });
@@ -199,6 +255,9 @@ internal sealed class UringPoll : CompletionPoller
 
     public override void Dispose()
     {
+#if RILL_RING_COUNTS
+        Console.Error.WriteLine($"RING,{reads},{enters},{waits},{groups},{largest}");
+#endif
         // The owner has drained every target before releasing the mappings.
         // Remaining eventfd and cancel CQEs hold no managed addresses.
         ring.Dispose();

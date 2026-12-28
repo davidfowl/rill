@@ -16,6 +16,9 @@ static class BatchTests
     internal static void Run()
     {
         Wraparound();
+        PartialSubmissions();
+        Reject<ArgumentException>(() => Options.Validate(new() { BatchRingReceives = true }));
+        Reject<ArgumentException>(() => Options.Validate(new() { UseIoUring = true, BatchRingReceives = true, Policy = Scheduling.Steal }));
         // io_uring_params embeds three reserved words. Verify that the
         // managed field aliases the same bytes passed to the kernel.
         Parameters parameters = default;
@@ -109,6 +112,53 @@ static class BatchTests
             Word(ring, offsets.Head) = unchecked(head + 1);
         }
         Console.WriteLine("Synthetic io_uring queue wraparound passed.");
+    }
+
+    sealed class PartialIssuer(byte[] sq, (int advance, int status)[] steps) : IReceiveIssuer
+    {
+        internal readonly List<ulong> Rejected = [];
+        internal int Calls;
+        public long SubmitReads(uint count, out int error)
+        {
+            ref uint head = ref Word(sq, 0);
+            if (unchecked(Word(sq, 4) - head) != count || count == 0)
+                throw new Exception("Resubmitted a consumed prefix");
+            var (advance, status) = steps[Calls++];
+            head = unchecked(head + (uint)advance);
+            error = status < 0 ? -status : 0;
+            return Math.Max(status, -1);
+        }
+        public void RejectRead(ulong token) => Rejected.Add(token);
+    }
+
+    static void PartialSubmissions()
+    {
+        const uint Start = uint.MaxValue - 1;
+        const int Capacity = 4;
+        var offsets = new Offsets { Head = 0, Tail = 4 };
+        void Exercise((int advance, int status)[] steps, params ulong[] rejected)
+        {
+            var sq = new byte[8];
+            Word(sq, 0) = Word(sq, 4) = Start;
+            var slots = new Submission[Capacity];
+            var batch = new ReceiveBatch();
+            for (ulong id = 1; id <= Capacity; id++) batch.Stage(Start, slots, new Submission { Id = id });
+            Reject<IOException>(() => batch.Stage(Start, slots, default));
+            if (Word(sq, 4) != Start) throw new Exception("Published before flush");
+            var script = new PartialIssuer(sq, steps);
+            void Flush() => batch.Flush(script, sq, offsets, slots);
+            if (rejected.Length == 0) Flush();
+            else if (steps[^1].status == 0) Reject<IOException>(Flush);
+            else Reject<Win32Exception>(Flush);
+            Flush();
+            if (script.Calls != steps.Length || batch.Count != 0 || !script.Rejected.SequenceEqual(rejected) ||
+                Word(sq, 4) != Word(sq, 0)) throw new Exception("Lost a submission or released a consumed target");
+        }
+        Exercise([(4, 4)]);
+        Exercise([(0, -4), (1, 1), (1, -4), (2, -4)]);
+        Exercise([(1, 1), (1, -5)], 3, 4);
+        Exercise([(3, 3), (0, 0)], 4);
+        Exercise([(0, -5)], 1, 2, 3, 4);
     }
 
     // Preload a known prefix, then withhold the suffix until Flush returns.

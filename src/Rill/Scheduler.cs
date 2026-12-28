@@ -82,7 +82,7 @@ public sealed partial class Server<TProtocol, TState>
                 Poll = server.pair?.For(index) ?? Poller.Trial(config.BalancedPoll, config.PreciseTimers, server.shortReads);
             else
 #endif
-            Poll = config.UseIoUring ? new UringPoll(server.completions!, config.MaxConnections) :
+            Poll = config.UseIoUring ? new UringPoll(server.completions!, config.MaxConnections, config.BatchRingReceives) :
                 config.UseIocp ? new IocpPoll(server.completions!) : Poller.Create(
                 config.Policy == Scheduling.Balanced ? config.BalancedPoll : EpollMode.OneShot, config.PreciseTimers);
             Completion = Poll as CompletionPoller;

@@ -3,8 +3,17 @@ using Rill;
 
 // A small host for comparing the same public runtime and parsers under Native AOT.
 ServerRuntime.Verify("RillAot");
+#if RILL_RING_SUBMIT
+var io = Environment.GetEnvironmentVariable("RILL_AOT_IO") ?? "epoll";
+if (io is not ("epoll" or "ring" or "batch")) throw new ArgumentException("Unknown I/O mode");
+Console.Error.WriteLine($"RillAot io={io}");
+#endif
 var options = new Options
 {
+#if RILL_RING_SUBMIT
+    UseIoUring = io != "epoll",
+    BatchRingReceives = io == "batch",
+#endif
     FinishReadyBatch = Environment.GetEnvironmentVariable("RILL_AOT_FINISH_BATCH") == "1",
     Workers = int.Parse(args[1]),
     MaxConnections = int.Parse(Environment.GetEnvironmentVariable("RILL_LIMIT") ?? "4096"),

@@ -37,6 +37,7 @@ sha256sum scripts/{blind-baseline.sh,blind-baseline-report.mjs,repeatability.mjs
 app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 peers=artifacts/peers
 if [[ $* == --paired-built ]]; then
+  if [[ ${BLIND_RING:-0} == 1 ]]; then export RILL_AOT_IO=ring; fi
   # Calibrate the actual comparison executables, including a staged
   # baseline when the candidate is built in the main tree.
   if [[ -n ${BLIND_ROOT:-} ]]; then
@@ -78,6 +79,7 @@ commitment=$(printf '%s\n' "$key" | sha256sum | cut -d' ' -f1)
   fi
   echo 'gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle'
   echo "assignment_sha256=$commitment"
+  if [[ ${RILL_AOT_IO:-} == ring ]]; then echo 'io=ring'; fi
   uname -srmo
   LC_ALL=C lscpu | grep -E '^(Architecture|Model name|Thread\(s\) per core|Hypervisor vendor):'
   lscpu -e=CPU,CORE,SOCKET,CACHE
@@ -107,6 +109,7 @@ trial() {
   fi
   grep -qx "PRIMED,$((rate / 8))" "$log"
   grep -qx "RillAot GC=server processors=$workers" "$log"
+  if [[ ${RILL_AOT_IO:-} == ring ]]; then grep -qx 'RillAot io=ring' "$log"; fi
   if [[ $workers == 4 ]]; then
     for lane in 0 1 2 3; do grep -Eq "^SLACK,$lane,[1-9][0-9]*,1$" "$log"; done
     awk -F, -v run="$run" '

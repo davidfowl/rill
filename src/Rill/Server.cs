@@ -34,6 +34,9 @@ public sealed record Options
     public int Port { get; init; }
     /// <summary>Use Linux io_uring for connected sockets. Requires FAST_POLL and NODROP.</summary>
     public bool UseIoUring { get; init; }
+    // Experiment for a single issuer. Only the Balanced home worker can
+    // stage receives between polls. Sends and cancellations stay immediate.
+    internal bool BatchRingReceives { get; init; }
     /// <summary>Use a Windows I/O completion port per worker for connected sockets.</summary>
     public bool UseIocp { get; init; }
     // Windows benchmark control. A zero-length receive signals that a
@@ -76,6 +79,8 @@ public sealed record Options
 
     internal static void Validate(Options options)
     {
+        if (options.BatchRingReceives && (!options.UseIoUring || options.Policy != Scheduling.Balanced))
+            throw new ArgumentException("Receive batching requires Balanced io_uring.");
         if (options.IocpZeroByteReads && !options.UseIocp)
             throw new ArgumentException("Zero-byte notifications require IOCP.");
         if (options.UseIoUring && options.UseIocp)
@@ -109,8 +114,8 @@ public sealed record ServerFault(FaultSource Source, Exception Exception, long? 
     int ManagedThreadId, long Timestamp);
 
 /// <summary>Approximate sample of one event loop. Runnable excludes the current
-/// callback and new admissions. OutstandingIo counts submitted operations still
-/// awaiting a completion packet, or null on readiness backends. NextTimerTimestamp
+/// callback and new admissions. OutstandingIo counts operations still awaiting
+/// retirement, including staged reads, or null on readiness backends. NextTimerTimestamp
 /// is the next wake in Stopwatch ticks, or long.MaxValue when none is scheduled.
 /// Other fields are cumulative. The fields can change between reads.</summary>
 public readonly record struct WorkerStatistics(int Runnable, int? OutstandingIo, long NextTimerTimestamp,
