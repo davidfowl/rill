@@ -108,8 +108,9 @@ public sealed partial class Server<TProtocol, TState>
             bool terminal = server.shortReads && (tag & PairedPoll.Terminal) != 0;
             if (terminal) tag &= ~PairedPoll.Terminal;
 #endif
-            ref var c = ref server.live.Resolve(tag);
-            if (Unsafe.IsNullRef(ref c)) return;
+            var slot = server.live.Resolve(tag);
+            if (slot.IsEmpty) return;
+            ref var c = ref slot[0].Transport;
 #if RILL_POLL_PAIR
             if (server.pair != null && !timer && (c.Home != index || !c.Armed)) return;
             if (terminal) c.RequireDrain = true;

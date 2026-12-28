@@ -4,7 +4,7 @@ using static System.Diagnostics.Stopwatch;
 
 // Diagnostic only. All descriptors are connected IPv4 loopback pairs.
 // Measure scheduler wakes separately from socket readiness and idle scans.
-static unsafe partial class PollerStudy
+static partial class PollerStudy
 {
     const int Samples = 128;
     const int Warm = 16;

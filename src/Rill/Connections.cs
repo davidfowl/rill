@@ -57,12 +57,12 @@ public sealed partial class Server<TProtocol, TState>
 
         // The high 32 bits distinguish a delayed notification from a new connection
         // that occupies the same slot. Zero is never a published generation.
-        internal bool IsCurrent(long tag) => !Unsafe.IsNullRef(ref Resolve(tag));
+        internal bool IsCurrent(long tag) => !Resolve(tag).IsEmpty;
 
         // Keep the validated byref through enqueue. Repeating the page lookup
         // for verification, interest changes and queue insertion costs dependent loads.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal ref Connection Resolve(long tag)
+        internal Span<Slot> Resolve(long tag)
         {
             uint i = (uint)tag - 1;
             uint gen = (uint)((ulong)tag >> 32);
@@ -71,11 +71,11 @@ public sealed partial class Server<TProtocol, TState>
                 var data = Volatile.Read(ref pages[i >> PageShift].Data);
                 if (data != null)
                 {
-                    ref var c = ref data[i & SlotMask].Transport;
-                    if (Volatile.Read(ref c.Generation) == gen) return ref c;
+                    var slot = data.AsSpan((int)(i & SlotMask), 1);
+                    if (Volatile.Read(ref slot[0].Transport.Generation) == gen) return slot;
                 }
             }
-            return ref Unsafe.NullRef<Connection>();
+            return [];
         }
 
         internal int Add(in Connection value, in TState state)

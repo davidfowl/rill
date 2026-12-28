@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using Rill;
 using Rill.Samples;
@@ -10,9 +11,12 @@ static class HttpTests
         if (!ok) throw new IOException("HTTP framing failed");
     }
 
-    static unsafe void CheckObject(ReadOnlyMemory<byte> response, ReadOnlySpan<byte> header)
+    static void CheckObject(ReadOnlyMemory<byte> response, ReadOnlySpan<byte> header)
     {
-        fixed (byte* p = response.Span) Check((nuint)p % HttpResponseBuffer.Alignment == 0);
+        Check(MemoryMarshal.TryGetArray(response, out var range));
+        var pin = GCHandle.Alloc(range.Array, GCHandleType.Pinned);
+        try { Check((pin.AddrOfPinnedObject() + range.Offset) % HttpResponseBuffer.Alignment == 0); }
+        finally { pin.Free(); }
         Check(response.Length == header.Length + (1 << 20) && response.Span.StartsWith(header));
     }
 

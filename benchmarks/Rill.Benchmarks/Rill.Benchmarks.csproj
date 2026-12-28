@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="../../samples/Protocols.props" Condition="'$(PollBatchProbe)' != 'true'" />
   <PropertyGroup>
+    <!-- Windows RIO function pointers and the optional arrival timestamp mapping. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
   </PropertyGroup>

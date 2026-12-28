@@ -6,7 +6,7 @@ namespace Rill;
 // Standard 64-byte SQEs and 16-byte CQEs, Linux x64 and Arm64.
 // Own the mappings only. Each driver supplies its own publication,
 // completion and buffer lifetime rules.
-internal sealed unsafe class RingMemory : IDisposable
+internal sealed class RingMemory : IDisposable
 {
     // Sizing policy for small rings. The kernel returns the actual counts.
     const int MinimumEntries = 64;
@@ -27,7 +27,7 @@ internal sealed unsafe class RingMemory : IDisposable
     internal struct Parameters
     {
         public uint SqCount, CqCount, Flags, Cpu, Idle, Features, Wq;
-        public fixed uint Reserved[3];
+        public uint Reserved0, Reserved1, Reserved2;
         public Offsets Sq, Cq;
     }
     [StructLayout(LayoutKind.Explicit, Size = SubmissionBytes)]
@@ -50,35 +50,54 @@ internal sealed unsafe class RingMemory : IDisposable
     [DllImport("libc")] static extern int munmap(nint addr, nuint len);
     internal Parameters p;
     internal int fd = -1;
-    internal byte* sq;
-    internal byte* cq;
-    internal Submission* entries;
-    nuint sqBytes, cqBytes, entryBytes;
+    nint sq, cq, entries;
+    int sqBytes, cqBytes, entryBytes;
 
-    byte* Map(nuint len, long offset)
+    // mmap is the only source of raw addresses. Borrow the exact mapped
+    // range while this driver owns it. Stop all users before Dispose.
+    unsafe Span<byte> View(nint address, int bytes)
     {
-        var address = mmap(0, len, 3, 1, fd, offset);
+        ObjectDisposedException.ThrowIf(fd < 0, this);
+        return new Span<byte>((void*)address, bytes);
+    }
+
+    internal Span<byte> Sq => View(sq, sqBytes);
+    internal Span<byte> Cq => View(cq, cqBytes);
+    internal Span<Submission> Slots => MemoryMarshal.Cast<byte, Submission>(View(entries, entryBytes));
+
+    // Linux returns aligned byte offsets. Keep true references to mapped
+    // head and tail words for acquire/release operations on the shared ring.
+    internal static ref uint Word(Span<byte> ring, uint offset) =>
+        ref MemoryMarshal.AsRef<uint>(ring[checked((int)offset)..]);
+    internal static Span<uint> Indices(Span<byte> ring, Offsets offsets) =>
+        MemoryMarshal.Cast<byte, uint>(ring[checked((int)offsets.ArrayOrFlags)..]);
+    internal static Span<Completion> Completions(Span<byte> ring, Offsets offsets) =>
+        MemoryMarshal.Cast<byte, Completion>(ring[checked((int)offsets.B)..]);
+
+    nint Map(int len, long offset)
+    {
+        var address = mmap(0, (nuint)len, 3, 1, fd, offset);
         if (address == -1) throw new Win32Exception(Marshal.GetLastPInvokeError());
-        return (byte*)address;
+        return address;
     }
 
     internal RingMemory(int endpoints, uint flags = 0)
     {
         if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64) ||
-           sizeof(Parameters) != ParameterBytes || sizeof(Completion) != CompletionBytes) throw new PlatformNotSupportedException();
+           Marshal.SizeOf<Parameters>() != ParameterBytes || Marshal.SizeOf<Completion>() != CompletionBytes) throw new PlatformNotSupportedException();
         p.Flags = flags;
         fd = (int)Setup(SetupSyscall, Math.Max(MinimumEntries, endpoints), ref p);
         if (fd < 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
         try
         {
-            sqBytes = p.Sq.ArrayOrFlags + sizeof(uint) * p.SqCount;
-            cqBytes = p.Cq.B + CompletionBytes * p.CqCount;
-            entryBytes = SubmissionBytes * p.SqCount;
+            sqBytes = checked((int)(p.Sq.ArrayOrFlags + sizeof(uint) * p.SqCount));
+            cqBytes = checked((int)(p.Cq.B + CompletionBytes * p.CqCount));
+            entryBytes = checked((int)(SubmissionBytes * p.SqCount));
             bool single = (p.Features & 1) != 0;
             if (single) sqBytes = Math.Max(sqBytes, cqBytes);
             sq = Map(sqBytes, 0);
             cq = single ? sq : Map(cqBytes, CompletionMapOffset);
-            entries = (Submission*)Map(entryBytes, SubmissionMapOffset);
+            entries = Map(entryBytes, SubmissionMapOffset);
         }
         catch { Dispose(); throw; }
     }
@@ -86,9 +105,9 @@ internal sealed unsafe class RingMemory : IDisposable
     public void Dispose()
     {
         if (fd < 0) return;
-        if (entries != null) munmap((nint)entries, entryBytes);
-        if (cq != null && cq != sq) munmap((nint)cq, cqBytes);
-        if (sq != null) munmap((nint)sq, sqBytes);
+        if (entries != 0) munmap(entries, (nuint)entryBytes);
+        if (cq != 0 && cq != sq) munmap(cq, (nuint)cqBytes);
+        if (sq != 0) munmap(sq, (nuint)sqBytes);
         Close(fd);
         fd = -1;
     }

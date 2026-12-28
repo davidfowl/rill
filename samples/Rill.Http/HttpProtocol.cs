@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace Rill.Samples;
 
 internal struct HttpState
@@ -54,13 +56,22 @@ internal static class HttpResponseBuffer
 {
     internal const int Alignment = 64;
 
-    internal static unsafe byte[] Allocate(int length, out int start)
+    // Startup only. Keep the address inside the lifetime of this handle.
+    // The caller uses the offset only with permanently pinned storage.
+    internal static int Offset(byte[] storage, int mask)
+    {
+        var handle = GCHandle.Alloc(storage, GCHandleType.Pinned);
+        try { return (int)(handle.AddrOfPinnedObject() & mask); }
+        finally { handle.Free(); }
+    }
+
+    internal static byte[] Allocate(int length, out int start)
     {
         const int mask = Alignment - 1;
         // A power-of-two boundary needs at most Alignment - 1 spare bytes.
         // Pin for the lifetime of the response so GC preserves the offset.
         var storage = GC.AllocateUninitializedArray<byte>(checked(length + mask), pinned: true);
-        fixed (byte* p = storage) start = -(int)((nuint)p & mask) & mask;
+        start = -Offset(storage, mask) & mask;
         return storage;
     }
 }

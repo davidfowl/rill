@@ -5,6 +5,10 @@ on:
     branches: [perf/reply-waits]
     paths: [.github/workflows/event-order.yml, scripts/compare-event-order.sh]
   workflow_dispatch:
+    inputs:
+      study:
+        type: choice
+        options: [event-order, span-interop]
 
 permissions:
   contents: read
@@ -16,11 +20,14 @@ jobs:
       matrix:
         runner: [ubuntu-24.04-arm, ubuntu-latest]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 35
+    env:
+      STUDY: ${{ inputs.study || 'span-interop' }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 11.0.x
@@ -34,13 +41,13 @@ jobs:
           MATCH_HANDSHAKE=nettle bash scripts/build-wire.sh
           dotnet build benchmarks/Rill.Benchmarks -c Release -m:1 -p:UseSharedCompilation=false
           dotnet benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll fixtures artifacts/peers
-      - name: Test both schedulers and alternate WebSocket, HTTP and Redis trials
-        run: bash scripts/compare-event-order.sh
+      - name: Test both servers and alternate WebSocket, HTTP and Redis trials
+        run: bash scripts/compare-event-order.sh "$STUDY"
       - name: Preserve all measurements
         if: always()
         run: |
-          cd artifacts/event-order
-          for file in manifest.txt pressure.csv tasks.csv network.csv; do
+          cd "artifacts/$STUDY"
+          for file in manifest.txt pressure.csv tasks.csv network.csv pointer.alloc span.alloc pointer.sizes span.sizes pointer.asm span.asm; do
             if [[ -s $file ]]; then
               echo "BEGIN $file"
               cat "$file"
@@ -50,9 +57,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: event-order-${{ matrix.runner }}
+          name: ${{ env.STUDY }}-${{ matrix.runner }}
           path: |
-            artifacts/event-order/*.txt
-            artifacts/event-order/*.csv
-            artifacts/event-order/*.md
+            artifacts/${{ env.STUDY }}/*.txt
+            artifacts/${{ env.STUDY }}/*.csv
+            artifacts/${{ env.STUDY }}/*.md
+            artifacts/${{ env.STUDY }}/*.asm
+            artifacts/${{ env.STUDY }}/*.alloc
+            artifacts/${{ env.STUDY }}/*.sizes
           if-no-files-found: warn

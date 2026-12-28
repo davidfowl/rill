@@ -3,7 +3,7 @@ using static System.Diagnostics.Stopwatch;
 
 // Native AOT on Linux. Vary result count independently of the maximum
 // number of events. Keep level-triggered sockets readable across calls.
-static unsafe partial class PollerStudy
+static partial class PollerStudy
 {
     static void Main()
     {

@@ -7,7 +7,7 @@ namespace Lab;
 
 // Benchmark client only. One issuer, one drained group at a time. The
 // handle roots every buffer even across an interrupted io_uring_enter.
-internal sealed unsafe class RingBatch : IDisposable
+internal sealed class RingBatch : IDisposable
 {
     const int SendBytes = 22, ReplyBytes = 18, Stride = SendBytes + ReplyBytes;
     const int Again = -11, Interrupted = -4;
@@ -38,10 +38,10 @@ internal sealed unsafe class RingBatch : IDisposable
         {
             pin = GCHandle.Alloc(frames, GCHandleType.Pinned);
             // Only this issuer writes the SQ. Identity mapping never changes.
-            for (uint i = 0; i < ring.p.SqCount; i++)
-                ((uint*)(ring.sq + ring.p.Sq.ArrayOrFlags))[i] = i;
+            var indices = Indices(ring.Sq, ring.p.Sq);
+            for (int i = 0; i < ring.p.SqCount; i++) indices[i] = (uint)i;
         }
-        catch { ring.Dispose(); throw; }
+        catch { ring.Dispose(); if (pin.IsAllocated) pin.Free(); throw; }
     }
 
     internal void Stage(Peer peer, long delta, ReadOnlySpan<byte> mask)
@@ -65,9 +65,12 @@ internal sealed unsafe class RingBatch : IDisposable
 
         int operations = readAhead ? 2 * count : count;
         ref var p = ref ring.p;
-        ref uint tail = ref *(uint*)(ring.sq + p.Sq.Tail);
+        var sq = ring.Sq;
+        var cq = ring.Cq;
+        var slots = ring.Slots;
+        ref uint tail = ref Word(sq, p.Sq.Tail);
         uint start = tail;
-        if (start != Volatile.Read(ref *(uint*)(ring.sq + p.Sq.Head)))
+        if (start != Volatile.Read(ref Word(sq, p.Sq.Head)))
             throw new IOException("Undrained submission queue");
         ulong tag = (ulong)++generation << 32;
         ulong address = (ulong)pin.AddrOfPinnedObject();
@@ -75,7 +78,7 @@ internal sealed unsafe class RingBatch : IDisposable
         {
             bool read = i >= count;
             int index = read ? i - count : i;
-            ring.entries[(start + (uint)i) & (p.SqCount - 1)] = new Submission
+            slots[(int)((start + (uint)i) & (p.SqCount - 1))] = new Submission
             {
                 Opcode = read ? Receive : Send,
                 Fd = checked((int)peers[index].Fd),
@@ -87,14 +90,14 @@ internal sealed unsafe class RingBatch : IDisposable
         }
         outstanding = true;
         Volatile.Write(ref tail, start + (uint)operations);
-        ref uint cqHead = ref *(uint*)(ring.cq + p.Cq.Head);
-        ref uint cqTail = ref *(uint*)(ring.cq + p.Cq.Tail);
+        ref uint cqHead = ref Word(cq, p.Cq.Head);
+        ref uint cqTail = ref Word(cq, p.Cq.Tail);
         uint head = cqHead;
         // No cross-operation dependency. A premature receive may report
         // EAGAIN. Waiting on it here would deadlock a short write.
         do
         {
-            uint pending = tail - Volatile.Read(ref *(uint*)(ring.sq + p.Sq.Head));
+            uint pending = tail - Volatile.Read(ref Word(sq, p.Sq.Head));
             if (pending > operations) throw new IOException("Invalid submission head");
             enters++;
             long n = Enter(EnterSyscall, ring.fd, pending, operations, GetEvents, 0, 0);
@@ -103,10 +106,10 @@ internal sealed unsafe class RingBatch : IDisposable
         } while (Volatile.Read(ref cqTail) - head < operations);
         if (Volatile.Read(ref cqTail) - head != operations)
             throw new IOException("Unexpected completion count");
-        var entries = (Completion*)(ring.cq + p.Cq.B);
+        var entries = Completions(cq, p.Cq);
         ulong seen = 0;
         for (int i = 0; i < operations; i++)
-            Accept(entries[(head + (uint)i) & (p.CqCount - 1)], tag, results.AsSpan(0, operations), ref seen);
+            Accept(entries[(int)((head + (uint)i) & (p.CqCount - 1))], tag, results.AsSpan(0, operations), ref seen);
         Volatile.Write(ref cqHead, head + (uint)operations);
         outstanding = false;
 

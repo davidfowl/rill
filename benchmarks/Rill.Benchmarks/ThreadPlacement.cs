@@ -3,15 +3,15 @@ using Rill;
 
 // Diagnostic only. Set affinity from the thread itself, before warm-up.
 // The requested CPU must already be in this thread's allowed mask.
-internal static unsafe class ThreadPlacement
+internal static class ThreadPlacement
 {
     const int Words = 16;
     const int Bytes = Words * sizeof(ulong);
 
     [DllImport("libc", SetLastError = true)]
-    static extern int sched_getaffinity(int pid, nuint size, ulong* mask);
+    static extern int sched_getaffinity(int pid, nuint size, ref ulong mask);
     [DllImport("libc", SetLastError = true)]
-    static extern int sched_setaffinity(int pid, nuint size, ulong* mask);
+    static extern int sched_setaffinity(int pid, nuint size, ref ulong mask);
 
     internal static int[]? Read(string variable, int threads)
     {
@@ -38,14 +38,14 @@ internal static unsafe class ThreadPlacement
     internal static void Pin(int cpu)
     {
         if ((uint)cpu >= 64 * Words) throw new ArgumentOutOfRangeException(nameof(cpu));
-        ulong* mask = stackalloc ulong[Words];
-        Check(sched_getaffinity(0, Bytes, mask));
+        Span<ulong> mask = stackalloc ulong[Words];
+        Check(sched_getaffinity(0, Bytes, ref mask[0]));
         ulong bit = 1UL << (cpu % 64);
         if ((mask[cpu / 64] & bit) == 0) throw new ArgumentException($"CPU {cpu} outside allowed mask");
-        new Span<ulong>(mask, Words).Clear();
+        mask.Clear();
         mask[cpu / 64] = bit;
-        Check(sched_setaffinity(0, Bytes, mask));
-        Check(sched_getaffinity(0, Bytes, mask));
+        Check(sched_setaffinity(0, Bytes, ref mask[0]));
+        Check(sched_getaffinity(0, Bytes, ref mask[0]));
         for (int i = 0; i < Words; i++)
             if (mask[i] != (i == cpu / 64 ? bit : 0)) throw new IOException("Unexpected CPU assignment");
     }

@@ -3,11 +3,11 @@ using System.Runtime.InteropServices;
 
 // Linux LP64 struct rusage has two timevals and twelve long counters
 // before the voluntary and involuntary switch counts.
-[StructLayout(LayoutKind.Sequential)]
-internal unsafe struct ThreadSwitches
+[StructLayout(LayoutKind.Explicit)]
+internal struct ThreadSwitches
 {
-    fixed long preceding[16];
-    internal long Voluntary, Involuntary;
+    [FieldOffset(16 * sizeof(long))] internal long Voluntary;
+    [FieldOffset(17 * sizeof(long))] internal long Involuntary;
 
     [DllImport("libc", SetLastError = true)]
     static extern int getrusage(int who, out ThreadSwitches usage);

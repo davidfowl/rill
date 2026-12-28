@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using Rill;
 using static System.Diagnostics.Stopwatch;
 
-static unsafe partial class PollerStudy
+static partial class PollerStudy
 {
     // Linux. Compare the work done after the handshake. The last case
     // moves TCP_NODELAY to the listener before establishing connections.
@@ -91,7 +91,14 @@ static unsafe partial class PollerStudy
     }
 
     [DllImport("libc", SetLastError = true)] static extern int kqueue();
-    [DllImport("libc", SetLastError = true)] static extern int kevent(int kq, Change* changes, int n, Change* events, int max, long* timeout);
+    // A null list is distinct from a borrowed span. Keep those native
+    // signatures separate so a missing list never needs a dummy reference.
+    [DllImport("libc", SetLastError = true)]
+    static extern int kevent(int kq, nint changes, int n, ref Change events, int max, in long timeout);
+    [DllImport("libc", SetLastError = true)]
+    static extern int kevent(int kq, in Change changes, int n, nint events, int max, nint timeout);
+    [DllImport("libc", SetLastError = true)]
+    static extern int kevent(int kq, in Change changes, int n, ref Change events, int max, in long timeout);
 
     [StructLayout(LayoutKind.Sequential)]
     struct Change64
@@ -101,17 +108,23 @@ static unsafe partial class PollerStudy
     }
 
     [DllImport("libc", SetLastError = true)]
-    static extern int kevent64(int kq, Change64* changes, int n, Change64* events, int max, uint flags, long* timeout);
+    static extern int kevent64(int kq, nint changes, int n, ref Change64 events, int max, uint flags, in long timeout);
+    [DllImport("libc", SetLastError = true)]
+    static extern int kevent64(int kq, nint changes, int n, ref Change64 events, int max, uint flags, nint timeout);
+    [DllImport("libc", SetLastError = true)]
+    static extern int kevent64(int kq, in Change64 changes, int n, nint events, int max, uint flags, nint timeout);
+    [DllImport("libc", SetLastError = true)]
+    static extern int kevent64(int kq, in Change64 changes, int n, ref Change64 events, int max, uint flags, nint timeout);
 
     static void CompareImmediate(int run)
     {
         const int Ops = 32;
         const uint Immediate = 1;
-        Check(sizeof(Change) == 32 && sizeof(Change64) == 48);
+        Check(Marshal.SizeOf<Change>() == 32 && Marshal.SizeOf<Change64>() == 48);
         long[][] ticks = [new long[Samples], new long[Samples], new long[Samples]];
-        long* zero = stackalloc long[2] { 0, 0 };
-        Change* events = stackalloc Change[64];
-        Change64* wide = stackalloc Change64[64];
+        Span<long> zero = stackalloc long[2] { 0, 0 };
+        Span<Change> events = stackalloc Change[64];
+        Span<Change64> wide = stackalloc Change64[64];
         int legacy = Native.Check(kqueue()), modern = -1;
         try
         {
@@ -126,9 +139,9 @@ static unsafe partial class PollerStudy
                     {
                         int n = method switch
                         {
-                            0 => kevent(legacy, null, 0, events, 64, zero),
-                            1 => kevent64(modern, null, 0, wide, 64, 0, zero),
-                            _ => kevent64(modern, null, 0, wide, 64, Immediate, null)
+                            0 => kevent(legacy, 0, 0, ref events[0], 64, in zero[0]),
+                            1 => kevent64(modern, 0, 0, ref wide[0], 64, 0, in zero[0]),
+                            _ => kevent64(modern, 0, 0, ref wide[0], 64, Immediate, 0)
                         };
                         Check(n == 0);
                     }
@@ -137,10 +150,10 @@ static unsafe partial class PollerStudy
             }
             // Verify that the immediate wait can actually return a ready event.
             Change64 user = new() { Standard = new Change { Filter = -10, Flags = 0x21, Token = 7 } };
-            Check(kevent64(modern, &user, 1, null, 0, 0, null) == 0);
+            Check(kevent64(modern, in user, 1, 0, 0, 0, 0) == 0);
             user.Standard.Flags = 0;
             user.Standard.FilterFlags = 0x01000000;
-            Check(kevent64(modern, &user, 1, wide, 64, Immediate, null) == 1);
+            Check(kevent64(modern, in user, 1, ref wide[0], 64, Immediate, 0) == 1);
             Check(wide[0].Standard.Filter == -10 && wide[0].Standard.Token == 7 && (wide[0].Standard.Flags & 0x4000) == 0);
         }
         finally
@@ -157,9 +170,9 @@ static unsafe partial class PollerStudy
     {
         const int Count = 64;
         using var pairs = new Pairs(Count);
-        Change* changes = stackalloc Change[Count];
-        Change* events = stackalloc Change[Count];
-        long* zero = stackalloc long[2] { 0, 0 };
+        Span<Change> changes = stackalloc Change[Count];
+        Span<Change> events = stackalloc Change[Count];
+        Span<long> zero = stackalloc long[2] { 0, 0 };
         long[][] ticks = [new long[Samples], new long[Samples]];
         for (int i = 0; i < Count; i++)
         {
@@ -185,9 +198,10 @@ static unsafe partial class PollerStudy
                     long start = GetTimestamp();
                     if (method == 0)
                         for (int k = 0; k < Count; k++)
-                            Check(kevent(queue, changes + k, 1, null, 0, null) == 0);
-                    int n = Native.Check(kevent(queue, method == 0 ? null : changes,
-                        method == 0 ? 0 : Count, events, Count, zero));
+                            Check(kevent(queue, in changes[k], 1, 0, 0, 0) == 0);
+                    int n = Native.Check(method == 0
+                        ? kevent(queue, 0, 0, ref events[0], Count, in zero[0])
+                        : kevent(queue, in changes[0], Count, ref events[0], Count, in zero[0]));
                     if (i >= 0) ticks[method][i] = GetTimestamp() - start;
                     Check(n == Count);
                     ulong seen = 0;

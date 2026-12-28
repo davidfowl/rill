@@ -5,7 +5,7 @@ namespace Rill;
 
 // Only the IPv4 stream subset. All accepted descriptors are nonblocking.
 // SOCKET is pointer-sized on Windows, while POSIX file descriptors are int.
-internal static unsafe class Native
+internal static class Native
 {
     internal static readonly bool Win = OperatingSystem.IsWindows();
     internal static readonly bool Mac = OperatingSystem.IsMacOS();
@@ -27,6 +27,8 @@ internal static unsafe class Native
     const int LinuxCloseOnExec = 0x80000;
     const int LinuxFlags = 0x800 | LinuxCloseOnExec; // SOCK_NONBLOCK | SOCK_CLOEXEC
 
+    static readonly int AddressBytes = Marshal.SizeOf<Address>();
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct Address
     {
@@ -36,7 +38,7 @@ internal static unsafe class Native
         public Address(int port, bool any = false)
         {
             // Darwin packs sin_len and sin_family into the first two bytes.
-            Family = Mac ? (ushort)((AddressFamilyInet << 8) | sizeof(Address)) : AddressFamilyInet;
+            Family = Mac ? (ushort)((AddressFamilyInet << 8) | AddressBytes) : AddressFamilyInet;
             Port = BinaryPrimitives.ReverseEndianness(checked((ushort)port));
             Ip = any ? 0u : 0x0100007fu;
         }
@@ -51,12 +53,12 @@ internal static unsafe class Native
         {
             const int WsaDataBufferBytes = 512; // Space for the native WSADATA structure.
             const ushort WinsockVersion22 = 0x0202;
-            byte* data = stackalloc byte[WsaDataBufferBytes];
-            int error = WSAStartup(WinsockVersion22, data);
+            Span<byte> data = stackalloc byte[WsaDataBufferBytes];
+            int error = WSAStartup(WinsockVersion22, ref data[0]);
             if (error != 0) throw new Win32Exception(error);
         }
     }
-    [DllImport(Lib)] static extern int WSAStartup(ushort version, byte* data);
+    [DllImport(Lib)] static extern int WSAStartup(ushort version, ref byte data);
     [DllImport(Lib, SetLastError = true)] static extern nint socket(int af, int type, int protocol);
     [DllImport(Lib, SetLastError = true)] static extern int bind(nint s, ref Address address, int size);
     [DllImport(Lib, SetLastError = true)] static extern int listen(nint s, int backlog);
@@ -68,7 +70,10 @@ internal static unsafe class Native
     [DllImport(Lib, SetLastError = true)] static extern int poll(ref PollFd fd, nuint count, int timeout);
     [DllImport(Lib, SetLastError = true)] static extern int getsockopt(int s, int level, int key, out int value, ref int len);
     [DllImport(Lib, SetLastError = true)] static extern int getsockname(nint s, ref Address address, ref int len);
-    [DllImport(Lib, SetLastError = true)] static extern int setsockopt(nint s, int level, int key, void* value, int len);
+    [DllImport(Lib, SetLastError = true)] static extern int setsockopt(nint s, int level, int key, in int value, int len);
+    [StructLayout(LayoutKind.Sequential)]
+    struct Timeval { public long Seconds, Microseconds; }
+    [DllImport(Lib, SetLastError = true)] static extern int setsockopt(nint s, int level, int key, in Timeval value, int len);
     [DllImport(Lib, SetLastError = true)] static extern int ioctlsocket(nint s, uint code, ref uint mode);
     [DllImport(Lib, SetLastError = true)] static extern int ioctl(int s, nuint code, ref uint mode);
     [DllImport(Lib, SetLastError = true)] static extern int fcntl(int s, int cmd, int arg);
@@ -77,8 +82,8 @@ internal static unsafe class Native
     static extern int DarwinFcntl(int s, int cmd, nint a, nint b, nint c, nint d, nint e, nint f, int arg);
     [DllImport(Lib, EntryPoint = "ioctl", SetLastError = true)]
     static extern int DarwinIoctl(int s, nuint cmd, nint a, nint b, nint c, nint d, nint e, nint f, ref uint mode);
-    [DllImport(Lib, SetLastError = true)] static extern int recv(nint s, byte* p, nuint len, int flags);
-    [DllImport(Lib, SetLastError = true)] static extern int send(nint s, byte* p, nuint len, int flags);
+    [DllImport(Lib, SetLastError = true)] static extern int recv(nint s, ref byte p, nuint len, int flags);
+    [DllImport(Lib, SetLastError = true)] static extern int send(nint s, in byte p, nuint len, int flags);
     [DllImport(Lib, SetLastError = true)] internal static extern int shutdown(nint fd, int how);
     [DllImport(Lib)] static extern int closesocket(nint s);
     [DllImport(Lib)] static extern int close(int s);
@@ -96,7 +101,7 @@ internal static unsafe class Native
     static nint Handle(nint value) => Win ? value : (nint)(int)value;
     internal static bool Again(int code) => code == (Win ? WsaWouldBlock : Mac ? MacAgain : LinuxAgain);
     internal static void Option(nint fd, int level, int key, int value) =>
-        Check(setsockopt(fd, level, key, &value, sizeof(int)));
+        Check(setsockopt(fd, level, key, in value, sizeof(int)));
 
     static void Configure(nint fd, bool async)
     {
@@ -122,9 +127,9 @@ internal static unsafe class Native
             if (OperatingSystem.IsLinux()) Option(fd, Tcp, TcpNoDelay, 1);
             else Configure(fd, true);
             if (!Win) Option(fd, Mac ? BsdSocketLevel : LinuxSocketLevel, Mac ? 4 : 2, 1); // SO_REUSEADDR
-            Check(bind(fd, ref addr, sizeof(Address)));
+            Check(bind(fd, ref addr, AddressBytes));
             Check(listen(fd, ListenBacklog));
-            int len = sizeof(Address);
+            int len = AddressBytes;
             Check(getsockname(fd, ref addr, ref len));
             actual = BinaryPrimitives.ReverseEndianness(addr.Port);
             return fd;
@@ -185,13 +190,13 @@ internal static unsafe class Native
             }
             else
             {
-                long* tv = stackalloc long[2] { PeerTimeoutSeconds, 0 };
+                var tv = new Timeval { Seconds = PeerTimeoutSeconds };
                 int level = Mac ? BsdSocketLevel : LinuxSocketLevel;
-                Check(setsockopt(fd, level, Mac ? 0x1005 : 21, tv, 2 * sizeof(long))); // SO_SNDTIMEO
-                Check(setsockopt(fd, level, Mac ? 0x1006 : 20, tv, 2 * sizeof(long))); // SO_RCVTIMEO
+                Check(setsockopt(fd, level, Mac ? 0x1005 : 21, in tv, 2 * sizeof(long))); // SO_SNDTIMEO
+                Check(setsockopt(fd, level, Mac ? 0x1006 : 20, in tv, 2 * sizeof(long))); // SO_RCVTIMEO
             }
             long deadline = Environment.TickCount64 + PeerTimeoutMs;
-            if (connect(fd, ref addr, sizeof(Address)) < 0)
+            if (connect(fd, ref addr, AddressBytes) < 0)
             {
                 int code = Error;
                 if (Win || code != PosixInterrupted) throw new Win32Exception(code);
@@ -223,34 +228,33 @@ internal static unsafe class Native
             return;
         }
     }
+    // Synchronous calls borrow the first byte for the duration of P/Invoke.
+    // GetReference also accepts an empty span. Its length is then zero and
+    // the native call must not dereference the address.
     internal static int Read(nint fd, Span<byte> bytes, int flags = 0)
     {
-        fixed (byte* p = bytes)
-        {
 #if RILL_TIMING
-            var stamp = CallTiming.Begin();
+        var stamp = CallTiming.Begin();
 #endif
-            int n;
-            do { n = recv(fd, p, (nuint)bytes.Length, flags); } while (n < 0 && Error == PosixInterrupted);
+        int n;
+        do { n = recv(fd, ref MemoryMarshal.GetReference(bytes), (nuint)bytes.Length, flags); }
+        while (n < 0 && Error == PosixInterrupted);
 #if RILL_TIMING
-            CallTiming.End(stamp, CallTiming.Kind.Receive);
+        CallTiming.End(stamp, CallTiming.Kind.Receive);
 #endif
-            return n;
-        }
+        return n;
     }
     internal static int Write(nint fd, ReadOnlySpan<byte> bytes)
     {
-        fixed (byte* p = bytes)
-        {
 #if RILL_TIMING
-            var stamp = CallTiming.Begin();
+        var stamp = CallTiming.Begin();
 #endif
-            int n;
-            do { n = send(fd, p, (nuint)bytes.Length, Win || Mac ? 0 : LinuxNoSignal); } while (n < 0 && Error == PosixInterrupted);
+        int n;
+        do { n = send(fd, in MemoryMarshal.GetReference(bytes), (nuint)bytes.Length, Win || Mac ? 0 : LinuxNoSignal); }
+        while (n < 0 && Error == PosixInterrupted);
 #if RILL_TIMING
-            CallTiming.End(stamp, CallTiming.Kind.Send);
+        CallTiming.End(stamp, CallTiming.Kind.Send);
 #endif
-            return n;
-        }
+        return n;
     }
 }

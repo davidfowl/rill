@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Rill;
 
-static unsafe partial class PollerStudy
+static partial class PollerStudy
 {
     // Scheduler signal only. The port has no socket I/O in flight. A data
     // transport needs distinct completion keys and stable operation lifetimes.

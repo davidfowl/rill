@@ -36,13 +36,13 @@ sealed class MatchedSession(IDuplexPipe transport) : ISession, IDisposable
     }
 
     [DllImport("rill_wire", EntryPoint = "wire_step", ExactSpelling = true)]
-    static extern unsafe void Step(ref WireState s, uint work, byte* input, uint length, byte* output, byte* data);
+    static extern void Step(ref WireState s, uint work, in byte input, uint length, ref byte output, in byte data);
 
-    public unsafe Reply Receive(ReadOnlySpan<byte> input)
+    public Reply Receive(ReadOnlySpan<byte> input)
     {
         const uint Invalid = 1, FileReply = 2, Reset = 4, Close = 8;
-        fixed (byte* src = input, dst = output, data = fixture)
-            Step(ref state, kind, src, (uint)input.Length, dst, data);
+        Step(ref state, kind, in MemoryMarshal.GetReference(input), (uint)input.Length,
+            ref output[0], in MemoryMarshal.GetReference(fixture.AsSpan()));
         if ((state.Flags & Invalid) != 0) return Reply.Abort;
         if (state.Consumed == 0) return Reply.More;
         if ((state.Flags & Reset) != 0 && timeout != 0)

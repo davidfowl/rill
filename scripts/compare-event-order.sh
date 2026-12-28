@@ -5,7 +5,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 app=$root/benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
-out=$root/artifacts/event-order
+# The span study reuses the same placement and application controls but
+# compares two source revisions. Neither changes poll order.
+study=${1:-event-order}
+case $study in
+  event-order) builds=(forward reverse) ;;
+  span-interop) builds=(pointer span) ;;
+  *) exit 2 ;;
+esac
+out=$root/artifacts/$study
 if [[ -e $out ]]; then out=$(mktemp -d "$out.XXXXXXXX"); fi
 mkdir -p "$out"
 echo "Data in $out"
@@ -21,10 +29,12 @@ unset RILL_WS_REPLICA_CPUS RILL_WS_READ_PROBES RILL_WS_GC RILL_WS_DRIVER RILL_WS
 unset RILL_WS_TCPINFO RILL_LEAF_US RILL_GROUP_SLOTS RILL_WS_VERIFIER_CPUS RILL_WS_LANES
 unset RILL_SERVER_CPUS RILL_WS_WORKER_CPUS RILL_NET_CPUS RILL_WS_SENDER_CPUS DOTNET_PROCESSOR_COUNT
 export RILL_GC=server RILL_GC_REPORT=1 RILL_AOT_FINISH_BATCH=1 RILL_WS_IDLE_MS=3000 RILL_WS_PACED_WARMUP=1
-for build in forward reverse; do
+for build in "${builds[@]}"; do
   dir=$out/$build
   mkdir "$dir"
-  git archive HEAD Directory.Build.props global.json src samples benchmarks/Rill.Benchmarks \
+  rev=HEAD
+  if [[ $build == pointer ]]; then rev=2f97073cd6f8190096075e3c3e3565e3fc821874; fi
+  git archive "$rev" Directory.Build.props global.json src samples benchmarks/Rill.Benchmarks \
     benchmarks/peers/RillAot tests/Rill.Tests | tar -x -C "$dir"
   (
     cd "$dir"
@@ -36,9 +46,21 @@ for build in forward reverse; do
     fi
     dotnet build tests/Rill.Tests -c Release -m:1 -p:UseSharedCompilation=false
     dotnet tests/Rill.Tests/bin/Release/net11.0/Rill.Tests.dll
+    if [[ $study == span-interop ]]; then
+      DOTNET_gcServer=1 RILL_API=inline-timed dotnet benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll \
+        allocations 1 > "$out/$build.alloc"
+    fi
     dotnet publish benchmarks/peers/RillAot -c Release -r "$rid" -m:1 -p:CppCompilerAndLinker=gcc \
       -p:UseSharedCompilation=false -p:OptimizationPreference=Speed -p:DefineConstants=RILL_REUSE_OUTPUT \
       --artifacts-path "$dir/aot" -o artifacts/peers/aot-speed
+    if [[ $study == span-interop ]]; then
+      exe=artifacts/peers/aot-speed/RillAot
+      nm -S "$exe.dbg" | awk '$3=="t" && $4~/^Rill_Rill_(Native__(send|recv|Write|Read)|Poller_Epoll__Wait(Native)?)$/ {print $1,$2,$4}' > "$out/$build.sizes"
+      while read -r addr size name; do
+        echo "$name"
+        objdump -d --no-show-raw-insn --start-address="0x$addr" --stop-address="$((16#$addr+16#$size))" "$exe" | sed -n '/^[ ]*[a-f0-9]*:/p'
+      done < "$out/$build.sizes" > "$out/$build.asm"
+    fi
     cp "$wire" "$root"/artifacts/peers/{http,redis}.bin artifacts/peers/
     RILL_TIMERS=HierarchicalWheel node "$root/tests/matched.mjs" --poll-trial --placed
   )
@@ -53,7 +75,13 @@ done
   dotnet --version
   dotnet --list-runtimes | awk '/^Microsoft.NETCore.App / {print $1,$2}'
   sha256sum "${app#$root/}" "${app%/*}/Rill.dll" scripts/compare-event-order.sh | sed "s@$root/@@"
-  (cd "$out" && sha256sum {forward,reverse}/{src/Rill/Scheduler.cs,artifacts/peers/librill_wire.so,artifacts/peers/aot-speed/RillAot})
+  for build in "${builds[@]}"; do
+    (cd "$out" && sha256sum "$build"/{src/Rill/Scheduler.cs,artifacts/peers/librill_wire.so,artifacts/peers/aot-speed/RillAot})
+    if [[ $study == span-interop ]]; then
+      (cd "$out" && sha256sum "$build"/src/Rill/{Native,Poller,RingMemory}.cs && stat -c '%n %s' "$build"/artifacts/peers/aot-speed/RillAot)
+    fi
+  done
+  if [[ $study == span-interop ]]; then echo 'pointer=2f97073cd6f8190096075e3c3e3565e3fc821874'; fi
 } > "$out/manifest.txt"
 for task in pressure network; do echo "profile,mode,primer,$(dotnet "$app" "$task" header)" > "$out/$task.csv"; done
 echo 'profile,mode,run,side,server_cpu,start_tasks,end_tasks,common_tasks,cpu_ns,delay_ns,slices,busiest_ns,busiest_delay_ns' > "$out/tasks.csv"
@@ -113,7 +141,6 @@ trial() {
   sed "s/^/$profile,$mode,$primer,/" "$log.row" >> "$out/$task.csv"
 }
 modes=(rolling split http three tail shared redis two)
-builds=(forward reverse)
 for run in 1 2 3 4; do
   for i in {0..7}; do
     j=$(((i+3*run-3)%8))

@@ -29,11 +29,11 @@ public sealed class SharedPayload : IDisposable
     [DllImport("libc", SetLastError = true)]
     static extern int memfd_create(string name, uint flags);
     [DllImport("libc", SetLastError = true)]
-    static extern unsafe nint write(SafeFileHandle fd, byte* data, nuint length);
+    static extern nint write(SafeFileHandle fd, in byte data, nuint length);
     [DllImport("libc", SetLastError = true)]
     static extern nint sendfile(int socket, SafeFileHandle source, ref long offset, nuint count);
 
-    static unsafe SafeFileHandle? CreateFile(ReadOnlySpan<byte> data)
+    static SafeFileHandle? CreateFile(ReadOnlySpan<byte> data)
     {
         int fd;
         try { fd = memfd_create("rill-payload", 1); } // MFD_CLOEXEC
@@ -46,16 +46,12 @@ public sealed class SharedPayload : IDisposable
         var handle = new SafeFileHandle(fd, ownsHandle: true);
         try
         {
-            fixed (byte* start = data)
+            while (!data.IsEmpty)
             {
-                int index = 0;
-                while (index < data.Length)
-                {
-                    int n = (int)write(handle, start + index, (nuint)(data.Length - index));
-                    if (n < 0 && Native.Error == 4) continue;
-                    if (Native.Check(n) == 0) throw new IOException("Short payload write");
-                    index += n;
-                }
+                int n = (int)write(handle, in data[0], (nuint)data.Length);
+                if (n < 0 && Native.Error == Native.PosixInterrupted) continue;
+                if (Native.Check(n) == 0) throw new IOException("Short payload write");
+                data = data[n..];
             }
             return handle;
         }

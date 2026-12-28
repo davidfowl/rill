@@ -57,17 +57,16 @@ internal readonly struct MatchedProtocol : IProtocol<MatchedState>
     // Linux diagnostic on hosts with 4 KiB pages. Vary the page offset
     // without changing the wire bytes or the send path.
     const int PageMask = 4096 - 1;
-    static unsafe byte[] AtPageOffset(int size, int target)
+    static byte[] AtPageOffset(int size, int target)
     {
         if ((uint)target > PageMask) throw new ArgumentOutOfRangeException(nameof(target));
         byte[] pinned = GC.AllocateUninitializedArray<byte>(size + PageMask, pinned: true);
-        fixed (byte* p = pinned)
-            fileStart = (target - (int)((nuint)p & PageMask)) & PageMask;
+        fileStart = (target - HttpResponseBuffer.Offset(pinned, PageMask)) & PageMask;
         return pinned;
     }
 
     // Preserve the two-allocation layout of the earlier offset experiment.
-    static unsafe void Layout(int size)
+    static void Layout(int size)
     {
         if (Environment.GetEnvironmentVariable("RILL_HTTP_OFFSET") is { } text)
         {
@@ -75,15 +74,14 @@ internal readonly struct MatchedProtocol : IProtocol<MatchedState>
             fixture.AsSpan().CopyTo(pinned.AsSpan(fileStart));
             fixture = pinned;
         }
-        fixed (byte* p = fixture)
-            Console.Error.WriteLine($"OFFSET,{(nuint)(p + fileStart) & PageMask}");
+        Console.Error.WriteLine($"OFFSET,{(HttpResponseBuffer.Offset(fixture, PageMask) + fileStart) & PageMask}");
     }
 #endif
     static byte[] fixture = [];
     static readonly TimeSpan Idle = TimeSpan.FromMilliseconds(int.Parse(Environment.GetEnvironmentVariable("RILL_IDLE_MS") ?? "0"));
 
     [DllImport("rill_wire", EntryPoint = "wire_step", ExactSpelling = true)]
-    static extern unsafe void Step(ref WireState state, uint work, byte* input, uint length, byte* output, byte* data);
+    static extern void Step(ref WireState state, uint work, in byte input, uint length, ref byte output, in byte data);
 
     internal static Server<MatchedProtocol, MatchedState> Start(string name, Options options)
     {
@@ -133,7 +131,7 @@ internal readonly struct MatchedProtocol : IProtocol<MatchedState>
         state = new() { Output = new byte[work == 1 ? RedisOutputBytes : SmallOutputBytes] };
 
 #endif
-    public static unsafe void OnRead(ref ConnectionContext c, ref MatchedState state, ReadOnlySpan<byte> input)
+    public static void OnRead(ref ConnectionContext c, ref MatchedState state, ReadOnlySpan<byte> input)
     {
 #if RILL_REUSE_OUTPUT
         if (state.Output == null)
@@ -143,8 +141,8 @@ internal readonly struct MatchedProtocol : IProtocol<MatchedState>
         }
 #endif
         ref var s = ref state.Wire;
-        fixed (byte* src = input, dst = state.Output, data = fixture.AsSpan(fileStart))
-            Step(ref s, work, src, (uint)input.Length, dst, data);
+        Step(ref s, work, in MemoryMarshal.GetReference(input), (uint)input.Length,
+            ref state.Output![0], in MemoryMarshal.GetReference(fixture.AsSpan(fileStart)));
         if ((s.Flags & Invalid) != 0) { c.Abort(); return; }
         if (s.Consumed == 0) return;
         c.Consume((int)s.Consumed);
