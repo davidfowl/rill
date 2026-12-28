@@ -1,6 +1,9 @@
 name: Matched transport comparison
 
 on:
+  push:
+    branches: [perf/ws-client-reserve]
+    paths: [scripts/compare-context.sh]
   workflow_dispatch:
     inputs:
       runner:
@@ -13,7 +16,7 @@ on:
         default: openssl
       layout:
         type: choice
-        options: [paired, shared, isolated, refresh, turn, write, dequeue, readwait, waitbatch]
+        options: [paired, shared, isolated, refresh, turn, write, dequeue, readwait, waitbatch, context]
         default: paired
 
 permissions:
@@ -21,11 +24,15 @@ permissions:
 
 jobs:
   matched:
-    runs-on: ${{ inputs.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
-      LAYOUT: ${{ inputs.layout }}
-      MATCH_HANDSHAKE: ${{ inputs.handshake }}
+      LAYOUT: context
+      MATCH_HANDSHAKE: nettle
     steps:
       - uses: actions/checkout@v4
         with:
@@ -59,7 +66,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: receive
+          name: receive-${{ matrix.runner }}
           path: |
             artifacts/receive/*
             artifacts/write-range/*

@@ -28,7 +28,9 @@ function report(files) {
   const dequeue = manifest.includes('study=dequeue')
   const readwait = manifest.includes('study=readwait')
   const waitbatch = manifest.includes('study=waitbatch')
-  const paired = refresh || turn || write || dequeue || readwait || waitbatch
+  const context = manifest.includes('study=context')
+  const offer = context ? 315000 : 300000
+  const paired = refresh || turn || write || dequeue || readwait || waitbatch || context
   const currentOrArchived = manifest.includes('version=working') || (paired && manifest.includes('version=archived'))
   check(!optimized || (shared || paired) && currentOrArchived, 'optimized configuration')
   if (paired) check(optimized && !shared && rounds===4 && warm===2, 'paired comparison')
@@ -76,10 +78,10 @@ function report(files) {
       if (ws) {
         check(t.clients===4096 && t.senders===workers && t.expired===4 && t.idle_ms===3000 &&
               t.least>0 && ops>=4092*t.least && ops<=4092*t.most && t.rss_after_MiB>0, id+' sessions')
-        check(t.ordering===(shared?'shuffle':'paired') && t.window===16 && t.refill===1 &&
+        check(t.ordering===(shared?'shuffle':'paired') && t.window===16 && t.refill===(context&&t.rate?16:1) &&
               t.masks==='buffer' && t.completions==='fifo' && t.read_probes===0, id+' generator')
         if (t.rate===0) check(t.pacing==='unpaced',id+' saturation')
-        else check(t.rate===300000 && t.pacing==='fixed' && t.updates===1200000 &&
+        else check(t.rate===offer && t.pacing===(context?'pooled-batch':'fixed') && t.updates===4*offer &&
               t.verified_by_end>0 && t.dispatch_by_end<=ops && t.verified_by_end<=t.dispatch_by_end &&
               t.dispatch_by_end-t.verified_by_end<=workers*t.window && t.scheduled_p99_us>=Math.max(t.p99_us,t.dispatch_p99_us) &&
               t.scheduled_miss_500us>=t.dispatch_miss_500us && t.scheduled_miss_500us<=ops, id+' fixed arrivals')
@@ -104,6 +106,7 @@ function report(files) {
   if (dequeue) out.push('Rill before looks up the connection to dequeue it, then looks it up again to run the turn. The candidate reuses one lookup for both operations when stealing is disabled. Both use the same intrusive FIFO.','')
   if (readwait) out.push('The candidate skips publication when an owner has an unchanged read watch and no outstanding timer hint. Both builds use the same single lookup to dequeue a connection.','')
   if (waitbatch) out.push('Only the initialization of the Linux epoll event buffer changes. The candidate decodes the records written by the kernel without first clearing the full buffer.','')
+  if (context) out.push('The candidate requests inline consumption, output range checks and common deadline conversions. Only IProtocol.cs differs between Rill builds. The scheduled test uses pooled groups of 16 with a paced primer. The saturation test refills one slot at a time.','')
   if (turn) out.push('Rill before uses the previous scheduler in the same source tree. Both versions enable FinishReadyBatch. The candidate keeps a new batch in the poll buffer when the run queue is empty.','')
   if (refresh) out.push('Rill before uses the previous relative deadline conversion in the same source tree. The HTTP and Redis runs provide controls without per-request idle resets.','')
   const row = (...cells)=>out.push('| '+cells.join(' | ')+' |')
@@ -134,12 +137,12 @@ function report(files) {
       http?'Passes require over 80 Gbit/s of verified body bytes with ordinary writes.':'Passes require over 4M verified GETs/s. CPU is per GET. Latency covers the whole pipeline.',
       '','Progress is the ratio of the slowest to fastest active client or session. Active RSS is sampled after the timed replies.','')
   }
-  out.push('## 300K scheduled WebSocket updates/s','',
-    'Throughput counts replies verified before the four-second deadline. CPU and latency include all 1.2 million arrivals, including catch-up after that deadline. The last two percentages count arrivals at least 500 µs late.','')
+  out.push('## '+offer/1000+'K scheduled WebSocket updates/s','',
+    'Throughput counts replies verified before the four-second deadline. CPU and latency include all '+4*offer/1e6+' million arrivals, including catch-up after that deadline. The last two percentages count arrivals at least 500 µs late.','')
   row('Server','Verified in 4 s, k/s','Server µs','Client µs','Send p99 µs','Dispatch delay p99 ms','Scheduled p99 ms','Scheduled range ms','Late at dispatch','Late at verification')
   row('---',...Array(9).fill('---:'))
   for (const id of profiles) {
-    const a=group(pressure,id,t=>t.rate===300000)
+    const a=group(pressure,id,t=>t.rate===offer)
     row(names[id],stat(a,t=>t.verified_by_end/4000),stat(a,'cpu_us_update'),stat(a,'client_us_update'),
         stat(a,'p99_us',0),stat(a,t=>t.dispatch_p99_us/1000,3),stat(a,t=>t.scheduled_p99_us/1000,3),
         stat(a,t=>t.scheduled_p99_us/1000,3,true),stat(a,t=>100*t.dispatch_miss_500us/t.updates)+'%',

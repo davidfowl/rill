@@ -9,7 +9,7 @@ app=$root/$relative
 layout=${LAYOUT:-paired}
 study=$layout
 case $study in
-  refresh|turn|write|dequeue|readwait|waitbatch) layout=paired ;;
+  refresh|turn|write|dequeue|readwait|waitbatch|context) layout=paired ;;
 esac
 case $layout in
   paired)
@@ -22,7 +22,7 @@ case $layout in
     profiles=(candidate tokio cpp libuv netty kestrel)
     order=(0 1 5 2 4 3)
     rounds=3 stride=2 warm=4 policy=other ordering=shuffle ;;
-  *) echo "Expected LAYOUT=paired, shared, isolated, refresh, turn, write, dequeue, readwait or waitbatch" >&2; exit 1 ;;
+  *) echo "Expected LAYOUT=paired, shared, isolated, refresh, turn, write, dequeue, readwait, waitbatch or context" >&2; exit 1 ;;
 esac
 out=$root/artifacts/receive
 if [[ -e $out ]]; then out=$(mktemp -d "$root/artifacts/receive.XXXXXXXX"); fi
@@ -52,6 +52,9 @@ elif [[ $study == readwait ]]; then
 elif [[ $study == waitbatch ]]; then
   base=16bed54c5deaec70d1626ff39d8faa8a59a2bcd7
   version=archived
+elif [[ $study == context ]]; then
+  base=3d91530ce7425f2553b14d31059fb55797866d8a
+  version=archived
 elif [[ -z $version ]]; then
   if [[ $layout == paired ]]; then version=scratch; else version=working; fi
 fi
@@ -65,6 +68,7 @@ case $version in
       dequeue) revision=283c91c0a6b219d2a6bc825befab6a6856549bda ;;
       readwait) revision=d98d7cfddca0d1cbb7ad80662b96e7a2626d034c ;;
       waitbatch) revision=700164da1c9b146360a8a38562c6543e01500ece ;;
+      context) revision=$(git rev-parse HEAD) ;;
       *) exit 1 ;;
     esac ;;
   scratch) revision=3b25bd18c31e10526d4fc0677e27caa284812a1e ;;
@@ -99,7 +103,7 @@ if [[ $layout == paired ]]; then
   if [[ $study != paired ]]; then
     # Both hosts use the same protocol, compiler flags and common wire library.
     case $study in
-      refresh) file=src/Rill/IProtocol.cs ;;
+      refresh|context) file=src/Rill/IProtocol.cs ;;
       turn|dequeue|readwait) file=src/Rill/Scheduler.cs ;;
       waitbatch) file=src/Rill/Poller.cs ;;
       write) file=benchmarks/Rill.Benchmarks/MatchedProtocol.cs ;;
@@ -141,7 +145,7 @@ elif [[ $layout == isolated ]]; then
   client=$a,$b
   export RILL_SERVER_CPUS=$c,$d RILL_WS_SENDER_CPUS=$client
 fi
-unset RILL_WS_READ_PROBES RILL_WS_REPLICA_CPUS RILL_WS_PACED_WARMUP
+unset RILL_WS_READ_PROBES RILL_WS_REPLICA_CPUS RILL_WS_PACED_WARMUP RILL_WS_LANES
 {
   echo "baseline=$base candidate=$revision version=$version harness=$(git rev-parse HEAD) cpus=$cpus layout=$layout rounds=$rounds warm=$warm seconds=4 policy=SCHED_${policy^^}"
   echo "study=$study client=$client server=$RILL_SERVER_CPUS workers=$workers"
@@ -168,6 +172,10 @@ if [[ $study == waitbatch ]]; then
   node scripts/poll-batch-report.mjs "$out"
   cat "$out/wait.md"
 fi
+if [[ $study == context ]]; then
+  bash scripts/compare-context.sh "$stage" "$out" "$rid" "${cpus%%,*}"
+  export RILL_WS_PACED_WARMUP=1
+fi
 for kind in pressure network resident; do
   echo "profile,$(dotnet "$app" "$kind" header)" | tee "$out/$kind.csv"
 done
@@ -192,7 +200,10 @@ for ((r=1;r<=rounds;r++)); do
           rate=0
           if [[ $mode == fixed ]]; then rate=300000; fi
           file=pressure
-          args=(pressure "$engine" 4096 4 "$warm" "$r" "$workers" "$workers" 16 1 buffer "$rate") ;;
+          args=(pressure "$engine" 4096 4 "$warm" "$r" "$workers" "$workers" 16 1 buffer "$rate")
+          if [[ $study == context && $mode == fixed ]]; then
+            args=(pressure "$engine" 4096 4 "$warm" "$r" "$workers" "$workers" 16 16 buffer 315000 pooled-batch)
+          fi ;;
         http|redis)
           file=network
           args=(network "$engine" "$mode" "$workers" 4 "$warm" "$r") ;;
@@ -208,6 +219,7 @@ for ((r=1;r<=rounds;r++)); do
         exit 1
       fi
       if [[ $engine == match-kestrel ]]; then grep -q '^kestrel GC=server ' "$log"; fi
+      if [[ $study == context && $mode == fixed ]]; then grep -qx 'PRIMED,39375' "$log"; fi
       if [[ $engine == match-aot-speed-wheel ]]; then
         grep -q '^RillAot GC=server ' "$log"
         if [[ $build == optimized ]]; then

@@ -38,6 +38,20 @@ static class SharedPayloadTests
         var slot = new Connection(0, 0);
         var c = new ConnectionContext(ref slot, 1, new Timers(), Count);
         var array = new byte[payload.Length];
+        try { c.Consume(0); throw new Exception("Consumed outside OnRead"); }
+        catch (InvalidOperationException) { }
+        slot.End = 32;
+        var reader = new ConnectionContext(ref slot, 1, new Timers(), Count, true);
+        reader.Consume(12);
+        foreach (var size in new[] { -1, 21, int.MaxValue })
+        {
+            try { reader.Consume(size); throw new Exception("Invalid consume accepted"); }
+            catch (ArgumentOutOfRangeException e) when (e.ParamName == "count") { }
+            Require(slot.Start == 12);
+        }
+        reader.Consume(20);
+        Require(slot.Start == slot.End);
+        slot.Start = slot.End = 0;
         try { c.Write(null!, 0, 1); throw new Exception("Null array accepted"); }
         catch (ArgumentNullException) { }
         foreach (var (offset, length) in new[] { (-1, 1), (0, 0), (0, -1), (0, Count + 1),
