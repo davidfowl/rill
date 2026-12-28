@@ -1,0 +1,144 @@
+--- a/src/Rill/Scheduler.cs
++++ b/src/Rill/Scheduler.cs
+@@ -210,7 +210,9 @@
+             // Cap bursts, including zero-delay self-rescheduling, so I/O still progresses.
+             for (int i = 0; i < DueTimersPerPass && !server.stopping; i++)
+             {
++                WorkerMeter.Mark(Region.Other);
+                 var callback = Timers.TakeDue(Stopwatch.GetTimestamp(), out long tag, ref promotions);
++                WorkerMeter.Mark(Region.Timer);
+                 if (tag != 0) { Notify(tag, true); continue; }
+                 if (callback == null) return;
+                 try { callback(); }
+@@ -258,7 +260,9 @@
+                             empty = false;
+                         }
+ #endif
++                        WorkerMeter.Mark(Region.Other);
+                         int n = Poll.Wait(events, empty ? Timers.Timeout(maxWaitUs) : 0);
++                        WorkerMeter.Mark(Region.Poll);
+                         Events += n;
+                         turns = 0;
+                         // Level-triggered readiness persists until the socket is
+@@ -302,7 +306,9 @@
+                     if (status == Outcome.Closed) { server.Drop(id); continue; }
+                     if (c.Start == c.End)
+                     {
++                        WorkerMeter.Mark(Region.Other);
+                         if (spare == null && c.Input is { Length: <= Connection.InitialInputBytes }) { spare = c.Input; c.Input = null; }
++                        WorkerMeter.Mark(Region.Buffer);
+                         c.Release();
+                     }
+                     // Publication must be last: the slot may be serviced and reused immediately.
+--- a/src/Rill/Transport.cs
++++ b/src/Rill/Transport.cs
+@@ -90,7 +90,9 @@
+                 if (!c.Pending.IsEmpty)
+                 {
+                     int size = Math.Min(c.Pending.Length, drain ? DrainSendChunkBytes : budget);
++                    WorkerMeter.Mark(Region.Other);
+                     int n = c.Pending.Send(c.Fd, size);
++                    WorkerMeter.Mark(Region.Send);
+                     if (n < 0 && Native.Again(Native.Error)) { Blocks++; return Outcome.Write; }
+                     if (n <= 0) return Outcome.Closed;
+                     WrittenBytes += n;
+@@ -116,7 +118,9 @@
+                     var input = c.Input.AsSpan(c.Start, available);
+                     int start = c.Start;
+                     var readContext = new ConnectionContext(ref c, id, home.Timers, config.MaxResponseBytes, true);
++                    WorkerMeter.Mark(Region.Other);
+                     TProtocol.OnRead(ref readContext, ref state, input);
++                    WorkerMeter.Mark(Region.Protocol);
+                     if (c.Start != start || c.Closing || c.Paused || c.Yielding)
+                     {
+                         frames--;
+@@ -129,10 +133,14 @@
+                 // Buffered frames, output and budget yields take precedence.
+                 if (exhausted) return Outcome.Read;
+ #endif
++                WorkerMeter.Mark(Region.Other);
+                 Span<byte> tail = c.Tail(config.MaxInputBytes, ref spare);
++                WorkerMeter.Mark(Region.Buffer);
+                 if (tail.IsEmpty) return Outcome.Closed;
+                 if (!drain && tail.Length > budget) tail = tail[..budget];
++                WorkerMeter.Mark(Region.Other);
+                 int read = Native.Read(c.Fd, tail);
++                WorkerMeter.Mark(Region.Receive);
+                 if (read < 0 && Native.Again(Native.Error)) { Blocks++; return Outcome.Read; }
+                 if (read <= 0) return Outcome.Closed;
+ #if RILL_POLL_PAIR
+--- a/src/Rill/Timers.cs
++++ b/src/Rill/Timers.cs
+@@ -163,8 +163,10 @@
+
+     void ScheduleLocked(ref int head, long tag, long due, int timerId)
+     {
+-        lock (gate)
+-        {
++        WorkerMeter.Mark(Region.Protocol);
++        lock (gate)
++        {
++            WorkerMeter.Mark(Region.ScheduleGate);
+             ObjectDisposedException.ThrowIf(stopped, this);
+             long before = earliest;
+             int link = head;
+@@ -336,8 +338,10 @@
+             if (other < earliest || (other == earliest && preferStandalone))
+                 return standalone.TakeDue(now);
+         }
+-        lock (gate)
+-        {
++        WorkerMeter.Mark(Region.Timer);
++        lock (gate)
++        {
++            WorkerMeter.Mark(Region.DueGate);
+             if (earliest == long.MaxValue || earliest > now) return null;
+             if (wheel != null && !Advance(now, ref promotions)) return null;
+             if (count == 0 || HeapNext > now) return null;
+--- a/benchmarks/Rill.Benchmarks/AllocationLab.cs
++++ b/benchmarks/Rill.Benchmarks/AllocationLab.cs
+@@ -89,6 +89,8 @@
+             // Workers never execute the client. Read the allocation
+             // counter before signalling and check its sensitivity in a
+             // separate interval with an intentional allocation per worker.
++            var samples = new WorkerMeter[2];
++            int interval = 0;
+             long Snapshot(int index, bool control = false)
+             {
+ #if RILL_WORKER_SNAPSHOTS
+@@ -98,7 +100,8 @@
+                 server.ScheduleAt(0, () =>
+                 {
+                     if (control) GC.KeepAlive(new byte[4096]);
+-                    Volatile.Write(ref bytes, GC.GetAllocatedBytesForCurrentThread());
++                    samples[index] = WorkerMeter.Snapshot();
++                    Volatile.Write(ref bytes, samples[index].Bytes);
+                 }, index);
+                 if (!SpinWait.SpinUntil(() => Volatile.Read(ref bytes) >= 0, TimeSpan.FromSeconds(10)))
+                     throw new TimeoutException("Allocation snapshot");
+@@ -109,10 +112,13 @@
+             {
+                 int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
+                 long start0 = Snapshot(0), start1 = Snapshot(1);
++                WorkerMeter first = samples[0], second = samples[1];
+                 Drive(iterations);
+                 long worker0 = Snapshot(0) - start0, worker1 = Snapshot(1) - start1;
+-                return (worker0, worker1, GC.CollectionCount(0) - g0, GC.CollectionCount(1) - g1,
+-                    GC.CollectionCount(2) - g2);
++                int gen0 = GC.CollectionCount(0) - g0, gen1 = GC.CollectionCount(1) - g1, gen2 = GC.CollectionCount(2) - g2;
++                samples[0].Report(work, run, interval, iterations, 0, first, worker0);
++                samples[1].Report(work, run, interval++, iterations, 1, second, worker1);
++                return (worker0, worker1, gen0, gen1, gen2);
+             }
+
+             Drive(rounds / 4);
+--- a/benchmarks/Rill.Benchmarks/Program.cs
++++ b/benchmarks/Rill.Benchmarks/Program.cs
+@@ -10,6 +10,7 @@
+ if (args is ["echo-cost", var echoWork, var echoRun]) { EchoLoad.Run(echoWork, int.Parse(echoRun)); return; }
+ if (args is ["echo-lifetime", var lifeWork]) { EchoLoad.Run(lifeWork, 1, lifetime: true); return; }
+ if (args is ["poller-study"]) { PollerStudy.Run(); return; }
++if (args is ["timer-handoff"]) { TimerHandoff.Run(); return; }
+ if (args is ["allocations", "header"]) { Console.WriteLine(AllocationLab.Header); return; }
+ if (args is ["allocations", var allocRun]) { AllocationLab.Run(int.Parse(allocRun)); return; }
+ if (args is ["resident", "header"]) { Console.WriteLine(ResidentMemory.Header); return; }

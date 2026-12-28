@@ -1,9 +1,6 @@
 name: TCP process placement
 
 on:
-  push:
-    branches: [perf/process-placement]
-    paths: [.github/workflows/process-placement.yml, scripts/compare-processes.sh]
   workflow_dispatch:
 
 permissions:
@@ -44,6 +41,8 @@ jobs:
           RILL_AOT_FINISH_BATCH=1 RILL_TIMERS=HierarchicalWheel node tests/matched.mjs --shared --aot-speed
       - name: Compare three single-process controls and six four-process deployments
         run: bash scripts/compare-processes.sh
+      - name: Reconcile every sender and render comparison
+        run: node scripts/process-report.mjs artifacts/process-placement
       - name: Preserve process and sender counters
         if: always()
         run: |
@@ -62,4 +61,5 @@ jobs:
           path: |
             artifacts/process-placement/*.txt
             artifacts/process-placement/*.csv
+            artifacts/process-placement/*.md
           if-no-files-found: warn

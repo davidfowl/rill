@@ -1,0 +1,48 @@
+name: Timed worker allocation stages
+
+on:
+  push:
+    branches: [perf/process-placement]
+    paths: [.github/workflows/worker-stages.yml, scripts/compare-worker-stages.sh, 'benchmarks/peers/WorkerAllocations/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, ubuntu-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: Compare worker counters and isolate timer contention
+        run: bash scripts/compare-worker-stages.sh
+      - name: Preserve observations
+        if: always()
+        run: |
+          cd artifacts/worker-stages
+          for file in manifest.txt handoff.csv allocations.csv intervals.csv regions.csv; do
+            if [[ -s $file ]]; then
+              echo "BEGIN $file"
+              cat "$file"
+              echo "END $file"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: worker-stages-${{ matrix.runner }}
+          path: |
+            artifacts/worker-stages/*.txt
+            artifacts/worker-stages/*.csv
+            artifacts/worker-stages/*/*.log
+          if-no-files-found: warn

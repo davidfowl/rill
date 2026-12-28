@@ -1,0 +1,11 @@
+--- a/src/Rill/Timers.cs
++++ b/src/Rill/Timers.cs
+@@ -40,7 +40,7 @@
+     Entry[] slots = [];
+     Action?[] callbacks = [];
+     int[] heap = [];
+-    readonly object gate = new();
++    readonly System.Threading.Lock gate = new();
+     int count, free = -1;
+     long sequence;
+     long earliest = long.MaxValue;
