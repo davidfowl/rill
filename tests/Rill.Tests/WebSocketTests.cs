@@ -142,6 +142,81 @@ static class WebSocketTests
         state.Close();
     }
 
+    static void CompressionLimit()
+    {
+        // Both compressed frames are small. Only the decoded count distinguishes them.
+        byte[] payload = new byte[WebSocketFrame.MaxMessage + 1];
+        foreach (int size in new[] { payload.Length - 1, payload.Length })
+        {
+            var state = Negotiate("permessage-deflate", true);
+            var wire = Frame(0xc2, Compressed(payload.AsSpan(0, size)));
+            bool rejected = false;
+            int start = 0;
+            while (start < wire.Length)
+            {
+                var reply = state.Parse(wire.AsSpan(start));
+                Check(reply.Consumed > 0, "compressed input progress");
+                start += reply.Consumed;
+                if (reply.Close)
+                {
+                    Close(reply, 1009);
+                    rejected = true;
+                    break;
+                }
+                bool final = (reply.Output.Span[0] & 128) != 0;
+                Check(final == (start == wire.Length), "compressed message boundary");
+                state.Written();
+            }
+            Check(rejected == (size > WebSocketFrame.MaxMessage), "decoded size limit");
+            state.Close();
+        }
+    }
+
+    static void SlowReader()
+    {
+        using var server = new Server<WebSocketProtocol, RealtimeState>(new() { Workers = 1, MaxResponseBytes = 16384 });
+        using var slow = new Peer(server.Port);
+        slow.Send(Encoding.ASCII.GetBytes(Head));
+        slow.Expect("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"u8);
+        slow.Expect("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"u8);
+        byte[] data = new byte[WebSocketFrame.MaxMessage];
+        new Random(652).NextBytes(data);
+        var frame = Frame(0x82, data);
+        // The sender can block too. Withhold reads while another session uses
+        // the same worker, then check every byte after the pending write drains.
+        var sending = Task.Run(() => slow.Send(frame));
+        Check(SpinWait.SpinUntil(() => server.Stats.WrittenBytes >= 65536, 5000), "echo did not start");
+        using var other = new Peer(server.Port);
+        other.Upgrade();
+        for (int i = 0; i < 100; i++)
+        {
+            other.Update(i);
+            other.Verify();
+        }
+        Check(server.Stats.WrittenBytes < data.Length, "expected outstanding echo");
+        Span<byte> header = stackalloc byte[2];
+        int offset = 0;
+        while (offset < data.Length)
+        {
+            slow.Read(header);
+            bool final = (header[0] & 128) != 0;
+            Check((header[0] & 127) == (offset == 0 ? 2 : 0) && header[1] <= 126, "echo opcode or mask");
+            int length = header[1];
+            if (length == 126)
+            {
+                slow.Read(header);
+                length = ReadUInt16BigEndian(header);
+            }
+            Check(length > 0 && length <= 16380 && final == (offset + length == data.Length), "echo range");
+            slow.Expect(data.AsSpan(offset, length));
+            offset += length;
+        }
+        sending.GetAwaiter().GetResult();
+        slow.Goodbye();
+        other.Goodbye();
+        Check(server.Stats.Faults == 0 && server.Failure == null, "slow reader fault");
+    }
+
     static void Counter()
     {
         using var server = new Server<WebSocketProtocol, RealtimeState>(new() { Workers = 1, MaxInputBytes = 512 });
@@ -203,7 +278,9 @@ static class WebSocketTests
         Close(Open("/state").Parse(Frame(0x81, "hello"u8)), 1003);
         Fragments();
         Compression();
+        CompressionLimit();
+        SlowReader();
         Counter();
-        Console.WriteLine("WebSocket streaming, UTF-8, close codes and all counter split points passed");
+        Console.WriteLine("WebSocket streaming, backpressure, decoded limits, UTF-8, close codes and all counter split points passed");
     }
 }

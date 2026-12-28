@@ -46,7 +46,9 @@ The common counter path recognizes the complete 22-byte masked frame, XORs the t
 
 The [hosted Autobahn run](https://github.com/davidfowl/rill/actions/runs/52193595342/job/161398792458) exercised `/echo` with all 517 cases enabled. [Per-case results](../benchmarks/results/websocket/cases.csv) record **514 passes, three informational cases and zero failures**. Cases 7.1.6, 7.13.1 and 7.13.2 are informational. All 216 compression cases in groups 12 and 13 passed. The checker examines both message behavior and closing behavior.
 
-[Parser and integration tests](../tests/Rill.Tests/WebSocketTests.cs) also exercise partial headers, mask offsets, split Unicode, malformed frames, fragmented counters, control frames and compression. [Independent Node clients](../tests/interop.mjs) check messages including a binary echo larger than 1 MiB. Routine CI runs the sample tests on Linux, Windows and macOS. The full [Autobahn and performance workflow](../.github/workflows/websockets.yml) runs on demand on Linux.
+[Parser and integration tests](../tests/Rill.Tests/WebSocketTests.cs) also exercise partial headers, mask offsets, split Unicode, malformed frames, fragmented counters and control frames. One test withholds reads during a 16 MiB echo, checks 100 updates on a second connection on the same worker, then verifies the entire echo. Another checks compressed messages that expand to exactly 16 MiB and one byte over the limit.
+
+[Independent Node clients](../tests/interop.mjs) check messages including a binary echo larger than 1 MiB. Routine CI runs the sample tests on Linux, Windows and macOS. The full [Autobahn and performance workflow](../.github/workflows/websockets.yml) runs on demand on Linux.
 
 ```sh
 dotnet build Rill.slnx -c Release
