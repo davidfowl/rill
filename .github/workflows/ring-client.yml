@@ -1,9 +1,6 @@
 name: Linux WebSocket driver
 
 on:
-  push:
-    branches: [perf/ws-ring-client]
-    paths: [.github/workflows/ring-client.yml]
   workflow_dispatch:
 
 permissions:

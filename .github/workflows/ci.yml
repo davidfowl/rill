@@ -27,6 +27,8 @@ jobs:
           node-version: 24
       - run: dotnet build Rill.slnx -c Release
       - run: dotnet run --project tests/Rill.Tests -c Release --no-build
+        env:
+          RILL_TEST_RING: ${{ runner.os == 'Linux' && '1' || '0' }}
       - run: node tests/interop.mjs
         env:
           RILL_API: timed
@@ -88,6 +90,12 @@ jobs:
           done
           bash -n scripts/compare-poll-batches.sh
           bash -n scripts/compare-verification.sh
+          bash -n scripts/compare-ring-client.sh
+          bash -n scripts/compare-allocations.sh
+          for host in x64 arm64; do
+            node scripts/ring-client-report.mjs "benchmarks/results/ring-client/$host"
+            node scripts/worker-snapshots-report.mjs "benchmarks/results/worker-snapshots/$host"
+          done
           bash -n scripts/trace-websockets.sh
           bash -n scripts/idle-waits.sh
           bash -n scripts/probe-timer-allocations.sh

@@ -69,6 +69,14 @@ The [counter](../benchmarks/Rill.Benchmarks/AllocationLab.cs) reads `GC.GetAlloc
 
 A 64-byte delta can occur without application traffic. This is a plausible source of the earlier reading. The original Redis trial lacks the additional counter, so assigning that allocation to the monitor would overstate the evidence. The first two diagnostics overlapped other test activity in the initial rotation. Event frequency is sensitive to contention. The nonblocking variant returns to the event loop when the lock is held. It can poll repeatedly with a deadline already due. It remains a diagnostic pending CPU, progress and deadline tests under sustained contention. The production timer lock is unchanged.
 
+### Sampling without a timer callback
+
+An [independent Native AOT diagnostic](https://github.com/davidfowl/rill/actions/runs/52218250650) asks each worker for its counter between turns. A single control thread publishes the request and wakes that worker. The worker publishes the byte count directly. This avoids scheduling a timer and acquiring its queue lock. The code is compiled only when both `AllocationProbe` and `WorkerSnapshots` are enabled.
+
+The [x64](../benchmarks/results/worker-snapshots/x64) and [Arm64](../benchmarks/results/worker-snapshots/arm64) results each show zero managed worker bytes in 18,432 idle intervals and 180 two-worker intervals across the C# samples and matched applications. Each set of 180 includes 18 main intervals, 18 empty controls and 144 follow-ups. No GC counts increased during those intervals. Every positive control detected at least 4,096 bytes. Each main interval covered 1,024 HTTP responses, 1,572,864 Redis GETs or 524,288 WebSocket updates with 8, 24 or 4,096 clients respectively.
+
+These results support zero steady-state managed worker allocations in the measured workloads. They exclude the clients, connection setup, teardown, native allocations and code outside the sampled workers. The earlier Redis delta remains unexplained. Reproduce with `MATCH_HANDSHAKE=nettle bash scripts/compare-allocations.sh workers` on Linux with at least 8,400 descriptors available.
+
 The [Autobahn rerun](../benchmarks/results/syscalls/autobahn.txt) against the C# sample matched the archived [517 cases](../benchmarks/results/websocket/cases.csv) byte for byte. It reported 514 passes, three informational cases and no failures.
 
 ## Reproduce

@@ -4,6 +4,8 @@ Transport throughput runs use TCP loopback on Linux. The poller diagnostics also
 
 | Study | Data | How to repeat |
 |---|---|---|
+| Client io_uring sends and receives | [Xeon](ring-client/x64/summary.md) · [N2](ring-client/arm64/summary.md) | [Grouped TCP submissions](../../docs/ring-client.md) |
+| Native AOT counters between worker turns | [x64](worker-snapshots/x64) · [Arm64](worker-snapshots/arm64) | [Allocation controls](../../docs/isolated315.md#sampling-without-a-timer-callback) |
 | Six stacks with independent CPU masks | [EPYC](isolated315/x64/summary.md) · [Neoverse N2](isolated315/arm64/summary.md) | [315K/s schedule and saturation](../../docs/isolated315.md) |
 | Linux admission and idle waits | [System calls](syscalls/runtime/calls.csv) · [Idle wakeups](syscalls/idle/summary.md) · [EPYC](syscalls/epyc/summary.md) · [Xeon](syscalls/x64/summary.md) · [N2](syscalls/arm64/summary.md) | [strace, TCP_INFO and worker placement](../../docs/syscalls.md) |
 | C# WebSocket CPU, GC and memory | [TCP echo and counter](ws-cost/local/summary.md) · [Hosted x64](ws-cost/x64/summary.md) · [Arm64](ws-cost/arm64/summary.md) | [Callbacks, generated assembly and connection churn](../../docs/ws-cost.md) |

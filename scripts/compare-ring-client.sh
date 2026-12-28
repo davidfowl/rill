@@ -97,3 +97,5 @@ for run in 1 2 3; do
   done
 done
 echo 'END TRIALS'
+node scripts/ring-client-report.mjs "$out"
+cat "$out/summary.md"

@@ -11,7 +11,7 @@ echo "$out"
 app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
 export RILL_GC=server RILL_GC_REPORT=1 RILL_AOT_FINISH_BATCH=1 RILL_WS_IDLE_MS=3000
 export RILL_WS_ORDER=shuffle RILL_WS_COMPLETIONS=fifo
-unset RILL_WS_WORKER_CPUS RILL_WS_SENDER_CPUS RILL_WS_READ_PROBES RILL_WS_TCPINFO RILL_WS_PACED_WARMUP
+unset RILL_WS_WORKER_CPUS RILL_WS_SENDER_CPUS RILL_WS_READ_PROBES RILL_WS_TCPINFO RILL_WS_PACED_WARMUP RILL_WS_DRIVER
 engine=match-aot-speed-wheel
 command=(dotnet "$app" pressure "$engine" 4096 4 2 1 2 2 16 16 buffer)
 {

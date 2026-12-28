@@ -147,7 +147,7 @@ elif [[ $layout == isolated ]]; then
   export RILL_SERVER_CPUS=$c,$d RILL_WS_SENDER_CPUS=$client
 fi
 unset RILL_WS_READ_PROBES RILL_WS_REPLICA_CPUS RILL_WS_PACED_WARMUP RILL_WS_LANES
-unset RILL_WS_TCPINFO RILL_WS_IDLE_PROBE
+unset RILL_WS_TCPINFO RILL_WS_IDLE_PROBE RILL_WS_DRIVER
 {
   echo "baseline=$base candidate=$revision version=$version harness=$(git rev-parse HEAD) cpus=$cpus layout=$layout rounds=$rounds warm=$warm seconds=4 policy=SCHED_${policy^^}"
   echo "study=$study client=$client server=$RILL_SERVER_CPUS workers=$workers"
