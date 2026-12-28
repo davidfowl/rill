@@ -4,6 +4,11 @@ Transport throughput runs use TCP loopback on Linux. The poller diagnostics also
 
 | Study | Data | How to repeat |
 |---|---|---|
+| Connected-socket completion smoke tests | [Windows IOCP](completions/iocp.csv) · [Linux io_uring](completions/io_uring.csv) | [Scope and settings](../../docs/completions.md) |
+| Blinded identical-binary WebSocket runs | [Original Arm64](net11/arm64/repeatability.md) · [Arm64 rerun](blind/arm64/summary.md) · [x64 rerun](blind/x64/summary.md) | [Repeatability checks](../../docs/repeatability.md) |
+| Constant stack bounds | [x64](poll-constants/x64/summary.md) · [Arm64](poll-constants/arm64/summary.md) | [Native AOT loop entry and TCP](../../docs/ready-prefix.md) |
+| Owner FIFO in the poll buffer | [Local](ready-prefix/local/summary.md) · [x64](ready-prefix/x64/summary.md) · [Arm64](ready-prefix/arm64/summary.md) | [Dispatch replay and TCP](../../docs/ready-prefix.md) |
+| Six transports sharing four logical CPUs | [Local](shared315/local/summary.md) · [x64](shared315/x64/summary.md) · [Arm64](shared315/arm64/summary.md) | [Ordinary and loaded senders](../../docs/ready-prefix.md) |
 | .NET 11 inline arrays in the WebSocket decoder | [x64](inline-mask/x64) · [Arm64](inline-mask/arm64) | [Layout and generated code](../../docs/span-interop.md#fixed-storage-and-borrowed-spans) |
 | Loop-owned event buffers | [Local x64](wait-storage/local/summary.md) · [JIT](wait-storage/local/jit/wait.md) · [Hosted x64](wait-storage/x64/summary.md) · [Arm64](wait-storage/arm64/summary.md) | [Wait cost, code size and TCP workloads](../../docs/wait-storage.md) |
 | Six transports with overlapping WebSocket refills | [Hosted x64](isolated-overlap/x64/summary.md) · [Arm64](isolated-overlap/arm64/summary.md) | [Separate CPU masks](../../docs/wait-storage.md#six-servers) |

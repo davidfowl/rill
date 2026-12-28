@@ -1,5 +1,6 @@
 using Lab;
 using Rill;
+using System.Runtime.InteropServices;
 
 internal static class CompletionTests
 {
@@ -12,6 +13,13 @@ internal static class CompletionTests
 
     public static void Run()
     {
+        OperationLifetime();
+        try
+        {
+            Options.Validate(new() { UseIocp = true, UseIoUring = true });
+            throw new Exception("Conflicting backends accepted");
+        }
+        catch (ArgumentException) { }
         bool windows = OperatingSystem.IsWindows();
         if (!windows && !(OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("RILL_TEST_RING") == "1"))
             return;
@@ -28,6 +36,60 @@ internal static class CompletionTests
             Console.WriteLine($"{(windows ? "IOCP" : "io_uring")} {policy} passed fragmented reads, timer writes, slot reuse, duplex abort and shutdown");
         }
         Burst(new Options { Workers = 1, PollBatch = 8, UseIocp = windows, UseIoUring = !windows });
+    }
+
+    // Control packet order explicitly, including a late packet for an older
+    // operation on the same connection. Real kernel tests follow this one.
+    sealed class Packets(CompletionPool pool) : CompletionPoller(pool)
+    {
+        internal ulong Token;
+        internal nint Data;
+        internal int Cancels;
+        internal long Deliver(ulong token, int result) => Complete(token, result);
+        protected override void Submit(nint fd, bool first, ulong token, CompletionKind kind, nint address, int length)
+        {
+            Check((ulong)Marshal.ReadInt64(address - sizeof(ulong)) == token, "Token offset");
+            Check(Marshal.ReadInt64(address - CompletionPool.DataOffset) == 0, "OVERLAPPED offset");
+            Check(kind == CompletionKind.Receive && length == 3, "Exceeded input bound");
+            Token = token;
+            Data = address;
+        }
+        protected override void Cancel(nint fd, ulong token, nint address)
+        {
+            Check(token == Token && address == Data, "Wrong cancellation target");
+            Cancels++;
+        }
+        protected override int Receive(Span<long> output, int timeoutUs) => throw new Exception("Outstanding operation");
+        internal override void Wake() { }
+        public override void Dispose() { }
+    }
+
+    static void OperationLifetime()
+    {
+        using var pool = new CompletionPool(1);
+        using var port = new Packets(pool);
+        var c = new Connection(-1, 0) { Generation = 7 };
+        Check(!port.Start(1, ref c, false, 3), "Unexpected inline completion");
+        ulong first = port.Token;
+        Marshal.WriteByte(port.Data, 0, 4);
+        Marshal.WriteByte(port.Data, 1, 5);
+        Marshal.WriteByte(port.Data, 2, 6);
+        Check(port.Deliver(first, 3) == c.Tag(1), "Wrong completion generation");
+        Span<byte> part = stackalloc byte[2];
+        Check(port.Read(1, c.Fd, part) == 2 && part[0] == 4 && part[1] == 5, "Truncated staged read");
+        Check(port.Start(1, ref c, false, 3) && port.Read(1, c.Fd, part) == 1 && part[0] == 6,
+            "Did not preserve the rest of a staged read");
+        Check(!port.Start(1, ref c, false, 3) && port.Token != first, "Operation token reused");
+        try
+        {
+            port.Deliver(first, 1);
+            throw new Exception("Accepted stale completion");
+        }
+        catch (IOException) { }
+        Check(!port.Retire(1, c.Fd) && !port.Retire(1, c.Fd) && port.Cancels == 1,
+            "Cancellation retired an outstanding operation");
+        Check(port.Deliver(port.Token, 1) == c.Tag(1) && port.Retire(1, c.Fd), "Lost success racing cancellation");
+        port.Drain();
     }
 
     readonly struct Idle : IProtocol<int>

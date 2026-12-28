@@ -1,0 +1,13 @@
+baseline=1e6267720d03abde138b8839920233f3ded2fb91 cpu=0 rid=linux-arm64 gc=server tiered=0 rounds=6
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Model name:                              Neoverse-N2
+11.0.101
+Microsoft.NETCore.App 11.0.1
+b4a4bcd6d97ec3bdd15ef9f07b977e21dfeb74af85a5cb7e62f42a044d8dfc98  benchmarks/peers/DispatchReplay.cs
+c7bb9a721ace3eb68589dd45aebc7ba37d8b59f6d655e1c413d228eb69ee1f03  scripts/compare-dispatch-replay.sh
+cad47ad92c0c43cccb5f48ef10ebe38c22041001be547836d84fbefdd072a273  linked/src/Rill/Scheduler.cs
+cfe726d3f9ea2ea8936c8c8d65cc0d8505cbd60a8d993353b4648d4d94f7eae1  linked/jit/Rill.dll
+d2555baca84bd34569f3f4aa451f8d12601160412c642bf1c737342db62dca8f  linked/aot/Rill
+ef7784c28db0e10694a571b5108b9aee0e739203de88c22b693d07a2d86eafed  prefix/src/Rill/Scheduler.cs
+55146934e0cc4e84bdcb5945c3efd2c011d7129b0acdb47e1dfcc346fca362de  prefix/jit/Rill.dll
+818a44fd4428450b920fb95b6c04dc31d9efa4c0a6dce2e15eb69e112cf0d26c  prefix/aot/Rill

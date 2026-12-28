@@ -47,7 +47,7 @@ With 512 idle sockets, a zero-timeout [Rill epoll wait](../src/Rill/Poller.cs#L8
 | [Tokio](https://github.com/tokio-rs/tokio/blob/tokio-1.48.0/tokio/src/runtime/io/scheduled_io.rs#L214-L223) | An old consumer cannot clear a newer readiness update. [Closed states persist](https://github.com/tokio-rs/tokio/blob/tokio-1.48.0/tokio/src/runtime/io/scheduled_io.rs#L359-L364). | Rill’s [generation](../src/Rill/Connections.cs#L54-L73) protects slot reuse. That alone cannot protect two observations within the same connection lifetime. Keep [exclusive dispatch and repeat handling](../src/Rill/Scheduler.cs#L59-L102) if caching readiness. |
 | [OpenJDK](https://github.com/openjdk/jdk/blob/jdk-21+35/src/java.base/linux/classes/sun/nio/ch/EPollSelectorImpl.java#L252-L272) | Interrupts are coalesced through eventfd and reset under synchronization. | Rill already coalesces eventfd writes. The queue holds the work. Exercise publication racing with the drain, including more than 64 admissions and an earlier timer. |
 
-Rill's optional [io_uring adapter](../src/Rill/PollRing.cs) submits single-shot poll operations. The connection protocol [requires synchronous disarm](../src/Rill/Server.cs#L73-L77). A [cancel completion](https://github.com/axboe/liburing/blob/liburing-2.8/man/io_uring_prep_cancel.3#L98-L120) can report EALREADY while the target still owes a completion. A [multishot poll](https://github.com/axboe/liburing/blob/liburing-2.8/man/io_uring_prep_poll_add.3#L36-L47) can also deliver several events before its final completion. Before exposing either to connection callbacks, model distinct operation identities and keep their storage alive through retirement. No io_uring performance result is inferred from epoll.
+The [io_uring driver](../src/Rill/UringPoll.cs) uses single-shot receive and send operations with a separate token per direction and submission. The [target completion](completions.md) retires pinned storage. A [cancel request](https://github.com/axboe/liburing/blob/liburing-2.8/man/io_uring_prep_cancel.3#L98-L120) can report EALREADY while the original operation still owes a completion. The [model](../model/Completion.tla) tests this distinction.
 
 ## macOS
 
@@ -106,7 +106,7 @@ sequenceDiagram
 
 **First prototype.** Give each worker a reserved wake socket in its existing poll set and coalesce writes. Exercise full send buffers, multiple simultaneous producers and close during wake. Measure whether the socket reduces admission and timer delay while retaining the current scan cost. Measure that cost separately at 4,096 idle connections before choosing whether to keep this intermediate design.
 
-**Completion-based design.** Keep each worker's socket completions and control packets on the same port. Compare bounded completion batches with the current FIFO. A working port needs more than a new Wait implementation.
+**Completion-based design.** The [opt-in IOCP driver](completions.md) runs socket completions and control packets on one port per worker. The following design constraints informed that implementation. The earlier wake measurements above concern a port with no socket I/O in flight.
 
 | Source | Constraint on the design |
 |---|---|

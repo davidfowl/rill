@@ -62,12 +62,12 @@ elif [[ $study == context ]]; then
 elif [[ $study == scratch ]]; then
   base=178e12b8ef8758a33ced38c0eb619f138e5354bc
   version=archived
-elif [[ $study == prefix ]]; then
+elif [[ $study == prefix || ($study == shared315 && $version == archived) ]]; then
   base=1e6267720d03abde138b8839920233f3ded2fb91
   version=archived
 elif [[ $study == constants ]]; then
   base=167411f3e79ccc1e4cdabe7ada330017ff521561
-  version=working
+  version=archived
 elif ((reserve)); then
   base=1e6267720d03abde138b8839920233f3ded2fb91
   version=working
@@ -85,7 +85,8 @@ case $version in
       readwait) revision=d98d7cfddca0d1cbb7ad80662b96e7a2626d034c ;;
       waitbatch) revision=700164da1c9b146360a8a38562c6543e01500ece ;;
       context) revision=c0c42c3b8a8534d24a86bcf551d52c1670ac9c97 ;;
-      prefix) revision=167411f3e79ccc1e4cdabe7ada330017ff521561 ;;
+      prefix|shared315) revision=167411f3e79ccc1e4cdabe7ada330017ff521561 ;;
+      constants) revision=74c3c24d90f74daad2fb6fa864ad81e59a46dae9 ;;
       scratch) revision=bfff8846036f5526ff39a40273ec5fae7e1a66d9 ;;
       *) exit 1 ;;
     esac ;;

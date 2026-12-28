@@ -41,7 +41,7 @@ function report(files) {
   const pooled = calls || context || scratch || overlap || reserve || manifest.includes('study=isolated315')
   const offer = pooled ? 315000 : 300000
   const paired = refresh || turn || write || dequeue || readwait || waitbatch || context || calls || scratch || prefix || constants
-  const currentOrArchived = manifest.includes('version=working') || (paired && manifest.includes('version=archived'))
+  const currentOrArchived = manifest.includes('version=working') || ((paired || shared315) && manifest.includes('version=archived'))
   check(!optimized || (shared || paired) && currentOrArchived, 'optimized configuration')
   if (paired) check(optimized && !shared && rounds===(calls?5:4) && warm===2, 'paired comparison')
   if (overlap) check(optimized && isolated && rounds===3 && warm===4 &&
@@ -70,6 +70,12 @@ function report(files) {
   const loaded = reserve ? read(dir,'loaded') : []
   const tcp = reserve ? read(dir,'tcp') : []
   if (reserve) {
+    if (prefix || constants) {
+      const linked = '1e6267720d03abde138b8839920233f3ded2fb91'
+      const front = '167411f3e79ccc1e4cdabe7ada330017ff521561'
+      const bounds = '74c3c24d90f74daad2fb6fa864ad81e59a46dae9'
+      check(manifest.startsWith('baseline='+(prefix?linked:front)+' candidate='+(prefix?front:bounds)+' '), 'source pair')
+    }
     const cpus = manifest.match(/\bcpus=([\d,]+)/)?.[1]
     check(cpus?.split(',').length===4 && new Set(cpus.split(',')).size===4 &&
       manifest.includes('client='+cpus+' server='+cpus+' workers=4') &&
@@ -82,7 +88,7 @@ function report(files) {
       const mode = t.rate===0?'saturated':loaded.includes(t)?'loaded':'fixed'
       const matches = r=>r.profile===t.profile && r.run===t.run && r.mode===mode
       if (t.rate) {
-        t.mode = 'shared-'+mode
+        t.mode = (shared?'shared-':'paired-')+mode
         checkLanes(t,lanes.filter(matches))
       }
       const wire = tcp.filter(matches), w = wire[0]

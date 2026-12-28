@@ -1,0 +1,13 @@
+baseline=1e6267720d03abde138b8839920233f3ded2fb91 cpu=0 rid=linux-x64 gc=server tiered=0 rounds=6
+Linux 6.18.64 x86_64 GNU/Linux
+Model name:                              AMD EPYC 9V74 80-Core Processor
+11.0.101
+Microsoft.NETCore.App 11.0.1
+b4a4bcd6d97ec3bdd15ef9f07b977e21dfeb74af85a5cb7e62f42a044d8dfc98  benchmarks/peers/DispatchReplay.cs
+c7bb9a721ace3eb68589dd45aebc7ba37d8b59f6d655e1c413d228eb69ee1f03  scripts/compare-dispatch-replay.sh
+cad47ad92c0c43cccb5f48ef10ebe38c22041001be547836d84fbefdd072a273  linked/src/Rill/Scheduler.cs
+a599468e5d64fa6d0bf025520fee647d7f791353514a8926a7a8e1d5e9bafed4  linked/jit/Rill.dll
+e5d00b432c1907cffe689004fdb7840239d5bf8f72aa589e7aa4af26d6f4719b  linked/aot/Rill
+ef7784c28db0e10694a571b5108b9aee0e739203de88c22b693d07a2d86eafed  prefix/src/Rill/Scheduler.cs
+2623339453115c4815c752d609786ea790cc588f89cf8664e7ba7c1c2fc2e01f  prefix/jit/Rill.dll
+3622c5ec84087bb0d349baab70fcd875553c5e8ed98cfebe9718edd30b9747ec  prefix/aot/Rill

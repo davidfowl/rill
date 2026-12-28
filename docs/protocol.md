@@ -102,7 +102,7 @@ Several independent constants happen to be 64. [Admissions per pass](../src/Rill
 
 Dispose the server from a control thread. Shutdown stops admission, joins the workers, discards pending output and timers and closes all remaining sessions. Cleanup may run on the disposing thread after workers stop. A connection admitted just before shutdown can receive cleanup before its first worker turn. Do not assume an established protocol state in cleanup.
 
-The public scheduling options work with all protocols on the normal platform pollers. The experimental io_uring poller currently lacks synchronous revocation of a pending poll. Both the generic server and `StartProtocol` reject `UseIoUring` to avoid double dispatch when a timer needs to take control of an armed connection.
+The [completion backends](completions.md) work with the generic server and the compatibility facade. Select `UseIocp` on Windows or `UseIoUring` on Linux. Timers may write while a receive remains outstanding. Cancellation starts only on final close or shutdown. A slot cannot be reused until its target completions have retired.
 
 ## Compatibility
 

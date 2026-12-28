@@ -1,0 +1,324 @@
+baseline Loop 2576 bytes
+14c260: sub sp, sp, #0xa0
+14c264: stp x19, x20, [sp, #120]
+14c268: str x21, [sp, #136]
+14c26c: stp x29, x30, [sp, #144]
+14c270: add x29, sp, #0x90
+14c274: stp xzr, xzr, [x29, #-80]
+14c278: adrp x1, 1d6000
+14c27c: add x1, x1, #0xc60
+14c280: ldr x1, [x1]
+14c284: stur x1, [x29, #-32]
+14c288: stur x0, [x29, #-104]
+14c28c: ldr x1, [x0, #16]
+14c290: ldr w2, [x1, #12]
+14c294: mov w3, #0x8 // #8
+14c298: umull x3, w2, w3
+14c29c: tst x3, x3
+14c2a0: b.eq 14c2bc
+14c2a4: add x3, x3, #0xf
+14c2a8: and x3, x3, #0xfffffffffffffff0
+14c2ac: stp xzr, xzr, [sp, #-16]!
+14c2b0: subs x3, x3, #0x10
+14c2b4: b.ne 14c2ac
+14c2b8: mov x3, sp
+14c2bc: tbnz w2, #31, 14cb74
+14c2c0: stur x3, [x29, #-128]
+14c2c4: stur w2, [x29, #-84]
+14c2c8: ldr x3, [x0, #24]
+14c2cc: mov x4, x3
+14c2d0: ldr x5, [x4]
+14c2d4: adrp x6, 256000
+14c2d8: add x6, x6, #0x640
+14c2dc: cmp x5, x6
+14c2e0: b.eq 14c304
+14c2e4: ldr w4, [x4, #16]
+14c2e8: smull x4, w4, w2
+14c2ec: lsr x5, x4, #32
+14c2f0: cmp w5, w4, asr #31
+14c2f4: b.ne 14cb84
+14c2f8: mov w5, w4
+14c2fc: ldur w2, [x29, #-84]
+14c300: b 14c308
+14c304: mov w5, wzr
+14c308: tbnz w5, #31, 14cb74
+14c30c: mov w4, w5
+14c310: tst x4, x4
+14c314: b.eq 14c330
+14c318: add x4, x4, #0xf
+14c31c: and x4, x4, #0xfffffffffffffff0
+14c320: stp xzr, xzr, [sp, #-16]!
+14c324: subs x4, x4, #0x10
+14c328: b.ne 14c320
+14c32c: mov x4, sp
+14c330: stur x4, [x29, #-136]
+14c334: stur w5, [x29, #-88]
+14c338: ldrb w4, [x1, #51]
+14c33c: cbz w4, 14c36c
+14c340: ldr w4, [x1, #44]
+14c344: cmp w4, #0x5
+14c348: b.ne 14c36c
+14c34c: mov x4, x3
+14c350: ldr x5, [x4]
+14c354: adrp x6, 256000
+14c358: add x6, x6, #0x640
+14c35c: cmp x5, x6
+14c360: b.eq 14c36c
+14c364: ldrb w4, [x4, #25]
+14c368: cbnz w4, 14c374
+14c36c: mov w4, wzr
+14c370: b 14c380
+14c374: ldrb w4, [x3, #26]
+14c378: cmp w4, #0x0
+14c37c: cset x4, eq // eq = none
+14c380: stur w4, [x29, #-36]
+14c384: and w3, w4, #0x1
+14c388: stur w3, [x29, #-40]
+14c38c: stur xzr, [x29, #-144]
+14c390: stur wzr, [x29, #-92]
+14c394: mov w3, #0x8 // #8
+14c398: stp wzr, w3, [x29, #-48]
+14c39c: ldrb w3, [x0, #160]
+baseline AcceptLoop 1016 bytes
+14a800: sub sp, sp, #0x100
+14a804: stp x19, x20, [sp, #208]
+14a808: stp x21, x22, [sp, #224]
+14a80c: stp x29, x30, [sp, #240]
+14a810: add x29, sp, #0xf0
+14a814: sub x9, x29, #0xc8
+14a818: movi v16.16b, #0x0
+14a81c: stp q16, q16, [x9]
+14a820: stp q16, q16, [x9, #32]
+14a824: stp q16, q16, [x9, #64]
+14a828: stp q16, q16, [x9, #96]
+14a82c: stp q16, q16, [x9, #128]
+14a830: adrp x1, 1d6000
+14a834: add x1, x1, #0xc60
+14a838: ldr x1, [x1]
+14a83c: stur x1, [x29, #-40]
+14a840: stur x0, [x29, #-216]
+14a844: sub x1, x29, #0x30
+14a848: stur x1, [x29, #-224]
+14a84c: ldr x2, [x0, #48]
+14a850: ldr x3, [x2]
+14a854: adrp x4, 256000
+14a858: add x4, x4, #0x640
+14a85c: cmp x3, x4
+14a860: b.eq 14a86c
+14a864: ldr w5, [x2, #16]
+14a868: b 14a870
+14a86c: mov w5, wzr
+14a870: tbnz w5, #31, 14ab80
+14a874: mov w2, w5
+14a878: mov x4, x2
+14a87c: tst x4, x4
+14a880: b.eq 14a89c
+14a884: add x4, x4, #0xf
+14a888: and x4, x4, #0xfffffffffffffff0
+14a88c: stp xzr, xzr, [sp, #-16]!
+14a890: subs x4, x4, #0x10
+14a894: b.ne 14a88c
+14a898: mov x4, sp
+14a89c: stur x4, [x29, #-232]
+14a8a0: stur w5, [x29, #-204]
+14a8a4: stur wzr, [x29, #-52]
+14a8a8: ldur x0, [x29, #-216]
+14a8ac: add x2, x0, #0x68
+14a8b0: ldarb w2, [x2]
+14a8b4: cbnz w2, 14ab4c
+14a8b8: ldr x19, [x0, #48]
+14a8bc: bl 149f50
+14a8c0: mov w3, w0
+14a8c4: ldr x4, [x19]
+14a8c8: adrp x5, 256000
+14a8cc: add x5, x5, #0x640
+14a8d0: cmp x4, x5
+14a8d4: b.eq 14a8fc
+14a8d8: ldur x4, [x29, #-232]
+14a8dc: ldur w5, [x29, #-204]
+14a8e0: ldur x1, [x29, #-224]
+14a8e4: mov w2, #0x1 // #1
+14a8e8: mov x0, x19
+14a8ec: ldr x6, [x19]
+14a8f0: ldr x6, [x6, #64]
+14a8f4: blr x6
+14a8f8: b 14a914
+14a8fc: ldur x4, [x29, #-232]
+14a900: ldur w5, [x29, #-204]
+14a904: ldur x1, [x29, #-224]
+14a908: mov w2, #0x1 // #1
+14a90c: mov x0, x19
+14a910: bl cce40
+14a914: cbz w0, 14a8a8
+14a918: ldur x0, [x29, #-216]
+14a91c: add x2, x0, #0x68
+14a920: ldarb w2, [x2]
+14a924: cbnz w2, 14aae8
+14a928: ldur x0, [x29, #-216]
+14a92c: ldr x0, [x0, #64]
+14a930: bl cbff0
+14a934: stur x0, [x29, #-64]
+14a938: ldur x8, [x29, #-64]
+14a93c: cmn x8, #0x1
+candidate Loop 2500 bytes
+14c220: sub sp, sp, #0xc0
+14c224: stp x19, x20, [sp, #144]
+14c228: stp x21, x22, [sp, #160]
+14c22c: stp x29, x30, [sp, #176]
+14c230: add x29, sp, #0xb0
+14c234: stp xzr, xzr, [x29, #-88]
+14c238: adrp x1, 1d6000
+14c23c: add x1, x1, #0x980
+14c240: ldr x1, [x1]
+14c244: stur x1, [x29, #-40]
+14c248: stur x0, [x29, #-128]
+14c24c: mov x19, x0
+14c250: ldp x0, xzr, [sp], #-512
+14c254: mov x0, sp
+14c258: stur x0, [x29, #-112]
+14c25c: mov x1, #0x200 // #512
+14c260: bl fb020
+14c264: ldur x0, [x29, #-112]
+14c268: mov x1, x0
+14c26c: ldr x20, [x19, #16]
+14c270: ldr w2, [x20, #12]
+14c274: cmp w2, #0x40
+14c278: b.hi 14caf0
+14c27c: stur x1, [x29, #-152]
+14c280: stur w2, [x29, #-92]
+14c284: ldrb w0, [x20, #49]
+14c288: cbnz w0, 14c2b4
+14c28c: ldr wzr, [sp]
+14c290: sub sp, sp, #0x400
+14c294: mov x0, sp
+14c298: stur x0, [x29, #-120]
+14c29c: mov x1, #0x400 // #1024
+14c2a0: bl fb020
+14c2a4: ldur x0, [x29, #-120]
+14c2a8: mov x4, x0
+14c2ac: mov w5, #0x400 // #1024
+14c2b0: b 14c2bc
+14c2b4: mov x4, xzr
+14c2b8: mov w5, wzr
+14c2bc: stur x4, [x29, #-160]
+14c2c0: stur w5, [x29, #-96]
+14c2c4: ldrb w0, [x20, #51]
+14c2c8: cbz w0, 14c2fc
+14c2cc: ldr w0, [x20, #44]
+14c2d0: cmp w0, #0x5
+14c2d4: b.ne 14c2fc
+14c2d8: ldr x0, [x19, #24]
+14c2dc: mov x1, x0
+14c2e0: ldr x2, [x1]
+14c2e4: adrp x3, 256000
+14c2e8: add x3, x3, #0x640
+14c2ec: cmp x2, x3
+14c2f0: b.eq 14c2fc
+14c2f4: ldrb w1, [x1, #25]
+14c2f8: cbnz w1, 14c304
+14c2fc: mov w1, wzr
+14c300: b 14c310
+14c304: ldrb w1, [x0, #26]
+14c308: cmp w1, #0x0
+14c30c: cset x1, eq // eq = none
+14c310: stur w1, [x29, #-44]
+14c314: bl 149f50
+14c318: ldur w1, [x29, #-44]
+14c31c: and w0, w0, w1
+14c320: stur w0, [x29, #-48]
+14c324: stur xzr, [x29, #-168]
+14c328: stur wzr, [x29, #-100]
+14c32c: mov w0, #0x8 // #8
+14c330: stp wzr, w0, [x29, #-56]
+14c334: ldrb w0, [x19, #160]
+14c338: cbz w0, 14c344
+14c33c: mov w20, #0x7d0 // #2000
+14c340: b 14c360
+14c344: ldr x0, [x19, #16]
+14c348: ldrb w0, [x0, #49]
+14c34c: cbz w0, 14c358
+14c350: mov w20, #0x61a8 // #25000
+14c354: b 14c360
+14c358: bl 149f70
+14c35c: mov w20, w0
+candidate AcceptLoop 900 bytes
+14a820: stp x29, x30, [sp, #-272]!
+14a824: stp x19, x20, [sp, #240]
+14a828: stp x21, x22, [sp, #256]
+14a82c: mov x29, sp
+14a830: movi v16.16b, #0x0
+14a834: add x9, x29, #0x8
+14a838: mov x10, #0x80 // #128
+14a83c: stp q16, q16, [x9, #32]
+14a840: stp q16, q16, [x9, #64]!
+14a844: subs x10, x10, #0x40
+14a848: b.ge 14a83c
+14a84c: adrp x1, 1d6000
+14a850: add x1, x1, #0x980
+14a854: ldr x1, [x1]
+14a858: str x1, [x29, #232]
+14a85c: str x0, [x29, #32]
+14a860: add x1, x29, #0xe0
+14a864: str x1, [x29, #24]
+14a868: add x4, x29, #0xc0
+14a86c: str x4, [x29, #16]
+14a870: str wzr, [x29, #188]
+14a874: ldr x0, [x29, #32]
+14a878: add x2, x0, #0x68
+14a87c: ldarb w2, [x2]
+14a880: cbnz w2, 14ab18
+14a884: ldr x19, [x0, #48]
+14a888: bl 149f70
+14a88c: mov w3, w0
+14a890: ldr x4, [x19]
+14a894: adrp x5, 256000
+14a898: add x5, x5, #0x640
+14a89c: cmp x4, x5
+14a8a0: b.eq 14a8c8
+14a8a4: ldr x4, [x29, #16]
+14a8a8: mov w5, #0x20 // #32
+14a8ac: ldr x1, [x29, #24]
+14a8b0: mov w2, #0x1 // #1
+14a8b4: mov x0, x19
+14a8b8: ldr x6, [x19]
+14a8bc: ldr x6, [x6, #64]
+14a8c0: blr x6
+14a8c4: b 14a8e0
+14a8c8: ldr x4, [x29, #16]
+14a8cc: mov w5, #0x20 // #32
+14a8d0: ldr x1, [x29, #24]
+14a8d4: mov w2, #0x1 // #1
+14a8d8: mov x0, x19
+14a8dc: bl cce40
+14a8e0: cbz w0, 14a874
+14a8e4: ldr x0, [x29, #32]
+14a8e8: add x2, x0, #0x68
+14a8ec: ldarb w2, [x2]
+14a8f0: cbnz w2, 14aab4
+14a8f4: ldr x0, [x29, #32]
+14a8f8: ldr x0, [x0, #64]
+14a8fc: bl cbff0
+14a900: str x0, [x29, #176]
+14a904: ldr x8, [x29, #176]
+14a908: cmn x8, #0x1
+14a90c: b.eq 14aab4
+14a910: ldr x0, [x29, #32]
+14a914: ldr x8, [x0, #24]
+14a918: add x8, x8, #0x18
+14a91c: ldar w8, [x8]
+14a920: ldr x1, [x0, #8]
+14a924: ldr w1, [x1, #24]
+14a928: cmp w8, w1
+14a92c: b.ge 14aa84
+14a930: ldr x1, [x0, #16]
+14a934: cbnz x1, 14a948
+14a938: stp xzr, xzr, [x29, #40]
+14a93c: stp xzr, xzr, [x29, #56]
+14a940: str xzr, [x29, #72]
+14a944: b 14a954
+14a948: add x8, x29, #0x28
+14a94c: ldp x0, x1, [x1, #16]
+14a950: blr x1
+14a954: ldr x0, [x29, #40]
+14a958: str x0, [x29, #136]
+14a95c: ldp q16, q17, [x29, #48]

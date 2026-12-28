@@ -72,7 +72,7 @@ jobs:
         if: inputs.layout == 'prefix-both'
         run: |
           mv artifacts/receive artifacts/prefix
-          LAYOUT=shared315 bash scripts/receive-lab.sh
+          RILL_RX_VERSION=archived LAYOUT=shared315 bash scripts/receive-lab.sh
       - name: Save measured counters
         if: always()
         run: |

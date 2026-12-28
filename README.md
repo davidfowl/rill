@@ -103,6 +103,8 @@ Two cores run the client and two run the server. Saturation refills a window aft
 
 Rill cleared 80 Gbit/s and 4M GETs/s in all three runs on this host. The Redis and saturated WebSocket ranges overlap with libuv. **Scheduled latency remains a gap.** Rill's p99 was 84 µs after dispatch and 39.305 ms from intended arrival. The [sender study](docs/capacity.md) measures the effect of scheduling and added client CPU work.
 
+**The rate alone can hide a queue.** Two runs of this Rill build verified 314,992 updates/s each. One had 424,239 more replies at least 500 µs late. The [blinded repeatability check](docs/repeatability.md) measures variation between identical binaries before assessing an optimization.
+
 On two [EPYC guests](docs/net11.md#results), Rill reached **71.04 and 81.03 Gbit/s** and missed 4M GETs/s on both. Tokio led Rill on Redis on both guests. These [270 trials](benchmarks/results/net11) show how placement and CPU topology affect results. Loopback rates describe the local TCP path.
 
 ### Memory
@@ -142,7 +144,7 @@ RILL_API=inline-timed node tests/interop.mjs
 |---|---|---|
 | Linux x64 and Arm64, glibc | epoll, eventfd, high-resolution waits when supported | Tested on both architectures |
 | macOS | kqueue and EVFILT_USER | Experimental |
-| Windows x64 | Winsock WSAPoll | Experimental |
-| Linux x64, optional | io_uring POLL_ADD | Legacy ISession only, [live wakeup and mapped queue tests](docs/span-interop.md) |
+| Windows x64 | WSAPoll by default, opt-in [IOCP](docs/completions.md) | Overlapped receive, send, timers and shutdown tested on Windows |
+| Linux, optional | [io_uring](docs/completions.md) | Native receive, send, timers and shutdown tested on x64. Requires kernel support and permission |
 
 See [native polling behavior](docs/polling.md) and the [cross-platform study of native waits and wakeups](docs/native-pollers.md). Rill is experimental, IPv4 only and bound to loopback by default. The benchmark protocols implement a narrow subset of their wire formats. Keep them local. Rill does not provide TLS, authentication, graceful draining or preemption of application code.

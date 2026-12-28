@@ -82,7 +82,7 @@ A timeout, successful cancellation request, descriptor close or truncated contro
 
 ## Other native paths
 
-**Linux io_uring.** [PollRing](../src/Rill/PollRing.cs) submits `POLL_ADD`, discards completion flags and treats negative results as failures. [Protocol timers require synchronous disarm](polling.md). A data path needs a separate operation dispatcher and a model for asynchronous cancellation.
+**Linux io_uring.** The [completion path](completions.md) copies small ranges into pinned storage. A future `SEND_ZC` driver would have to distinguish send progress from the notification that ends a kernel hold. The current single-shot driver rejects multishot flags.
 
 * Probe `IORING_OP_SEND_ZC` and supported flags. Put a unique operation token in `user_data`. Allow one unresolved send result per stream to preserve ordering on short sends. Budget completion space for two entries per operation plus cancellation and other work.
 * The [first CQE](https://github.com/axboe/liburing/blob/master/man/io_uring_prep_send_zc.3) gives send progress or an error. If `IORING_CQE_F_MORE` is set, retain memory until `IORING_CQE_F_NOTIF` even on failure. Without `MORE`, that operation has no further notification. A cancel CQE belongs to the cancel operation. Drain original results and promised notifications.

@@ -1,0 +1,34 @@
+baseline=1e6267720d03abde138b8839920233f3ded2fb91 candidate=167411f3e79ccc1e4cdabe7ada330017ff521561 version=working harness=167411f3e79ccc1e4cdabe7ada330017ff521561 cpus=0,1,2,3 layout=paired rounds=4 warm=2 seconds=4 policy=SCHED_BATCH
+study=prefix client=0,1,2,3 server=0,1,2,3 workers=4
+build=optimized rid=linux-x64 provider=nettle 3.10.1
+sessions=4096 rate=315000 window=16 refill=16 slack_ns=1 added_ns=1000 tcp_info=1
+ef7784c28db0e10694a571b5108b9aee0e739203de88c22b693d07a2d86eafed  src/Rill/Scheduler.cs
+3057e19ba30b13925abf0c59ad2a8c5af5a59115ce8c10f0107823b4c58e5fb5  scripts/receive-lab.sh
+cad47ad92c0c43cccb5f48ef10ebe38c22041001be547836d84fbefdd072a273  baseline/src/Rill/Scheduler.cs
+Linux 6.18.64 x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 0:0:0:0
+  2    2      0 1:1:1:0
+  3    3      0 1:1:1:0
+  4    4      0 2:2:2:0
+400000 100000
+11.0.101
+Microsoft.NETCore.App 11.0.1
+rustc 1.90.0 (1159e78c4 2025-09-14)
+14.2.0
+13bd92eb1af842e0391f9d54a11ea3d3e9c4d8050aceea498edcbcd1b6b04ffe  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+01917417e40bfb7ee5a8884a60c6ab0857b8889b16f30fa47111f6b5332bfce8  artifacts/peers/cpp-matched
+c1d452a2f9f6141a503a9f3f21a13ca3d79fe2b9730726118bad9f6c8d29af9a  artifacts/peers/rust/release/tokio-matched
+efa6e893bb5efebc6b1187d5db9de2208454b65f2dea07a1b731c9ab549630e9  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+0939cef7fe5ee168f671235691428d204a047b18e78cd74debd419433dc40a2e  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+af286a45ab52976e872b78ed2f90f4cd5fc25ba5984fc625eca8f0775e46da10  baseline/artifacts/peers/aot-speed/RillAot
+258f38a9bc28fc5a2c54f1399efce984eee1ec10f4921040e821286b108c9880  candidate/artifacts/peers/aot-speed/RillAot

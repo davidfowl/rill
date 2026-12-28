@@ -1,0 +1,38 @@
+baseline=1e6267720d03abde138b8839920233f3ded2fb91 candidate=167411f3e79ccc1e4cdabe7ada330017ff521561 version=working harness=167411f3e79ccc1e4cdabe7ada330017ff521561 cpus=0,1,2,3 layout=paired rounds=4 warm=2 seconds=4 policy=SCHED_BATCH
+study=prefix client=0,1,2,3 server=0,1,2,3 workers=4
+build=optimized rid=linux-arm64 provider=nettle 3.9.1
+sessions=4096 rate=315000 window=16 refill=16 slack_ns=1 added_ns=1000 tcp_info=1
+ef7784c28db0e10694a571b5108b9aee0e739203de88c22b693d07a2d86eafed  src/Rill/Scheduler.cs
+3057e19ba30b13925abf0c59ad2a8c5af5a59115ce8c10f0107823b4c58e5fb5  scripts/receive-lab.sh
+cad47ad92c0c43cccb5f48ef10ebe38c22041001be547836d84fbefdd072a273  baseline/src/Rill/Scheduler.cs
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Vendor ID:                               ARM
+Model name:                              Neoverse-N2
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+13.3.0
+a46cdfbe4ef1e28a5a7737d117cff52379e83f44c522027d0d2c6949d263cdae  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+3d239a47db1bc76c868588abd396b847d56bcf7f111220cec5f027f2b25f57b4  artifacts/peers/cpp-matched
+5b540fb992ad15c6e9e106befebfbfbc1ab3f55786656dec0da303ba452b4d81  artifacts/peers/rust/release/tokio-matched
+666411f0d1dd33e85b7456c7604274b7da6f694fd6df856b0dfe29d951724e2e  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+3967e1c94ea939668611e2107c16e85009cd29e429d3f145ae97763e1a4f67df  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+c08a7efd0d3cbf2c3218f669805eb8617937ffe1f313827d0cd4de264cd3c43b  baseline/artifacts/peers/aot-speed/RillAot
+680064529dacc043d10e33c8d3db5d8a211d6643243763b7ce6c9d0d3985d816  candidate/artifacts/peers/aot-speed/RillAot

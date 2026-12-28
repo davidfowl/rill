@@ -1,0 +1,41 @@
+baseline=167411f3e79ccc1e4cdabe7ada330017ff521561 candidate=74c3c24d90f74daad2fb6fa864ad81e59a46dae9 version=working harness=74c3c24d90f74daad2fb6fa864ad81e59a46dae9 cpus=0,1,2,3 layout=paired rounds=4 warm=2 seconds=4 policy=SCHED_BATCH
+study=constants client=0,1,2,3 server=0,1,2,3 workers=4
+build=optimized rid=linux-x64 provider=nettle 3.10.2
+sessions=4096 rate=315000 window=16 refill=16 slack_ns=1 added_ns=1000 tcp_info=1
+53df306e03655543ea8f1991ccbdb0883cdd7f27d6bf664b51e4ee6bedf0cfd2  src/Rill/Scheduler.cs
+b3dae36755b1ba2a6b59a7eb5edc10e92d3ddbcb5b5556ea4e7b40a1beccc4c3  src/Rill/Server.cs
+18befc71e9a9c7a7fe3e5f7b5cbbe4bf4e05122c32007fcf03ff0605efb97400  src/Rill/Poller.cs
+44106848958bdf8ccca7d309f8dd0bed04c01e7ed50c07f71454306202dcfc31  scripts/receive-lab.sh
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+15.2.0
+6c23117dd8d879409457679e21f251795a5d17da18ad2e13da9659e8c683b59e  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+49913ec11a48dc15b3f56989a4d33c3660f39586244c019ffa4fefd063540912  artifacts/peers/cpp-matched
+76f0a17dcf734d3f481462a18d66ff504633b2ed04b65d6b87f8931b867861b2  artifacts/peers/rust/release/tokio-matched
+146a0ab484175179c612061c0a9279edde9b49a68670c96c4a1b00394b109485  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+775bc7eeb74cec33b2579ead2e75575d24b6a2fb5f3dc94043e34d364e908deb  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+e2c2b206a4367d6afd3e482e3b7dc0f3a8bd399429155a846573945f934db775  baseline/artifacts/peers/aot-speed/RillAot
+123eedc1b4b34df01cbb9021819585c27436bbabcb563f3f9251185ceada3b2a  candidate/artifacts/peers/aot-speed/RillAot

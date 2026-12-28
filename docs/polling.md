@@ -6,6 +6,8 @@ See [Linux call costs and readiness batching](kernel.md) for a burst test and tw
 
 Each listener and worker [owns its event storage](wait-storage.md). A returned count bounds the records decoded on that wait. An earlier, larger batch can leave valid-looking cookies in the rest of the span.
 
+Every `stackalloc` has a compile-time length. A worker reserves 64 tags and passes only `tags[..config.PollBatch]` to the poller. A smaller batch reduces the kernel return limit while the stack reservation stays fixed. The listener asks for one event.
+
 The design question is **who remembers unfinished work when a worker yields?** The choice determines the syscall cost, the number of speculative reads and whether another worker can safely take the connection.
 
 | Mode in the Linux experiment | When the worker can sleep | Cost or failure to guard against |
@@ -30,6 +32,8 @@ var options = new Options
 ```
 
 After a poll returns *n* events, the worker allows up to `Math.Max(8, n)` turns before checking for new readiness again. A batch holds at most 64 events. The queue stays FIFO. A turn can yield, block on output or need more input. The interval gives the queue more time to advance without requiring a complete frame or response from every socket. An empty queue polls immediately. Timer and admission checks still occur between turns.
+
+With this hint, an `IProtocol` worker that finds an empty queue can [keep the front of the FIFO in its tag buffer](ready-prefix.md). It discards stale generations and coalesces duplicate notifications. Later admissions and continuations join the linked tail. A timer for an already queued slot marks it in place. The owner consumes the prefix before reusing the buffer or taking from the tail. Stealable queues always use links.
 
 The default remains eight turns. A longer interval can delay discovery of a new socket event while other work runs, especially with large writes or expensive callbacks. The hint applies only to Balanced level-triggered epoll. Windows, macOS and one-shot or edge-triggered pollers keep their existing intervals. See the [scheduler experiment](dispatch.md) and [96-socket test](../tests/Rill.Tests/Tests.cs).
 
@@ -61,7 +65,7 @@ Rill handles already connected streams. It completes any pending reply, consumes
 
 ### Waking a sleeping worker is a separate scheduling operation
 
-On Linux, shutdown sets the stop flag before signalling the acceptor and epoll workers. The server joins every thread that can issue a wake before closing the first poller. The ordinary idle wait is capped at one second and shortened to the next timer, with a two-millisecond cap for stealing. The experimental io_uring workers keep their 25 ms cap. The [wake model](../model/IdleWake.tla) checks the order of draining the counter, clearing the pending bit and inspecting work.
+On Linux, shutdown sets the stop flag before signalling the acceptor and each worker. The server joins every thread that can issue a wake before closing the first poller. The ordinary idle wait is capped at one second and shortened to the next timer, with a two-millisecond cap for stealing. IOCP and io_uring workers use the same deadline and stealing caps. The Windows acceptor still uses WSAPoll. The [wake model](../model/IdleWake.tla) checks the order of draining the counter, clearing the pending bit and inspecting work.
 
 [Go](https://github.com/golang/go/blob/go1.24.0/src/runtime/netpoll_epoll.go#L68-L88) coalesces eventfd writes. Its [poll loop](https://github.com/golang/go/blob/go1.24.0/src/runtime/netpoll_epoll.go#L140-L155) avoids consuming a wake in a nonblocking poll that might race with a sleeping poller. Rill has exactly one consumer per poller. It can drain that counter on either kind of wait and check deadlines before sleeping again. An external insertion that advances the earliest deadline signals the worker. Later deadlines need no wake. Cancellation can cause a harmless early return. A wake counts as no connection work.
 
@@ -77,6 +81,6 @@ The [.NET Unix engine](https://github.com/dotnet/runtime/blob/v10.0.0/src/librar
 | [libuv on IOCP](https://github.com/libuv/libuv/blob/v1.50.0/src/win/core.c#L465-L497) and [Go on Windows](https://github.com/golang/go/blob/go1.24.0/src/runtime/netpoll_windows.go#L170-L177) | IOCP delivers completed operations in batches. Each outstanding operation needs a stable context and buffer until completion, even when closing. A timer wake can go to a different waiting thread. | The current Windows path uses WSAPoll, which scans descriptors. A wake can interrupt the empty-set wait. With sockets present Rill requests at most 2 ms. The [measured wake](native-pollers.md#windows) took about 15 ms on a Windows runner. The IOCP control measured signaling only. |
 | [liburing poll](https://github.com/axboe/liburing/blob/liburing-2.8/man/io_uring_prep_poll_add.3#L30-L48) | A multishot poll may yield many completions. The MORE bit determines whether the request persists. | The experimental Linux ring uses single-shot POLL_ADD with tagged user data. Actual reads and writes are still native recv and send. Only synthetic queue layout and wraparound were tested because this host denies ring setup. |
 
-When `IProtocol` timers make an armed one-shot socket runnable, the home loop revokes its pending interest before publishing the connection. If a thief already owns the connection, expiry marks it for another turn under the home queue lock. The executing worker finishes its current callback before publishing that turn. The protocol path requires synchronous disarm, so the experimental ring is only available to `ISession`.
+When `IProtocol` timers make an armed one-shot socket runnable, the home loop revokes its pending interest before publishing the connection. If a thief already owns the connection, expiry marks it for another turn under the home queue lock. The executing worker finishes its current callback before publishing that turn. [IOCP and io_uring](completions.md) follow separate ownership rules. An outstanding transfer may complete during a timer turn. Its packet belongs to one operation and the bytes stay in a pinned cell until consumed or discarded.
 
 The source links describe design choices. The measurements compare implementations inside Rill. They do not benchmark those external systems against one another.

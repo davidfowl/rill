@@ -4,6 +4,8 @@
 
 ## Ownership and bounds
 
+The measurements below describe the first loop-owned implementation. [The current version](ready-prefix.md) uses constant-size stack allocations. It reserves the tag space for 64 events even when a smaller poll limit is selected. The listener reserves one tag and up to 32 bytes of scratch. Only the active tag slice reaches the poller.
+
 The [worker](../src/Rill/Scheduler.cs) and [listener](../src/Rill/Server.cs) each allocate a byte span on their own stack before entering the event loop. [Poller](../src/Rill/Poller.cs) specifies how many bytes it needs for the configured capacity. Before entering the kernel it checks that the supplied span covers that many records. After the call it decodes only the returned count. A shorter return can leave old cookies in the same storage. A wake event consumes a native record but produces no application cookie.
 
 | Backend | Native bytes for 64 events | Layout |

@@ -1,0 +1,60 @@
+# Connected-socket completions
+
+On Windows, set `UseIocp` to give each worker an I/O completion port. On Linux, `UseIoUring` gives each worker a submission queue, completion queue and eventfd. Both are opt-in and work with the same protocol callbacks. Leaving both off selects epoll, WSAPoll or kqueue. The dedicated acceptor keeps the existing platform listener and hands admitted sockets to workers.
+
+```csharp
+var options = new Options
+{
+    Workers = 2,
+    Policy = Scheduling.Balanced,
+    ConnectionTimers = TimerIndex.HierarchicalWheel,
+    UseIocp = OperatingSystem.IsWindows(),
+    UseIoUring = OperatingSystem.IsLinux()
+};
+using var server = new Server<MyProtocol, MyState>(options);
+```
+
+The example explicitly requests io_uring on Linux. Ring setup needs a 64-bit x64 or Arm64 Linux host, permission to create rings, and the kernel's FAST_POLL and NODROP features. A missing feature or denied syscall fails startup. Containers may block `io_uring_setup` with `EPERM`. Requesting both backends or choosing an incompatible OS fails validation.
+
+## Ownership and scheduling
+
+```mermaid
+flowchart LR
+    A[Acceptor] --> H[Home worker]
+    H --> Q[Runnable FIFO]
+    Q --> T[Protocol turn]
+    Q -. steal .-> T
+    T -->|wait for input| R[Pinned receive cell]
+    T -->|blocked output| W[Pinned send cell]
+    R --> K[Home IOCP or ring]
+    W --> K
+    K -->|operation token| H
+    D[Timer] --> H
+    P[Admission or earlier deadline] -->|wake| K
+```
+
+* **Read.** A worker posts a receive for up to 64 bytes when it needs more input. A completion carries the actual count. The next turn copies that many bytes into connection input and preserves any part that does not fit yet. The same turn can drain additional data with nonblocking reads under the normal byte and frame budgets.
+* **Write.** Try the ordinary nonblocking send first. When a write must wait, copy up to 64 bytes into a separate cell and submit it. Only completed bytes advance the pending range. Linux file-backed shared writes wait for `POLLOUT` and resume `sendfile`. The output borrow still lasts until `OnWritable` or `OnClose`.
+* **Timers.** An expiry can run while a receive is parked. A timer can send a heartbeat without canceling that receive. A completed read can wait behind output or paused reads. A thief publishes back to the home queue, and the home worker alone dequeues native packets.
+* **Close.** Abort discards application output. A submitted operation can still complete successfully. Retirement waits for both original targets before recycling the connection. During server shutdown, all issuing threads join first. After closing sockets, the server drains the remaining targets before releasing pins.
+
+[CompletionPoller](../src/Rill/CompletionPoller.cs) keeps an operation token separate from the connection's generation cookie. The token identifies a slot, direction and submission generation. Read and write pages are allocated independently in groups of 64 cells. A page keeps its high-water allocation until server disposal. This design pays for a small copy and pinned state per active page while avoiding a separate 4 KiB receive rental for each waiting connection. The 64-byte transfer is a starting policy. It does not limit frame size.
+
+The [Windows backend](../src/Rill/IocpPoll.cs) associates each socket once. Overlapped `WSARecv` and `WSASend` owe a packet even after immediate success. An immediate non-pending failure gets a synthetic failure packet. The owner checks individual status in each bounded `GetQueuedCompletionStatusEx` batch. `CancelIoEx` is reserved for final close. Control packets use a separate completion key.
+
+The [Linux backend](../src/Rill/UringPoll.cs) submits single-shot `RECV` and `SEND` requests. The producer lock covers publication and enter, including submissions from stolen turns. It currently enters once per request. A poll on the ring descriptor waits for completions with a deadline, and an eventfd poll wakes the owner. Cancellation acknowledgments and wakeups have reserved IDs. A successful `ASYNC_CANCEL` acknowledgment cannot retire the target's buffer.
+
+## What was checked
+
+[Deterministic and kernel tests](../tests/Rill.Tests/CompletionTests.cs) cover partial data, operation identity, close racing successful transfer, timers, backpressure, forced GC with 133 outstanding receives, and shutdown with both directions in flight. The [bounded TLA+ model](../model/Completion.tla) checks lifetime and eventual retirement. Two negative controls release on cancel acknowledgment or accept a stale generation. Kernel liveness and correct native layouts remain separate assumptions.
+
+The [Windows and Linux CI runs](https://github.com/davidfowl/rill/actions/runs/52277689659) also ran the independent HTTP, RESP and WebSocket clients. The following single-run checks used .NET 11 JIT, Server GC, two Balanced workers, a hierarchical wheel, and the inline timed protocols. HTTP and Redis ran for two seconds each after warm-up. WebSockets ran for three seconds at 20 ticks/s, with 128 active clients among 1,024 connected. Each server verified 7,680 updates through its clients.
+
+| Backend | HTTP Gbit/s | Redis M GET/s | WebSocket p99 from tick | WebSocket end RSS |
+|---|---:|---:|---:|---:|
+| [Windows IOCP](../benchmarks/results/completions/iocp.csv) | 42.78 | 0.462 | 19.326 ms | 36.95 MiB |
+| [Linux io_uring](../benchmarks/results/completions/io_uring.csv) | 44.49 | 1.528 | 3.705 ms | 52.88 MiB |
+
+These short smoke runs were on different hosts. They include driver scheduling in tick latency, report nonzero process allocations and saw no Gen 0 collections. They do not establish a performance ranking or an allocation-free server. The [4,096-session comparison](ready-prefix.md) uses a different workload and predates these completion paths.
+
+To repeat, build Release, set `RILL_API=inline-timed`, `RILL_TIMERS=HierarchicalWheel` and either `RILL_IOCP=1` on Windows or `RILL_RING=1` on Linux. Run `node tests/interop.mjs` and `dotnet benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll bench 1 2 3 2 all Balanced`. On Linux also set `RILL_TEST_RING=1` for the kernel tests in `dotnet run --project tests/Rill.Tests -c Release --no-build`. On Windows the test executable enables IOCP tests automatically.
