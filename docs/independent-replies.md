@@ -37,7 +37,7 @@ Only **two of 108 optimized trials** passed all three thresholds, one local Rill
 
 ## Would the same build beat itself?
 
-Each policy must keep all eight identical-binary pairs inside the [repeatability limits](repeatability.md) and verify at least 99% of arrivals by cutoff in every trial. All four calibrations failed. The Neoverse N2 here is a different CPU from the original Neoverse V3 in the 424,239-miss example.
+Each policy must keep all eight identical-binary pairs inside the [repeatability limits](repeatability.md) and verify at least 99% of arrivals by cutoff in every trial. The Neoverse N2 here is a different CPU from the original Neoverse V3 in the 424,239-miss example.
 
 | Platform and policy | Pairs within all limits | Trials meeting delivery floor |
 |---|---:|---:|
@@ -45,8 +45,16 @@ Each policy must keep all eight identical-binary pairs inside the [repeatability
 | [N2 ready-all](../benchmarks/results/independent/arm64/blind-ready-all/summary.md) | 3/8 | 0/16 |
 | [EPYC 7763 full](../benchmarks/results/independent/x64/blind-fifo/summary.md) | 2/8 | 0/16 |
 | [EPYC 7763 ready-all](../benchmarks/results/independent/x64/blind-ready-all/summary.md) | 3/8 | 0/16 |
+| [Local EPYC 9V74 full](../benchmarks/results/independent/local/blind-fifo/summary.md) | 0/8 | 16/16 |
+| [Local EPYC 9V74 ready-all](../benchmarks/results/independent/local/blind-ready-all/summary.md) | 0/8 | 16/16 |
 
-Only one of 64 control trials met the delivery floor. Comparing two overloaded processes can produce a small difference in late share simply because both missed almost every deadline. The x64 blind runner had a different CPU from the x64 optimized runner. A successful control on one guest would still require calibration on the actual comparison machine.
+Only one of 64 hosted control trials met the delivery floor. Comparing two overloaded processes can produce a small difference in late share simply because both missed almost every deadline. The x64 blind runner had a different CPU from the x64 optimized runner. A successful control on one guest would still require calibration on the actual comparison machine.
+
+The [local FIFO control](../benchmarks/results/independent/local/blind-fifo/pressure.csv) clears that floor on the same guest as the two successful optimized trials. Runs 13 and 14 each verified **314,984.25 updates/s**. Both used under 4 µs of server CPU per update. Scheduled p99 went from 488 to 9,225 µs. Of the 41,767 additional misses, 41,344 were already late at dispatch. Neither trial reported cgroup throttling. A single run could change the decision without changing any code.
+
+The [per-thread records](../benchmarks/results/independent/local/blind-fifo/lanes.csv) show that every sender fell behind. In run 14, dispatch p99 ranged from 8,438 to 10,048 µs across senders. Their dispatch-to-verification p99s ranged from 207 to 232 µs. These counters locate the backlog before dispatch. They cannot distinguish descheduling from time spent waiting on earlier groups.
+
+The [local ready-all control](../benchmarks/results/independent/local/blind-ready-all/pressure.csv) also cleared the delivery floor in all 16 trials. Its scheduled p99 ranged from 485 to 82,553 µs. Across the two policies, all 32 local trials cleared the delivery floor and none of the 16 pairs met all variation limits. Allowing independent replies did not make this baseline repeatable.
 
 ## What the client changes
 

@@ -173,6 +173,9 @@ jobs:
             for profile in probe plain; do
               node scripts/independent-report.mjs "benchmarks/results/independent/$host/$profile"
             done
+            for order in fifo ready-all; do
+              node scripts/blind-baseline-report.mjs "benchmarks/results/independent/$host/blind-$order"
+            done
             node scripts/poll-batch-report.mjs "benchmarks/results/wait-storage/$host"
             node scripts/receive-report.mjs "benchmarks/results/wait-storage/$host"
             node scripts/worker-stages-report.mjs "benchmarks/results/array-writes/$host"
@@ -187,9 +190,6 @@ jobs:
           for host in x64 arm64; do
             node scripts/blind-baseline-report.mjs "benchmarks/results/blind/$host"
             node scripts/blind-baseline-report.mjs "benchmarks/results/refill/$host"
-            for order in fifo ready-all; do
-              node scripts/blind-baseline-report.mjs "benchmarks/results/independent/$host/blind-$order"
-            done
             node scripts/refill-report.mjs "benchmarks/results/refill/$host"
             node scripts/receive-report.mjs "benchmarks/results/poll-constants/$host"
             node scripts/event-order-report.mjs "benchmarks/results/event-order/$host"
