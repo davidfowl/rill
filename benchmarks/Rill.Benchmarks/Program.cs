@@ -29,9 +29,10 @@ if (args is ["deadlines", var indexName, var entries, var passes, var pass])
 }
 if (args is ["fixtures", var output]) { RuntimePeer.Fixtures(output); return; }
 if (args is ["network", "header"]) { Console.WriteLine(NetworkProbe.Header); return; }
-if (args is ["runtime" or "network", var engine, var workload, var count, var durationText, var warmup, var run])
+if (args is ["runtime" or "network" or "network-shards" or "runtime-shards", var engine, var workload, var count, var durationText, var warmup, var run])
 {
-    RuntimePeer.Measure(engine, workload, int.Parse(count), int.Parse(durationText), int.Parse(warmup), int.Parse(run), args[0] == "network");
+    RuntimePeer.Measure(engine, workload, int.Parse(count), int.Parse(durationText), int.Parse(warmup), int.Parse(run),
+        args[0] is "network" or "network-shards", args[0] is "network-shards" or "runtime-shards");
     return;
 }
 if (args is ["serve", var work, var policy, var num, var port, ..] && args.Length <= 6)
@@ -162,6 +163,7 @@ record Snapshot(Statistics Stats, long Cpu, long Rss, long High, long Alloc, lon
 interface IEndpoint
 {
     int Port { get; }
+    int PortFor(int ordinal) => Port;
     Snapshot Sample(bool collect = false);
 }
 
@@ -282,7 +284,7 @@ static partial class Load
         var threads = new List<Thread>();
         try
         {
-            for (int i = 0; i < total; i++) peers.Add(new Peer(remote.Port));
+            for (int i = 0; i < total; i++) peers.Add(new Peer(remote.PortFor(i)));
             for (int i = 0; i < total; i++)
             {
                 int id = i;

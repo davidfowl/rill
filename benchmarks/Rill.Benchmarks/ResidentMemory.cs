@@ -5,12 +5,14 @@ using System.Globalization;
 static class ResidentMemory
 {
     internal const string Header = "runtime,run,workers,connections,idle_ms,working_set_KiB,rss_KiB,pss_KiB,private_KiB,anonymous_KiB,crypto_mapping_KiB";
-    internal static void Print(string name, int run, int workers, int target, int idleMs, int pid, long workingSet)
+    internal static void Print(string name, int run, int workers, int target, int idleMs, int[] pids, long workingSet)
     {
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
         long rss = 0, pss = 0, privateKb = 0, anonymous = 0, crypto = 0;
         bool library = false;
-        foreach (string line in File.ReadLines($"/proc/{pid}/smaps"))
+        // Sum RSS and PSS separately. Shared pages count once per mapping
+        // in RSS, while PSS charges each process only its share.
+        foreach (string line in pids.SelectMany(pid => File.ReadLines($"/proc/{pid}/smaps")))
         {
             int i = line.IndexOf(':');
             if (i < 0) continue;

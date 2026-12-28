@@ -119,6 +119,49 @@ static class RefreshLab
         return order;
     }
 
+    // A single listener needs serial admission so the ordinal identifies its
+    // worker. Independent listeners can upgrade concurrently to avoid expiring
+    // earlier connections during a long cold start. Join before warm-up.
+    static void OpenReplicas(RuntimeHosts server, int[] cpus, List<Peer> peers, int clients)
+    {
+        var opened = new Peer[clients];
+        var threads = new List<Thread>(cpus.Length);
+        Exception? failure = null;
+        long start = GetTimestamp();
+        try
+        {
+            for (int lane = 0; lane < cpus.Length; lane++)
+            {
+                int index = lane;
+                var thread = new Thread(() =>
+                {
+                    try
+                    {
+                        ThreadPlacement.Pin(cpus[index]);
+                        for (int i = index; i < clients; i += cpus.Length)
+                        {
+                            var p = opened[i] = new Peer(server.PortFor(i));
+                            p.Upgrade();
+                            p.Update(i);
+                            p.Verify();
+                        }
+                    }
+                    catch (Exception ex) { Interlocked.CompareExchange(ref failure, ex, null); }
+                }) { IsBackground = true };
+                thread.Start();
+                threads.Add(thread);
+            }
+        }
+        finally
+        {
+            foreach (var thread in threads) thread.Join();
+            // Transfer partially opened connections to Run's cleanup path too.
+            foreach (var peer in opened) if (peer != null) peers.Add(peer);
+        }
+        if (failure != null) throw new IOException("Replica admission failed", failure);
+        Console.Error.WriteLine($"ADMISSION_US,{(long)GetElapsedTime(start).TotalMicroseconds}");
+    }
+
     internal static void Run(string engine, int clients, int seconds, int warm, int run,
         int workers = 2, int senders = 2, int window = 64, int refill = 64, string masks = "single",
         int rate = 0, bool details = false, bool shards = false, string pacing = "fixed")
@@ -222,7 +265,7 @@ static class RefreshLab
         var arrivals = new ArrivalStages();
         int[]? originalId = null;
 #endif
-        using var server = new WebSocketHosts(engine, workers, idleMs, clients, replicas);
+        using var server = new RuntimeHosts(engine, "ws", workers, idleMs, clients, replicas);
         RuntimePeer? gcProbe = engine is "aot" or "match-aot-speed-wheel" && !shards && Environment.GetEnvironmentVariable("RILL_WS_GC") == "1"
             ? server.Single : null;
         gcProbe?.GcCheckpoint(); // initialize the signal path
@@ -242,9 +285,10 @@ static class RefreshLab
         Exception? failure = null;
         try
         {
-            for (int i = 0; i < clients; i++)
+            if (replicas != null) OpenReplicas(server, replicas, peers, clients);
+            else for (int i = 0; i < clients; i++)
             {
-                var p = new Peer(server.Port(i));
+                var p = new Peer(server.PortFor(i));
                 peers.Add(p);
                 p.Upgrade();
                 p.Update(i);

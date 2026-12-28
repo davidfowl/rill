@@ -35,7 +35,7 @@ This setup takes advantage of Rill's round-robin admission. Tokio can move a tas
 
 ## Equal placement for three runtimes
 
-The [multi-process harness](../benchmarks/Rill.Benchmarks/WebSocketHosts.cs) starts four independent single-worker servers. A single client process opens 1,024 TCP sessions to each of the four ports, in round-robin order. Sender *i* visits the sockets of endpoint *i* in a seeded random order. Each pair shares a logical CPU. There is one clock, one start barrier, one merged latency histogram and one 4,096-session workload. No per-process rates or percentiles are added together.
+The [multi-process harness](../benchmarks/Rill.Benchmarks/RuntimeHosts.cs) starts four independent single-worker servers. A single client process opens 1,024 TCP sessions to each of the four ports, in round-robin order. Sender *i* visits the sockets of endpoint *i* in a seeded random order. Each pair shares a logical CPU. There is one clock, one start barrier, one merged latency histogram and one 4,096-session workload. No per-process rates or percentiles are added together.
 
 ```mermaid
 flowchart LR

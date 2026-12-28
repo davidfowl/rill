@@ -43,8 +43,8 @@ sealed class RuntimePeer : IEndpoint, IDisposable
         {
             if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
             if (SharedOnly(name) && (Environment.GetEnvironmentVariable("RILL_WS_WORKER_CPUS") != null ||
-                Environment.GetEnvironmentVariable("RILL_NET_CPUS") != null || cpu.HasValue))
-                throw new ArgumentException("This peer requires a shared CPU mask without thread pinning");
+                Environment.GetEnvironmentVariable("RILL_NET_CPUS") != null))
+                throw new ArgumentException("This peer supports process affinity only");
             name = name switch
             {
                 _ when SharedOnly(name) => name[6..],
@@ -97,7 +97,7 @@ sealed class RuntimePeer : IEndpoint, IDisposable
         if (binary == "dotnet" || name is "aot" or "aot-speed" or "aot-small" or "aot-reuse" or "aot-reference") ServerRuntime.Configure(start);
         // A process restricted to one CPU normally selects workstation GC.
         // This experiment keeps the same verified GC mode on each replica.
-        if (cpu.HasValue && name is "aot" or "aot-speed") start.Environment["DOTNET_PROCESSOR_COUNT"] = "2";
+        if (cpu.HasValue && name is "aot" or "aot-speed" or "kestrel") start.Environment["DOTNET_PROCESSOR_COUNT"] = "2";
         start.Environment["RILL_TIMERS"] = wheel ? "HierarchicalWheel" : "Heap";
         start.Environment["RILL_LIMIT"] = limit.ToString();
         start.Environment["RILL_IDLE_MS"] = idleMs.ToString();
@@ -115,6 +115,12 @@ sealed class RuntimePeer : IEndpoint, IDisposable
             if (!int.TryParse(ready, out int port) || port is < 1 or > 65535)
                 throw new IOException($"{name} startup failed. Expected port, received '{ready}'.");
             Port = port;
+            if (cpu.HasValue)
+            {
+                string line = File.ReadLines($"/proc/{child.Id}/status").Single(l => l.StartsWith("Cpus_allowed_list:"));
+                if (line.Split(':')[1].Trim() != cpu.Value.ToString()) throw new IOException("Unexpected server affinity");
+                Console.Error.WriteLine($"REPLICA,{cpu.Value}");
+            }
         }
         catch { Dispose(); throw; }
     }
@@ -169,7 +175,8 @@ sealed class RuntimePeer : IEndpoint, IDisposable
         finally { child.Dispose(); }
     }
 
-    public static void Measure(string name, string work, int workers, int seconds, int warm, int run, bool network = false)
+    public static void Measure(string name, string work, int workers, int seconds, int warm, int run,
+        bool network = false, bool shards = false)
     {
         if (seconds < 1 || warm < 1 || workers < 1 || run < 1) throw new ArgumentOutOfRangeException();
         if (network && (work is not ("http" or "redis") ||
@@ -180,8 +187,16 @@ sealed class RuntimePeer : IEndpoint, IDisposable
         if (resident && !SharedOnly(name) && name is not ("aot" or "aot-small" or "aot-reuse" or "aot-reference" or "match-aot" or "match-aot-small" or "match-aot-reuse"
             or "match-aot-speed-wheel" or "match-rill" or "match-tokio" or "match-cpp" or "heap" or "wheel"))
             throw new ArgumentException("This memory control requires a peer with idle deadline support");
-        using var peer = new RuntimePeer(name, resident || work == "idle" ? "ws" : work == "mixed" ? "http" : work,
-            workers, idleMs);
+        int[]? replicas = null;
+        if (shards)
+        {
+            if (!(network || resident) || workers < 2 || (work == "http" ? 8 : work == "redis" ? 24 : 4096) % workers != 0)
+                throw new ArgumentException("Use equally sized groups of HTTP, Redis or resident clients");
+            replicas = ThreadPlacement.Read("RILL_REPLICA_CPUS", workers)
+                ?? throw new ArgumentException("Specify one CPU per process in RILL_REPLICA_CPUS");
+        }
+        using var peer = new RuntimeHosts(name, resident || work == "idle" ? "ws" : work == "mixed" ? "http" : work,
+            workers, idleMs, 4096, replicas);
         if (work == "mixed")
         {
             var due = new Histogram();
@@ -202,7 +217,7 @@ sealed class RuntimePeer : IEndpoint, IDisposable
             Idle(peer, name, workers, run, resident, idleMs);
             return;
         }
-        using var meter = network ? new NetworkProbe(peer, workers) : null;
+        using var meter = network ? new NetworkProbe(peer, workers, replicas) : null;
         var r = work == "ws" ? Load.State(peer, seconds, warm) : Load.Saturated(peer, work, seconds, warm, measure: meter);
         var h = r.Latency;
         long ops = h.Count * r.Batch;
@@ -214,7 +229,7 @@ sealed class RuntimePeer : IEndpoint, IDisposable
         Console.WriteLine(row + meter?.Columns(r.Seconds, ops));
     }
 
-    static void Idle(RuntimePeer peer, string name, int workers, int run, bool resident, int idleMs)
+    static void Idle(RuntimeHosts peer, string name, int workers, int run, bool resident, int idleMs)
     {
         var clients = new List<Peer>();
         try
@@ -224,7 +239,7 @@ sealed class RuntimePeer : IEndpoint, IDisposable
             {
                 while (clients.Count < target)
                 {
-                    var client = new Peer(peer.Port);
+                    var client = new Peer(peer.PortFor(clients.Count));
                     clients.Add(client);
                     client.Upgrade();
                     client.Update(clients.Count);
@@ -234,11 +249,11 @@ sealed class RuntimePeer : IEndpoint, IDisposable
                 var point = peer.Sample();
                 if (target == 1) baseline = point.Rss;
                 if (resident)
-                    ResidentMemory.Print(name, run, workers, target, idleMs, peer.Pid, point.Rss);
+                    ResidentMemory.Print(name, run, workers, target, idleMs, peer.Pids, point.Rss);
                 else Console.WriteLine(string.Join(",", name, run, workers, target, point.Rss / MiB, (point.Rss - baseline) / MiB));
                 if (resident && target == 4096 && Environment.GetEnvironmentVariable("RILL_WS_IDLE_PROBE") == "1")
                 {
-                    Console.Error.WriteLine($"IDLE {peer.Pid}");
+                    Console.Error.WriteLine($"IDLE {string.Join(',', peer.Pids)}");
                     Thread.Sleep(5000);
                 }
             }
