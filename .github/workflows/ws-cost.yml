@@ -30,7 +30,7 @@ jobs:
           node-version: 24
       - name: Check the protocol on the measured architecture
         run: dotnet run --project tests/Rill.Tests -c Release
-      - run: bash scripts/compare-ws-cost.sh
+      - run: WS_LIFETIME=1 bash scripts/compare-ws-cost.sh
       - name: Inspect the generated masking loop
         run: |
           for file in artifacts/ws-cost/{baseline,candidate}.aot.asm; do

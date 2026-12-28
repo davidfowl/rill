@@ -129,7 +129,14 @@ static class WebSocketTests
         var pong = state.Parse(Frame(0x89, [55]));
         Check(pong.Output.Span.SequenceEqual(new byte[] { 0x8a, 1, 55 }), "control between compressed fragments");
         state.Written();
-        var last = state.Parse(Frame(0x80, encoded.AsSpan(4)));
+        // Reuse this thread's scratch for another inflater, then move the
+        // original stream to a different worker while the scalar is split.
+        var other = Negotiate("permessage-deflate", true);
+        var second = other.Parse(Frame(0xc1, Compressed("another connection"u8)));
+        Check(!second.Close && second.Output.Span[0] == 0xc1, "independent inflater");
+        other.Close();
+        var last = Task.Factory.StartNew(() => state.Parse(Frame(0x80, encoded.AsSpan(4))),
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).GetAwaiter().GetResult();
         Check(last.Output.Span[0] == 0x80 && last.Output.Span[2..].SequenceEqual(encoded.AsSpan(4)), "compressed finish");
         state.Written();
         Close(state.Parse(Frame(0xc1, Compressed([0xed, 0xa0, 0x80]))), 1007);

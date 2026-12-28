@@ -6,6 +6,8 @@ using Rill;
 using Lab;
 
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+if (args is ["echo-cost", var echoWork, var echoRun]) { EchoLoad.Run(echoWork, int.Parse(echoRun)); return; }
+if (args is ["echo-lifetime", var lifeWork]) { EchoLoad.Run(lifeWork, 1, lifetime: true); return; }
 if (args is ["poller-study"]) { PollerStudy.Run(); return; }
 if (args is ["allocations", "header"]) { Console.WriteLine(AllocationLab.Header); return; }
 if (args is ["allocations", var allocRun]) { AllocationLab.Run(int.Parse(allocRun)); return; }

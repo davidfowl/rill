@@ -98,16 +98,35 @@ internal readonly record struct DeflateOffer(int Window, bool Reset, bool Server
 
 // Keep one inflater for a negotiated connection. Only compressed messages
 // contribute to its dictionary. No compression work on ordinary frames.
-internal sealed class WebSocketDeflate : IDisposable
+internal static class WebSocketDeflate
 {
     internal const int Block = 1024;
-    readonly MemoryStream source = new(Block + 4);
-    readonly DeflateStream inflater;
+    static readonly Input Feed = new();
+    [ThreadStatic] static MemoryStream? staging;
 
-    internal WebSocketDeflate() => inflater = new(source, CompressionMode.Decompress);
-
-    internal int Check(ReadOnlySpan<byte> wire, EchoStream message, bool last)
+    // Read is synchronous and never calls application code. Resolve the
+    // scratch buffer on the thread doing this read, including after a steal.
+    // The inflater retains its own dictionary and any unconsumed input.
+    sealed class Input : Stream
     {
+        public override int Read(byte[] buffer, int offset, int count) => staging!.Read(buffer, offset, count);
+        public override int Read(Span<byte> buffer) => staging!.Read(buffer);
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    internal static DeflateStream Open() => new(Feed, CompressionMode.Decompress, leaveOpen: true);
+
+    internal static int Check(DeflateStream inflater, ReadOnlySpan<byte> wire, EchoStream message, bool last)
+    {
+        var source = staging ??= new MemoryStream(Block + 4);
         source.SetLength(0);
         source.Write(wire);
         // RFC 7692 omits the final four octets of the sync flush.
@@ -126,6 +145,4 @@ internal sealed class WebSocketDeflate : IDisposable
         }
         catch (InvalidDataException) { return 1002; }
     }
-
-    public void Dispose() => inflater.Dispose();
 }

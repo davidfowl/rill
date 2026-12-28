@@ -3,8 +3,9 @@
 # settings on both sides. Never run the allocation probe in a speed trial.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/ws-checkpoints.sh
 base=7f0ba4a18fbf94bbb3b41f3cb0fd7184b81f89aa
-revision=$(git rev-parse HEAD)
+revision=$(git rev-parse --verify --end-of-options "${WS_REVISION:-HEAD}^{commit}")
 case $(uname -m) in
   x86_64) rid=linux-x64 ;;
   aarch64) rid=linux-arm64 ;;
@@ -16,6 +17,7 @@ if [[ -e $out ]]; then out=$(mktemp -d "$out.XXXXXXXX"); fi
 mkdir -p "$out"
 echo "Results in $out"
 stage=$(mktemp -d "$PWD/artifacts/ws-cost-build.XXXXXXXX")
+echo "Server builds in $stage"
 cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:4])))')}
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]]
 IFS=, read -r a b c d <<< "$cpus"
@@ -24,7 +26,7 @@ export RILL_SERVER_CPUS=$cpus RILL_WS_SENDER_CPUS=$cpus RILL_WS_WORKER_CPUS=$cpu
 export RILL_GC=server RILL_GC_REPORT=1 RILL_WS_IDLE_MS=3000 RILL_WS_ORDER=paired RILL_WS_COMPLETIONS=fifo
 export RILL_AOT_FINISH_BATCH=1 RILL_SAMPLE_WHEEL=1 RILL_WS_PACED_WARMUP=1
 unset RILL_WS_REPLICA_CPUS RILL_WS_GC RILL_WS_READ_PROBES DOTNET_PROCESSOR_COUNT
-files=(samples/Rill.WebSockets/WebSocket{Protocol,Frame}.cs)
+files=(samples/Rill.WebSockets/WebSocket{Protocol,Frame,Deflate}.cs)
 for name in baseline candidate; do
   dir=$stage/$name
   mkdir -p "$dir"
@@ -107,14 +109,17 @@ for r in {1..4}; do
       grep -qx 'RillAot finish=True timers=HierarchicalWheel' "$log"
       if [[ $work == paced ]]; then grep -qx 'PRIMED,39375' "$log"; fi
       if [[ $work == diagnostic ]]; then
-        [[ $(grep -c '^GCPOINT,' "$log") == 6 && $(grep -c '^RESIDENT,' "$log") == 6 ]]
-        check=$(grep '^GCCHECK,' "$log" | cut -d, -f2)
-        paste -d, <(printf '%s\n' init blank ready admitted warm verified) \
-          <(grep '^GCPOINT,' "$log" | cut -d, -f2-) <(grep '^RESIDENT,' "$log" | cut -d, -f2-) \
-          | sed "s/^/$name,$r,/;s/$/,$check/" | tee -a "$out/gc.csv"
+        ws_checkpoints "$log" "$name,$r" init blank ready admitted warm verified | tee -a "$out/gc.csv"
       fi
     done
   done
 done
 node scripts/ws-cost-report.mjs "$out"
+if [[ ${WS_ECHO:-0} == 1 ]]; then
+  bash scripts/compare-echo-cost.sh "$stage" "$out"
+  bash scripts/compare-echo-cost.sh "$stage" "$out" reverse
+fi
+if [[ ${WS_ECHO:-0} == 1 || ${WS_LIFETIME:-0} == 1 ]]; then
+  bash scripts/compare-echo-lifetime.sh "$stage" "$out"
+fi
 cat "$out/summary.md"

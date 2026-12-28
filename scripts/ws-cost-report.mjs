@@ -1,4 +1,4 @@
-import {readFileSync,writeFileSync} from 'node:fs'
+import {existsSync,readFileSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import assert from 'node:assert/strict'
 
@@ -108,4 +108,56 @@ const lines=['# C# WebSocket costs','',
   '## Isolated callback cost','',
   'Median ns per verified message over six pairs, including reply checks, write completion and deadline renewal. Negative change means less time. Allocation columns sum timed bytes on the calling thread. No TCP or poller in these rows.','',
   ...table(['Compiler','Case','Baseline ns','Candidate ns','Change','Candidate wins','Baseline B','Candidate B'],probe)]
+for(const name of ['echo','reverse']){
+  if(!existsSync(join(dir,name+'.csv'))) continue
+  const runs=csv(name,40),points=csv(name+'-gc',240)
+  const results=[]
+  for(const work of ['ping','binary','ascii','utf8','deflate']){
+    for(const p of profiles){
+      const rows=trials(runs,p,t=>t.work===work)
+      for(const r of rows){
+        assert.ok(r.seconds>=1.999 && r.messages>0 && r.messages%16===0 &&
+          Math.abs(r.messages_s*r.seconds-r.messages)<0.01 && r.server_us>0 && r.client_us>0 &&
+          r.p50_us>0 && r.p99_us>=r.p50_us && r.p999_us>=r.p99_us && r.max_us>=r.p999_us)
+        assert.ok(r.wire_payload_B===(work==='ping'?16:work==='deflate'?rows[0].wire_payload_B:4096))
+      }
+      const times=['init','blank','ready','admitted','warm','verified'].map(phase=>
+        trials(points,p,t=>t.work===work && t.phase===phase))
+      for(const t of times.flat()) assert.ok(t.control_B>=4096 && t.heap_B>0 && t.rss_B>0)
+      const total=(k,end=5,start=end-1)=>{
+        const diff=times[end].map((t,i)=>t[k]-times[start][i][k])
+        assert.ok(diff.every(n=>Number.isInteger(n) && n>=0))
+        return sum(diff,t=>t)
+      }
+      results.push([work,p,median(rows,r=>r.messages_s/1000),median(rows,r=>r.server_us),
+        median(rows,r=>r.client_us),median(rows,r=>r.p99_us,1),median(times[5],r=>r.rss_B/1048576,3),
+        sum(rows,r=>r.messages),total('allocated_B',2,1),total('allocated_B',4,2),total('allocated_B'),
+        ['gen0','gen1','gen2'].map(k=>total(k)).join('/'),total('pause_ticks')/10])
+    }
+  }
+  lines.push(name==='echo'?'## TCP echo':'## TCP echo with CPU pairs swapped','',
+    'Four alternating pairs. One sender and one server worker on separate CPU pairs, 16 persistent connections and a single outstanding request per connection. All replies are verified. Latency starts before frame encoding. CPU and RSS are process measurements. Message, allocation and GC counts sum four runs. Setup includes admission and warm-up. The last three columns cover steady traffic only.','',
+    ...table(['Case','Build','k/s','Server µs','Client µs','p99 µs','RSS MiB','Messages','Blank B','Setup B','Timed B','Gen 0/1/2','Pause µs'],results))
+}
+if(existsSync(join(dir,'lifetime.csv'))){
+  const records=csv('lifetime',24),results=[]
+  for(const work of ['ascii','deflate']){
+    for(const p of profiles){
+      const rows=records.filter(t=>t.profile===p&&t.work===work)
+      assert.deepEqual(rows.map(t=>t.phase),['init','blank','ready','first','fourth','closed'])
+      const [,blank,ready,first,fourth,closed]=rows
+      assert.equal(blank.allocated_B,ready.allocated_B)
+      for(const t of rows) assert.ok(t.control_B>=4096 && t.cpu_ticks===ready.cpu_ticks &&
+        t.rss_B>0 && t.heap_B>0 && t.cpu_ticks>0)
+      const delta=k=>closed[k]-ready[k]
+      results.push([work,p,(closed.cpu_ticks/10/16384).toFixed(1),
+        (delta('allocated_B')/16384).toFixed(1),
+        ...[first,fourth,closed].map(t=>(t.rss_B/1048576).toFixed(2)),
+        (closed.heap_B/1048576).toFixed(2),['gen0','gen1','gen2'].map(delta).join('/'),delta('pause_ticks')/10000])
+    }
+  }
+  lines.push('## Connection churn','',
+    'One process per row. Four cohorts of 4,096 new echo connections, each upgraded, sent one 4 KiB text message, verified and closed. Server CPU and managed allocations per connection include close. RSS and managed heap estimates are in MiB. No forced GC.','',
+    ...table(['Case','Build','CPU µs','Allocated B','First RSS','Fourth RSS','Closed RSS','Closed heap','Gen 0/1/2','Pause ms'],results))
+}
 writeFileSync(join(dir,'summary.md'),lines.join('\n'))

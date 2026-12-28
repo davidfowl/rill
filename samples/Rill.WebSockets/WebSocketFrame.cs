@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -122,7 +123,7 @@ internal sealed class EchoStream(bool deflate) : IDisposable
     internal Opcode Outgoing;
     internal readonly bool Deflate = deflate;
     internal bool Compressed;
-    WebSocketDeflate? decoder;
+    DeflateStream? decoder;
     Opcode message;
     int total, decoded;
     byte needed, low, high;
@@ -155,7 +156,9 @@ internal sealed class EchoStream(bool deflate) : IDisposable
 
     internal int Advance(ReadOnlySpan<byte> data, bool last)
     {
-        int error = Compressed ? (decoder ??= new()).Check(data, this, last) : CheckPayload(data);
+        int error = Compressed
+            ? WebSocketDeflate.Check(decoder ??= WebSocketDeflate.Open(), data, this, last)
+            : CheckPayload(data);
         if (error != 0) return error;
         if (last && needed != 0) return 1007;
         Remaining -= data.Length;
