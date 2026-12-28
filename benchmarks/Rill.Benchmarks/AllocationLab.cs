@@ -16,7 +16,7 @@ static class AllocationLab
         Measure<CacheProtocol, CacheState>("redis", run, 4096, count: workloadCounts ? 24 : 8);
         if (workloadCounts)
         {
-            var options = new Options { Workers = 2, MaxConnections = 4096,
+            var options = new Options { Workers = 2, MaxConnections = 4096, CaptureFaults = true,
                 ConnectionTimers = TimerIndex.HierarchicalWheel, FinishReadyBatch = true };
             Measure("ws", run, 128, new Server<WebSocketProtocol, RealtimeState>(options), options.MaxConnections);
         }
@@ -50,7 +50,10 @@ static class AllocationLab
         Server<TProtocol, TState>? instance = null, int count = 8)
         where TProtocol : struct, IProtocol<TState> where TState : struct
     {
-        using var server = instance ?? new Server<TProtocol, TState>(new() { Workers = 2, MaxConnections = count });
+        // Mirror the sample consoles. Matched transports supply their own
+        // instance with fault capture disabled, as in the throughput runs.
+        using var server = instance ?? new Server<TProtocol, TState>(new()
+            { Workers = 2, MaxConnections = count, CaptureFaults = true });
         var peers = new List<Peer>(count);
         var requests = new (byte[] Request, ReadOnlyMemory<byte> Reply)[count];
         bool ws = work == "ws";

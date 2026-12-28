@@ -37,6 +37,7 @@ export RILL_API=inline-timed RILL_IDLE_MS=3000 LD_LIBRARY_PATH=$PWD/artifacts/pe
 {
   echo "revision=$(git rev-parse HEAD) compiler=NativeAOT gc=server rounds=3 handshake=${MATCH_HANDSHAKE:-openssl}"
   echo "worker_snapshots=$snapshots"
+  echo 'capture_faults=sample-only'
   uname -srmo
   LC_ALL=C lscpu | grep -E '^(Architecture|Vendor ID|Model name|Thread\(s\) per core|Hypervisor vendor|Virtualization type):'
   dotnet --version
