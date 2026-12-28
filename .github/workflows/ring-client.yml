@@ -1,0 +1,43 @@
+name: Linux WebSocket driver
+
+on:
+  push:
+    branches: [perf/ws-ring-client]
+    paths: [.github/workflows/ring-client.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify unprivileged ring creation
+        run: |
+          uname -srmo
+          lscpu -e=CPU,CORE,SOCKET,CACHE
+          cat /proc/sys/kernel/io_uring_disabled
+          gcc -O2 -Wall -Wextra -Werror -x c -o "$RUNNER_TEMP/probe" - <<'C'
+          #include <linux/io_uring.h>
+          #include <stdio.h>
+          #include <unistd.h>
+          #include <sys/syscall.h>
+          int main(void) {
+              struct io_uring_params p = {0};
+              int fd = syscall(__NR_io_uring_setup, 64, &p);
+              if (fd < 0) { perror("io_uring_setup"); return 1; }
+              printf("ring entries %u, CQ %u, features 0x%x\n", p.sq_entries, p.cq_entries, p.features);
+              close(fd);
+              return 0;
+          }
+          C
+          "$RUNNER_TEMP/probe"
