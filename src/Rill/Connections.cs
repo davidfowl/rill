@@ -190,28 +190,41 @@ internal struct Connection(nint fd, int home)
     // keeps at most one buffer of this size between connections.
     internal const int InitialInputBytes = 4 * 1024;
 
+    // The usual turn starts without retained input and takes the worker's
+    // spare. Keep pool access and moving partial frames out of that path.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Span<byte> Tail(int max, ref byte[]? spare)
     {
-        if (Input == null)
+        var buffer = Input;
+        if (buffer == null)
         {
-            Input = spare ?? ArrayPool<byte>.Shared.Rent(Math.Min(InitialInputBytes, max));
+            Input = buffer = spare ?? RentInput(max);
             spare = null;
         }
-        int size = Math.Min(Input.Length, max);
-        if (End == size && Start != 0)
+        int size = Math.Min(buffer.Length, max);
+        return End == size ? MakeRoom(buffer, size, max) : buffer.AsSpan(End, size - End);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static byte[] RentInput(int max) => ArrayPool<byte>.Shared.Rent(Math.Min(InitialInputBytes, max));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    Span<byte> MakeRoom(byte[] buffer, int size, int max)
+    {
+        if (Start != 0)
         {
-            Input.AsSpan(Start, End - Start).CopyTo(Input);
+            buffer.AsSpan(Start, End - Start).CopyTo(buffer);
             End -= Start;
             Start = 0;
         }
-        if (End == size && size < max)
+        else if (size < max)
         {
             var bigger = ArrayPool<byte>.Shared.Rent(Math.Min(max, 2 * size));
-            Input.AsSpan(0, End).CopyTo(bigger);
-            ArrayPool<byte>.Shared.Return(Input);
-            Input = bigger;
+            buffer.AsSpan(0, End).CopyTo(bigger);
+            ArrayPool<byte>.Shared.Return(buffer);
+            Input = buffer = bigger;
             size = Math.Min(max, bigger.Length);
         }
-        return Input.AsSpan(End, size - End);
+        return buffer.AsSpan(End, size - End);
     }
 }

@@ -37,7 +37,12 @@ sha256sum scripts/{blind-baseline.sh,blind-baseline-report.mjs,repeatability.mjs
 app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 peers=artifacts/peers
 if [[ $* == --paired-built ]]; then
-  # The recovery study calibrates the actual comparison executables.
+  # Calibrate the actual comparison executables, including a staged
+  # baseline when the candidate is built in the main tree.
+  if [[ -n ${BLIND_ROOT:-} ]]; then
+    revision=${BLIND_REVISION:?supply the baseline revision}
+    cd "$BLIND_ROOT"
+  fi
   readelf -d "$peers/librill_wire.so" | grep 'NEEDED.*libnettle\.' >/dev/null
 else
   git archive "$revision" global.json Directory.Build.props src samples scripts/build-wire.sh \

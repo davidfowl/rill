@@ -1,6 +1,9 @@
 name: Matched transport comparison
 
 on:
+  push:
+    branches: [perf/input-tail]
+    paths: [scripts/compare-input.sh]
   workflow_dispatch:
     inputs:
       runner:
@@ -13,7 +16,7 @@ on:
         default: openssl
       layout:
         type: choice
-        options: [paired, shared, isolated, isolated315, isolated-overlap, refresh, turn, write, dequeue, readwait, waitbatch, context, scratch, scratch-both, prefix, shared315, prefix-both, constants]
+        options: [paired, shared, isolated, isolated315, isolated-overlap, refresh, turn, write, dequeue, readwait, waitbatch, context, scratch, scratch-both, prefix, shared315, prefix-both, constants, input]
         default: paired
 
 permissions:
@@ -24,12 +27,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(inputs.runner == 'both' && '["ubuntu-latest","ubuntu-24.04-arm"]' || format('["{0}"]', inputs.runner)) }}
+        runner: ${{ fromJSON((github.event_name == 'push' || inputs.runner == 'both') && '["ubuntu-latest","ubuntu-24.04-arm"]' || format('["{0}"]', inputs.runner)) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     env:
-      LAYOUT: ${{ inputs.layout == 'scratch-both' && 'scratch' || inputs.layout == 'prefix-both' && 'prefix' || inputs.layout }}
-      MATCH_HANDSHAKE: ${{ inputs.handshake }}
+      LAYOUT: ${{ github.event_name == 'push' && 'input' || inputs.layout == 'scratch-both' && 'scratch' || inputs.layout == 'prefix-both' && 'prefix' || inputs.layout }}
+      MATCH_HANDSHAKE: ${{ github.event_name == 'push' && 'nettle' || inputs.handshake }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,7 +80,8 @@ jobs:
         if: always()
         run: |
           for dir in artifacts/scratch artifacts/prefix artifacts/receive; do
-            for file in manifest.txt pressure.csv loaded.csv lanes.csv tcp.csv network.csv resident.csv lifetime.csv allocations.csv intervals.txt wait.csv wait-code.txt stack-code.txt; do
+            for file in manifest.txt pressure.csv loaded.csv lanes.csv tcp.csv network.csv resident.csv lifetime.csv allocations.csv intervals.txt wait.csv wait-code.txt stack-code.txt input.csv input-code.txt \
+              blind/{manifest.txt,pressure.csv,lanes.csv,key.txt,binaries.sha256,scripts.sha256}; do
               if [[ -s $dir/$file ]]; then
                 echo "BEGIN $dir/$file"
                 cat "$dir/$file"

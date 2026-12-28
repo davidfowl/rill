@@ -10,7 +10,7 @@ layout=${LAYOUT:-paired}
 study=$layout
 reserve=0
 case $study in
-  prefix|constants) layout=paired; reserve=1 ;;
+  prefix|constants|input) layout=paired; reserve=1 ;;
   shared315) layout=shared; reserve=1 ;;
   isolated315|isolated-overlap) layout=isolated ;;
   refresh|turn|write|dequeue|readwait|waitbatch|context|scratch) layout=paired ;;
@@ -26,7 +26,7 @@ case $layout in
     profiles=(candidate tokio cpp libuv netty kestrel)
     order=(0 1 5 2 4 3)
     rounds=3 stride=2 warm=4 policy=other ordering=shuffle ;;
-  *) echo "Expected LAYOUT=paired, shared, shared315, isolated, isolated315, isolated-overlap, refresh, turn, write, dequeue, readwait, waitbatch, context, prefix, constants or scratch" >&2; exit 1 ;;
+  *) echo "Expected LAYOUT=paired, shared, shared315, isolated, isolated315, isolated-overlap, refresh, turn, write, dequeue, readwait, waitbatch, context, prefix, constants, input or scratch" >&2; exit 1 ;;
 esac
 out=$root/artifacts/receive
 if [[ -e $out ]]; then out=$(mktemp -d "$root/artifacts/receive.XXXXXXXX"); fi
@@ -68,6 +68,9 @@ elif [[ $study == prefix || ($study == shared315 && $version == archived) ]]; th
 elif [[ $study == constants ]]; then
   base=167411f3e79ccc1e4cdabe7ada330017ff521561
   version=archived
+elif [[ $study == input ]]; then
+  base=e618d6ada442d0d9b96fdb35ac29cda884dc7f81
+  version=working
 elif ((reserve)); then
   base=1e6267720d03abde138b8839920233f3ded2fb91
   version=working
@@ -129,6 +132,7 @@ if [[ $layout == paired ]]; then
       refresh|context) file=src/Rill/IProtocol.cs ;;
       turn|dequeue|readwait|prefix) file=src/Rill/Scheduler.cs ;;
       waitbatch) file=src/Rill/Poller.cs ;;
+      input) file=src/Rill/Connections.cs ;;
       write) file=benchmarks/Rill.Benchmarks/MatchedProtocol.cs ;;
       *) exit 1 ;;
     esac
@@ -214,6 +218,19 @@ unset RILL_WS_ISOLATED_CPU RILL_WS_VERIFIER_CPUS RILL_LEAF_US
       benchmarks/peers/Kestrel/bin/Release/net11.0/Rill.KestrelPeer.dll
   fi
 } | tee "$out/manifest.txt"
+if [[ $study == input ]]; then
+  [[ $provider == nettle ]]
+  # Run the identical old server and the same harness against itself first.
+  # Keep both the private host and the regular artifacts tree intact.
+  mkdir "$stage/control"
+  ln -s "$root/benchmarks" "$stage/control/"
+  ln -s "$stage/baseline/artifacts" "$stage/control/"
+  FOUR_CPUS="$cpus" BLIND_OUTPUT="$out/blind" BLIND_ROOT="$stage/control" BLIND_REVISION="$base" \
+    bash scripts/blind-baseline.sh --paired-built
+  inputSource=$root
+  if [[ $version != working ]]; then inputSource=$stage/candidate; fi
+  bash scripts/compare-input.sh "$stage" "$out" "$rid" "${cpus%%,*}" "$inputSource"
+fi
 if [[ $study == constants ]]; then
   # Capture loop entry through the first stack reservations outside timed runs.
   for name in baseline candidate; do
@@ -334,6 +351,7 @@ for ((r=1;r<=rounds;r++)); do
 done
 
 # Run the separate instrumented JIT control only after the AOT measurements.
+if [[ $study == input ]]; then (cd "$stage/control" && sha256sum --check --status "$out/blind/binaries.sha256"); fi
 DOTNET_gcServer=1 RILL_API=inline-timed RILL_ALLOCATION_PROBES=1 dotnet "$app" allocations 1 \
   2> "$out/intervals.txt" | tee "$out/allocations.csv"
 cat "$out/intervals.txt"

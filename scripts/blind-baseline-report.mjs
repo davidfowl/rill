@@ -11,17 +11,17 @@ export function reportControl(dir) {
   const sha = file=>createHash('sha256').update(readFileSync(join(dir,file))).digest('hex')
   const manifest = lines(dir,'manifest.txt')
   const source = /^source=([0-9a-f]{40}) harness=([0-9a-f]{40}) rid=linux-(x64|arm64) pairs=8$/.exec(manifest[0])
-  assert.ok(source && (source[1]===source[2] || source[1]==='e57dc0eccb7b4e1129d8a9f3bea563e2973faf65'))
+  assert.ok(source)
   const shared = /^study=paired315 cpus=(\d+),(\d+),(\d+),(\d+) policy=SCHED_BATCH warm=2 seconds=4 slack_ns=1 completions=(fifo|ready-all)$/.exec(manifest[1])
   const placement = shared ?? /^study=isolated315 client=(\d+),(\d+) server=(\d+),(\d+) policy=SCHED_OTHER warm=4 seconds=4$/.exec(manifest[1])
   assert.ok(placement && new Set(placement.slice(1,5).map(Number)).size===4)
   const workers=shared?4:2, replies=shared?.[5]??'fifo'
   const lanes=shared?read(dir,'lanes'):[]
   if (shared) {
-    assert.equal(source[1],source[2])
+    assert.ok(source[1]===source[2] || source[1]==='e618d6ada442d0d9b96fdb35ac29cda884dc7f81')
     assert.equal(manifest.at(-2),sha('lanes.csv')+'  lanes.csv')
     assert.equal(lanes.length,64)
-  }
+  } else assert.ok(source[1]===source[2] || source[1]==='e57dc0eccb7b4e1129d8a9f3bea563e2973faf65')
   assert.equal(manifest[2],'gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle')
   assert.ok(manifest.some(s=>s.startsWith('Microsoft.NETCore.App 11.')))
   assert.equal(manifest.at(-1),sha('pressure.csv')+'  pressure.csv')
@@ -91,7 +91,7 @@ export function reportControl(dir) {
   delta('Maximum',...fields.map(k=>Math.max(...deltas.map(d=>d[k])).toFixed(3)),deltas.filter(within).length+'/8')
   out.push('',deltas.every(within)?'Every pair met the repeatability budgets.':'At least one identical-binary pair exceeded a repeatability budget.')
   const sustained = trials.filter(t=>t.verified_by_end>=.99*t.updates).length
-  if (source[1]===source[2]) out.push('',
+  if (shared || source[1]===source[2]) out.push('',
     sustained+'/16 trials verified at least 99% of offered work by cutoff. A repeatable overload cannot qualify a baseline.')
   writeFileSync(join(dir,'summary.md'),out.join('\n')+'\n')
   const pairs=deltas.filter(within).length

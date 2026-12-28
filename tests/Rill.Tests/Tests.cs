@@ -43,6 +43,7 @@ static class Tests
     public static void Run()
     {
         TestOptionBounds();
+        TestInputTail();
         // Check the built library and native load generator. The optional
         // Kestrel reference server is a separate assembly with its own stack.
         foreach (var assembly in new[] { typeof(Server).Assembly, typeof(Peer).Assembly })
@@ -182,6 +183,41 @@ static class Tests
         Console.WriteLine("Admission limit and shutdown passed");
         TestSteals();
     }
+    static void TestInputTail()
+    {
+        var c = new Connection(-1, 0);
+        byte[]? spare = System.Buffers.ArrayPool<byte>.Shared.Rent(Connection.InitialInputBytes);
+        var initial = spare;
+        try
+        {
+            // A pool bucket can be larger than the protocol's actual limit.
+            var tail = c.Tail(7, ref spare);
+            Require(spare == null && c.Input == initial && tail.Length == 7, "Spare or input limit lost");
+            "abcdefg"u8.CopyTo(tail);
+            c.End = 7;
+            Require(c.Tail(7, ref spare).IsEmpty, "Full unconsumed input has writable space");
+            c.Start = 3;
+            tail = c.Tail(7, ref spare);
+            Require(c.Start == 0 && c.End == 4 && tail.Length == 3 && c.Input == initial, "Lost compacted range");
+            "hij"u8.CopyTo(tail);
+            Require(initial.AsSpan(0, 7).SequenceEqual("defghij"u8), "Compaction damaged the unconsumed suffix");
+            c.Release();
+
+            const int limit = Connection.InitialInputBytes + 7;
+            var first = c.Tail(limit, ref spare);
+            first.Fill(42);
+            c.End = first.Length;
+            tail = c.Tail(limit, ref spare);
+            Require(c.Start == 0 && c.End + tail.Length == limit &&
+                !c.Input.AsSpan(0, c.End).ContainsAnyExcept((byte)42), "Growth changed the buffered prefix or limit");
+        }
+        finally
+        {
+            c.Release();
+            if (spare != null) System.Buffers.ArrayPool<byte>.Shared.Return(spare);
+        }
+    }
+
     static void TestOptionBounds()
     {
         // Validate the public bounds without starting 128 threads, allocating

@@ -2,7 +2,8 @@
 import {readFileSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {checkLanes, natural, target} from './reply-checks.mjs'
-import {read} from './trial-tables.mjs'
+import {lines,median,read,table} from './trial-tables.mjs'
+import {reportControl} from './blind-baseline-report.mjs'
 
 const dir = process.argv[2] ?? 'artifacts/receive'
 const files = {}
@@ -37,10 +38,11 @@ function report(files) {
   const prefix = manifest.includes('study=prefix ')
   const shared315 = manifest.includes('study=shared315 ')
   const constants = manifest.includes('study=constants ')
-  const reserve = prefix || constants || shared315
+  const input = manifest.includes('study=input ')
+  const reserve = prefix || constants || shared315 || input
   const pooled = calls || context || scratch || overlap || reserve || manifest.includes('study=isolated315')
   const offer = pooled ? 315000 : 300000
-  const paired = refresh || turn || write || dequeue || readwait || waitbatch || context || calls || scratch || prefix || constants
+  const paired = refresh || turn || write || dequeue || readwait || waitbatch || context || calls || scratch || prefix || constants || input
   const currentOrArchived = manifest.includes('version=working') || ((paired || shared315) && manifest.includes('version=archived'))
   check(!optimized || (shared || paired) && currentOrArchived, 'optimized configuration')
   if (paired) check(optimized && !shared && rounds===(calls?5:4) && warm===2, 'paired comparison')
@@ -173,6 +175,7 @@ function report(files) {
       'Four client and server pairs share four logical CPUs under SCHED_BATCH. Each pair is pinned to one CPU.'),
     '', 'Each server uses the same compiled application protocol. Rill uses speed-optimized Native AOT, Server GC, worker reply reuse, a timing wheel and readiness batching.'+
         (optimized?' Rill runs without diagnostic lifetime counters.':' Shutdown counters are enabled on Rill.'),'']
+  if (input) inputReport(out,manifest)
   if (write) out.push('Both builds use the same runtime source. Rill before submits a ReadOnlyMemory slice. The candidate passes the array, offset and length directly.','')
   if (dequeue) out.push('Rill before looks up the connection to dequeue it, then looks it up again to run the turn. The candidate reuses one lookup for both operations when stealing is disabled. Both use the same intrusive FIFO.','')
   if (readwait) out.push('The candidate skips publication when an owner has an unchanged read watch and no outstanding timer hint. Both builds use the same single lookup to dequeue a connection.','')
@@ -320,4 +323,48 @@ function report(files) {
     row(mode,names[id],stat(a,t=>1000*t.polls/t.turns),stat(a,'repeats',0),stat(a,'turns',0))
   }
   return out.join('\n')+'\n'
+}
+
+function inputReport(out,manifest) {
+  const blind=join(dir,'blind'), control=reportControl(blind)
+  const [,base,revision,cpus]=manifest.match(/^baseline=([a-f0-9]{40}) candidate=[a-f0-9]{40} version=\w+ harness=([a-f0-9]{40}) cpus=([\d,]+)/)
+  const [source,placement]=lines(blind,'manifest.txt')
+  if (base!=='e618d6ada442d0d9b96fdb35ac29cda884dc7f81' || !source.startsWith('source='+base+' harness='+revision+' ') ||
+      placement!=='study=paired315 cpus='+cpus+' policy=SCHED_BATCH warm=2 seconds=4 slack_ns=1 completions=fifo')
+    throw Error('Input calibration source or placement')
+  for (const line of lines(blind,'binaries.sha256')) {
+    if (!manifest.split('\n').includes(line.replace('  artifacts/peers/aot-speed/', '  baseline/artifacts/peers/aot-speed/')))
+      throw Error('Input baseline binary changed '+line)
+  }
+  out.push('## Same-binary calibration','',
+    control.pairs+'/8 [blinded pairs](blind/summary.md) met all budgets. '+control.sustained+'/16 trials verified at least 99% by cutoff. '+
+    (control.qualified?'The calibration passed.':'The calibration failed. Treat TCP results as descriptive.'),'',
+    '## Isolated input replay','',
+    'Median ns per visit to one of 4,096 slots. Each pair alternates order. All measured loops used zero managed bytes. '+
+    'The [call sites](input-code.txt) come from the Native AOT replay and the matched TCP server.','')
+  const rows=read(dir,'input'), modes=['Whole','Split','Compact']
+  const code=lines(dir,'input-code.txt')
+  if (rows.length!==120 || code.filter(s=>/^Rill_.* (\d+) bytes$/.test(s)).length!==4) throw Error('Input observations')
+  const row=table(out,'Compiler','Read pattern','Before','Candidate','Lower pairs')
+  for (const runtime of ['jit','aot']) {
+    const data=modes.map(()=>[])
+    for (let run=1;run<=10;run++) {
+      const first=run%2?'baseline':'candidate'
+      const pair=[first,first==='baseline'?'candidate':'baseline']
+      for (const profile of pair) for (const [i,mode] of modes.entries()) {
+        const t=rows.shift()
+        if (t.runtime!==runtime || t.run!==run || t.profile!==profile || t.mode!==mode ||
+          t.turns!==1048576 || t.ns<=0 || t.checksum!==267386880 || t.allocated_B!==0)
+          throw Error('Input replay order, checksum or allocation')
+        data[i].push(t)
+      }
+    }
+    for (const [i,mode] of modes.entries()) {
+      const sample=p=>data[i].filter(t=>t.profile===p)
+      const a=sample('baseline'), b=sample('candidate')
+      const cost=g=>median(g,t=>t.ns/t.turns).toFixed(2)
+      row(runtime==='jit'?'JIT':'Native AOT',mode,cost(a),cost(b),b.filter((t,j)=>t.ns<a[j].ns).length+'/10')
+    }
+  }
+  out.push('')
 }
