@@ -6,8 +6,14 @@ import assert from 'node:assert/strict'
 const dir=process.argv[2]
 const read=name=>readFileSync(join(dir,name),'utf8').trim()
 const header=read('manifest.txt').split('\n')[0]
-assert.match(header,/^revision=[0-9a-f]{40} client=\d+,\d+ server=\d+,\d+ workers=2 rounds=3 warm=2 seconds=4$/)
-assert.equal(new Set(header.split('client=')[1].split(' workers=')[0].split(/,| server=/)).size,4)
+const config=/^revision=[0-9a-f]{40} client=([\d,]+) server=([\d,]+) workers=([24]) rounds=3 warm=2 seconds=4$/.exec(header)
+assert.ok(config)
+const [client,server]=config.slice(1,3).map(list=>list.split(',').map(Number))
+const workers=Number(config[3]), ownership=workers===4
+assert.equal(client.length,workers)
+assert.equal(server.length,workers)
+if(ownership) assert.deepEqual(client,server)
+assert.equal(new Set([...client,...server]).size,4)
 function csv(file){
   const [columns,...rows]=read(file).split('\n')
   const keys=columns.split(',')
@@ -17,10 +23,14 @@ function csv(file){
     return Object.fromEntries(keys.map((key,i)=>[key,values[i]===''?null:Number.isFinite(+values[i])?+values[i]:values[i]]))
   })
 }
-const pressure=csv('pressure.csv'), split=csv('split.csv')
+const pressure=csv('pressure.csv'), split=ownership?[]:csv('split.csv')
 const profiles=['rill','cpp','tokio','libuv','netty','kestrel']
 const names=['Rill','C++ epoll','Tokio','libuv','Netty','Kestrel']
-const scenarios={
+const scenarios=ownership?{
+  paired300:[3,300000,'fixed',16,1], shuffle300:[3,300000,'fixed',16,1],
+  paired315:[3,315000,'fixed',16,1], shuffle315:[3,315000,'fixed',16,1],
+  paired360:[3,360000,'fixed',16,1], shuffle360:[3,360000,'fixed',16,1]
+}:{
   low:[1,120000,'split',256,1],
   split:[3,300000,'split',256,1],
   grouped:[1,300000,'split',256,16],
@@ -29,17 +39,17 @@ const scenarios={
   elastic:[6,315000,'pooled-elastic',256,8],
   reserve:[6,360000,'pooled-elastic',256,8]
 }
-assert.equal(pressure.length,78)
-assert.equal(split.length,24)
+assert.equal(pressure.length,ownership?54:78)
+assert.equal(split.length,ownership?0:24)
 const near=(x,y)=>Math.abs(x-y)<0.001
 const same=(x,t)=>x.scenario===t.scenario && x.profile===t.profile && x.run===t.run
 for(const t of pressure){
   const [count,rate,pacing,window,refill]=scenarios[t.scenario]
   assert.ok(profiles.slice(0,count).includes(t.profile))
   assert.equal(t.engine,t.profile==='rill'?'match-aot-speed-wheel':'match-'+t.profile)
-  assert.ok(t.workers===2 && t.senders===(pacing==='split'?1:2) &&
+  assert.ok(t.workers===workers && t.senders===(pacing==='split'?1:workers) &&
     t.pacing===pacing && t.rate===rate && t.window===window && t.refill===refill &&
-    t.masks==='buffer' && t.completions==='fifo' && t.ordering==='shuffle' && t.read_probes===0)
+    t.masks==='buffer' && t.completions==='fifo' && t.ordering===(t.scenario.startsWith('paired')?'paired':'shuffle') && t.read_probes===0)
   assert.ok(t.clients===4096 && t.idle_ms===3000 && t.expired===4 && t.least>0 &&
     t.least*4092<=t.updates && t.most*4092>=t.updates && t.seconds>=3.999 && t.updates===4*rate)
   assert.ok(near(t.updates_s*t.seconds,t.updates) && near(t.client_us_update*t.updates/1e6,t.client_cores*t.seconds) &&
@@ -81,26 +91,45 @@ function group(scenario,i){
   assert.deepEqual(a.map(t=>t.run),[1,2,3])
   return a
 }
-rows.push('# WebSocket dispatch and verification','',
-  'Three runs per row. Four seconds of scheduled arrivals after two seconds of warm-up. Each run includes a 125 ms paced primer in the warm-up and checks every reply through drain. Client and server use separate CPU pairs. Times and rates are medians.','',
-  '## Two senders with inline verification','',
-  'Batch uses 16 slots per sender. Elastic starts with 16 and permits up to 256 by probing the head. All use groups of eight. Forced reads count refills that needed room after a failed probe. A dash marks the batch policy, which always uses blocking reads. Passes count runs over 300K verified/s by cutoff with server CPU below 4.5 µs/update and scheduled p99 below 500 µs in the same trial.','')
-table(['Offer k/s and mode','Server','Verified k/s','Client µs','Server µs','User µs','Forced reads','Dispatch p99 µs','Send p99 µs','Scheduled p99 µs','Min/max progress','Passes'])
-for(const scenario of ['batch','elastic','reserve'])for(let i=0;i<6;i++){
-  const a=group(scenario,i)
-  row(a[0].rate/1000+' '+(scenario==='batch'?'batch':'elastic'),names[i],median(a,t=>t.verified_by_end/4000,3),
-    median(a,t=>t.client_us_update),median(a,t=>t.cpu_us_update),median(a,t=>1e6*t.server_user_s/t.updates),
-    scenario==='batch'?'—':median(a,t=>t.fallbacks,0),median(a,t=>t.dispatch_p99_us,0),median(a,t=>t.p99_us,0),
-    median(a,t=>t.scheduled_p99_us,0),median(a,t=>100*t.least/t.most,1)+'%',a.filter(pass).length+'/3')
-}
-rows.push('','## One writer and one verifier','',
-  'The writer sends each update at or after its target. Publication groups control when the verifier sees the slots. The writer waits for credit only when 256 slots are outstanding. Posted counts completed writes by the cutoff. Write time includes encoding, masking, the send and any descheduling in that interval. Writer and reader CPU include spinning.','')
-table(['Offer k/s and group','Server','Posted k/s','Verified k/s','Writer CPU µs','Reader CPU µs','Server CPU µs','Encode and write µs','Waiting for space ms','Write return p99 µs','Scheduled p99 µs','No waits'])
-for(const scenario of ['low','split','grouped','burst'])for(let i=0;i<scenarios[scenario][0];i++){
-  const a=group(scenario,i)
-  row(a[0].rate/1000+' × '+a[0].refill,names[i],median(a,t=>t.posted/4000,3),median(a,t=>t.verified_by_end/4000,3),
-      median(a,t=>t.writer_cpu_ns/t.updates/1000),median(a,t=>t.reader_cpu_ns/t.updates/1000),
-      median(a,t=>t.cpu_us_update),median(a,t=>t.write_ns/t.updates/1000),median(a,t=>t.wait_ns/1e6),
-      median(a,t=>t.return_p99_us,0),median(a,t=>t.scheduled_p99_us,0),a.filter(t=>t.waits===0).length+'/3')
-}
+if(ownership) placement()
+else verification()
 writeFileSync(join(dir,'summary.md'),rows.join('\n')+'\n')
+
+function placement(){
+  rows.push('# Who sends an update to each worker?','',
+    'Each of four CPUs hosts one pinned sender and one pinned worker under Linux SCHED_BATCH. In paired order each sender talks to its local worker. In shuffled order it visits connections across the four workers. Both use 16 slots per sender, single refills and a fixed arrival schedule with a paced primer. Each cell is the median of three runs.','',
+    'Verified rates count replies checked before four seconds. The latency clock starts when each arrival is due. CPU includes the drain. A pass requires over 300K verified/s, under 4.5 µs of server CPU per update and under 500 µs scheduled p99 in the same run.','')
+  table(['Offer k/s and order','Server','Verified k/s','Client µs','Server µs','User µs','Dispatch p99 µs','Send p99 µs','Scheduled p99 µs','Worst run p99 µs','Min/max progress','Passes'])
+  for(const scenario of Object.keys(scenarios))for(let i=0;i<3;i++){
+    const a=group(scenario,i)
+    row(a[0].rate/1000+' '+a[0].ordering,names[i],median(a,t=>t.verified_by_end/4000,3),
+      median(a,t=>t.client_us_update),median(a,t=>t.cpu_us_update),median(a,t=>1e6*t.server_user_s/t.updates),
+      median(a,t=>t.dispatch_p99_us,0),median(a,t=>t.p99_us,0),median(a,t=>t.scheduled_p99_us,0),
+      Math.max(...a.map(t=>t.scheduled_p99_us)),median(a,t=>100*t.least/t.most,1)+'%',a.filter(pass).length+'/3')
+  }
+}
+
+function verification(){
+  rows.push('# WebSocket dispatch and verification','',
+    'Three runs per row. Four seconds of scheduled arrivals after two seconds of warm-up. Each run includes a 125 ms paced primer in the warm-up and checks every reply through drain. Client and server use separate CPU pairs. Times and rates are medians.','',
+    '## Two senders with inline verification','',
+    'Batch uses 16 slots per sender. Elastic starts with 16 and permits up to 256 by probing the head. All use groups of eight. Forced reads count refills that needed room after a failed probe. A dash marks the batch policy, which always uses blocking reads. Passes count runs over 300K verified/s by cutoff with server CPU below 4.5 µs/update and scheduled p99 below 500 µs in the same trial.','')
+  table(['Offer k/s and mode','Server','Verified k/s','Client µs','Server µs','User µs','Forced reads','Dispatch p99 µs','Send p99 µs','Scheduled p99 µs','Min/max progress','Passes'])
+  for(const scenario of ['batch','elastic','reserve'])for(let i=0;i<6;i++){
+    const a=group(scenario,i)
+    row(a[0].rate/1000+' '+(scenario==='batch'?'batch':'elastic'),names[i],median(a,t=>t.verified_by_end/4000,3),
+      median(a,t=>t.client_us_update),median(a,t=>t.cpu_us_update),median(a,t=>1e6*t.server_user_s/t.updates),
+      scenario==='batch'?'—':median(a,t=>t.fallbacks,0),median(a,t=>t.dispatch_p99_us,0),median(a,t=>t.p99_us,0),
+      median(a,t=>t.scheduled_p99_us,0),median(a,t=>100*t.least/t.most,1)+'%',a.filter(pass).length+'/3')
+  }
+  rows.push('','## One writer and one verifier','',
+    'The writer sends each update at or after its target. Publication groups control when the verifier sees the slots. The writer waits for credit only when 256 slots are outstanding. Posted counts completed writes by the cutoff. Write time includes encoding, masking, the send and any descheduling in that interval. Writer and reader CPU include spinning.','')
+  table(['Offer k/s and group','Server','Posted k/s','Verified k/s','Writer CPU µs','Reader CPU µs','Server CPU µs','Encode and write µs','Waiting for space ms','Write return p99 µs','Scheduled p99 µs','No waits'])
+  for(const scenario of ['low','split','grouped','burst'])for(let i=0;i<scenarios[scenario][0];i++){
+    const a=group(scenario,i)
+    row(a[0].rate/1000+' × '+a[0].refill,names[i],median(a,t=>t.posted/4000,3),median(a,t=>t.verified_by_end/4000,3),
+        median(a,t=>t.writer_cpu_ns/t.updates/1000),median(a,t=>t.reader_cpu_ns/t.updates/1000),
+        median(a,t=>t.cpu_us_update),median(a,t=>t.write_ns/t.updates/1000),median(a,t=>t.wait_ns/1e6),
+        median(a,t=>t.return_p99_us,0),median(a,t=>t.scheduled_p99_us,0),a.filter(t=>t.waits===0).length+'/3')
+  }
+}

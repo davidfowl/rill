@@ -108,11 +108,13 @@ jobs:
           node scripts/rate-report.mjs benchmarks/results/rates/paired-arm64
           for arch in x64 arm64; do
             node scripts/websocket-report.mjs "benchmarks/results/websocket/$arch"
+            node scripts/verification-report.mjs "benchmarks/results/verification/$arch"
+            node scripts/poll-batch-report.mjs "benchmarks/results/waitbatch/$arch"
             node scripts/arrival-report.mjs "benchmarks/results/arrivals/$arch"
             node scripts/fifo-report.mjs "benchmarks/results/fifo/$arch"
             node scripts/rate-report.mjs "benchmarks/results/rates/$arch"
             node scripts/poller-report.mjs "benchmarks/results/pollers/admission/$arch"
-            for study in dequeue readwait comparison; do
+            for study in dequeue readwait comparison waitbatch; do
               node scripts/receive-report.mjs "benchmarks/results/$study/$arch"
               awk -F, 'NF!=12 || $9!=0 || $10!=0 || $11<4096 || $12<4096 {exit 1} END {if (NR!=3) exit 1}' \
                 "benchmarks/results/$study/$arch/allocations.csv"
@@ -120,6 +122,7 @@ jobs:
             node scripts/write-report.mjs "benchmarks/results/write-range/$arch"
             node scripts/receive-report.mjs "benchmarks/results/write-range/tcp-$arch"
           done
+          node scripts/verification-report.mjs benchmarks/results/verification/epyc
           for file in benchmarks/results/worker-allocations/{x64,arm64,standard-x64}/allocations.csv benchmarks/results/{write-range/workers-x64,websocket/standard-x64}/allocations.csv; do
             awk -F, 'NR==1 {next} NF!=13 || $10!=0 || $11!=0 || $12<4096 || $13<4096 {exit 1} END {if (NR!=19) exit 1}' \
               "$file"

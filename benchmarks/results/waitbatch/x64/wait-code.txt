@@ -1,0 +1,138 @@
+CPU 0
+b07c2998f08ec39d4db1e3b82ff9b918b8312338e4b88c6922f4b53eb5605d40  probe-baseline/Rill.Benchmarks
+4aed92964dda94b39e133d0dc0083a2bedb9f4f0cb438e2942d14493a5fe7a7c  probe-candidate/Rill.Benchmarks
+baseline Rill_Rill_Poller_Epoll__Wait
+f3640: push %rbp
+f3641: push %r15
+f3643: push %r14
+f3645: push %r13
+f3647: push %r12
+f3649: push %rbx
+f364a: sub $0x18,%rsp
+f364e: lea 0x40(%rsp),%rbp
+f3653: mov 0xe90de(%rip),%rax # 1dc738
+f365a: mov %rax,-0x38(%rbp)
+f365e: mov %rdi,%rbx
+f3661: mov %rsi,%r14
+f3664: mov %edx,%r15d
+f3667: mov %r15d,%edi
+f366a: shl $0x4,%edi
+f366d: mov %rdi,%r13
+f3670: test %r13,%r13
+f3673: je f368a
+f3675: add $0xf,%r13
+f3679: shr $0x4,%r13
+f367d: push $0x0
+f367f: push $0x0
+f3681: dec %r13
+f3684: jne f367d
+f3686: lea (%rsp),%r13
+f368a: mov %rbx,%rdi
+f368d: mov %r13,%rsi
+f3690: mov %r15d,%edx
+f3693: call f3450
+f3698: mov %eax,%r12d
+f369b: xor %edi,%edi
+f369d: xor %eax,%eax
+f369f: test %r12d,%r12d
+f36a2: jg f36ec
+f36a4: mov %edi,-0x2c(%rbp)
+f36a7: mov -0x2c(%rbp),%eax
+f36aa: lea 0xe9087(%rip),%r8 # 1dc738
+f36b1: mov (%r8),%r8
+f36b4: cmp %r8,-0x38(%rbp)
+f36b8: je f36bf
+f36ba: call 16c30
+f36bf: nop
+f36c0: lea -0x28(%rbp),%rsp
+f36c4: pop %rbx
+f36c5: pop %r12
+f36c7: pop %r13
+f36c9: pop %r14
+f36cb: pop %r15
+f36cd: pop %rbp
+f36ce: ret
+f36cf: mov %edi,-0x2c(%rbp)
+f36d2: mov 0x14(%rbx),%edi
+f36d5: xor %esi,%esi
+f36d7: call f00c0
+f36dc: xor %eax,%eax
+f36de: mov %eax,0x8(%rbx)
+f36e1: mov -0x30(%rbp),%eax
+f36e4: cmp %r12d,%eax
+f36e7: jge f36a7
+f36e9: mov -0x2c(%rbp),%edi
+f36ec: inc %eax
+f36ee: mov %eax,-0x30(%rbp)
+f36f1: mov %eax,%esi
+f36f3: imul 0x10(%rbx),%esi
+f36f7: movslq %esi,%rsi
+f36fa: mov -0x8(%rsi,%r13,1),%rsi
+f36ff: rex.W
+candidate Rill_Rill_Poller_Epoll__Wait
+f3640: push %rbp
+f3641: push %r15
+f3643: push %r14
+f3645: push %r13
+f3647: push %r12
+f3649: push %rbx
+f364a: sub $0x18,%rsp
+f364e: lea 0x40(%rsp),%rbp
+f3653: mov 0xe90de(%rip),%rax # 1dc738
+f365a: mov %rax,-0x38(%rbp)
+f365e: mov %rdi,%rbx
+f3661: mov %rsi,%r14
+f3664: mov %edx,%r15d
+f3667: mov %r15d,%edi
+f366a: shl $0x4,%edi
+f366d: mov %rdi,%r13
+f3670: test %r13,%r13
+f3673: je f36a0
+f3675: mov %r13,%rsi
+f3678: add $0xf,%rsi
+f367c: and $0xfffffffffffffff0,%rsi
+f3680: neg %rsi
+f3683: add %rsp,%rsi
+f3686: jb f368a
+f3688: xor %esi,%esi
+f368a: test %esp,(%rsp)
+f368d: sub $0x1000,%rsp
+f3694: cmp %rsi,%rsp
+f3697: jae f368a
+f3699: mov %rsi,%rsp
+f369c: lea (%rsp),%r13
+f36a0: mov %rbx,%rdi
+f36a3: mov %r13,%rsi
+f36a6: mov %r15d,%edx
+f36a9: call f3450
+f36ae: mov %eax,%r12d
+f36b1: xor %edi,%edi
+f36b3: xor %eax,%eax
+f36b5: test %r12d,%r12d
+f36b8: jg f3702
+f36ba: mov %edi,-0x2c(%rbp)
+f36bd: mov -0x2c(%rbp),%eax
+f36c0: lea 0xe9071(%rip),%r8 # 1dc738
+f36c7: mov (%r8),%r8
+f36ca: cmp %r8,-0x38(%rbp)
+f36ce: je f36d5
+f36d0: call 16c30
+f36d5: nop
+f36d6: lea -0x28(%rbp),%rsp
+f36da: pop %rbx
+f36db: pop %r12
+f36dd: pop %r13
+f36df: pop %r14
+f36e1: pop %r15
+f36e3: pop %rbp
+f36e4: ret
+f36e5: mov %edi,-0x2c(%rbp)
+f36e8: mov 0x14(%rbx),%edi
+f36eb: xor %esi,%esi
+f36ed: call f00c0
+f36f2: xor %eax,%eax
+f36f4: mov %eax,0x8(%rbx)
+f36f7: mov -0x30(%rbp),%eax
+f36fa: cmp %r12d,%eax
+f36fd: jge f36bd
+f36ff: .byte 0x8b

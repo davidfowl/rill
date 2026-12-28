@@ -18,6 +18,15 @@ The script runs TLC on [one-shot with stealing](Steal.cfg) and [persistent level
 | [Level](https://github.com/davidfowl/rill/actions/runs/52186673893/job/161376553001) | 3,402 | 629 | 18 | Passed |
 | TX lifetime | 24,040 | 4,547 | 21 | Passed |
 | [Receive handoff](https://github.com/davidfowl/rill/actions/runs/52160850130/job/161293174521) | 17,257 | 2,895 | 13 | Safety passed |
+| [WebSocket verification](https://github.com/davidfowl/rill/actions/runs/52198291170/job/161413908281) | 1,038 | 674 | 37 | Passed |
+
+## When can the next update reuse a socket?
+
+The [split client](../benchmarks/Rill.Benchmarks/SplitSender.cs) dispatches updates on one thread and checks replies on another. A new update changes the expected sequence and total on its socket. The verifier must finish checking that state before the writer uses the same socket again. The writer publishes complete FIFO slots, and the verifier releases one slot after each successful check. Both counters use release stores and acquire loads.
+
+[SplitSender.tla](SplitSender.tla) visits four active sockets in cyclic order for nine updates. Each ring capacity from one to four is paired with every publication group that fits. `LiveSlots` checks the ring entries and the per-socket expected state, including the reply currently being verified. `Drains` requires all nine replies to be checked. The model assumes eventual replies, weak fairness and ordered publication. It abstracts the .NET memory model, deadlines, transport failures and shutdown.
+
+The two negative controls in [check-model.sh](../scripts/check-model.sh) release a slot when verification begins and omit publication of the final short group respectively. TLC detects overwritten state in the first case and a deadlock in the second. [TCP tests](../tests/split.mjs) exercise the actual one-slot and full-cycle limits with a silent connection.
 
 ## The lost wakeup
 

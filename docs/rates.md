@@ -2,6 +2,8 @@
 
 [Six transports on x64](../benchmarks/results/rates/x64/summary.md) · [Six on Arm64](../benchmarks/results/rates/arm64/summary.md) · [Paired Arm64](../benchmarks/results/rates/paired-arm64/summary.md) · [FIFO study](fifo.md)
 
+The [follow-up](verification.md) separates the writer and verifier on different CPUs and timestamps each completed client write.
+
 **The V3 client and Rill sustained a 360K/s offer together but missed the latency target in all three attempts.** At 300K/s they met the scheduled p99 target in two of three instrumented trials and missed the server CPU target in all three. Waiting for earlier replies still gates subsequent sends. Proving independent client capacity will require separating dispatch from reply collection while preserving deadlines, bounded in-flight work and state verification.
 
 ## Which clock?

@@ -1,0 +1,101 @@
+CPU 0
+ce47e117914d7e19e1a0f8a819050f37955c00865a3078c5c1c8ca79d7caaad7  probe-baseline/Rill.Benchmarks
+60b7c269103055a4de1bbcafb45894a666f3ed359054f9f02ff37c5593b26148  probe-candidate/Rill.Benchmarks
+baseline Rill_Rill_Poller_Epoll__Wait
+c7a40: sub sp, sp, #0x60
+c7a44: stp x19, x20, [sp, #16]
+c7a48: stp x21, x22, [sp, #32]
+c7a4c: stp x23, x24, [sp, #48]
+c7a50: stp x25, x26, [sp, #64]
+c7a54: stp x29, x30, [sp, #80]
+c7a58: add x29, sp, #0x50
+c7a5c: adrp x4, 1ba000
+c7a60: add x4, x4, #0xfc8
+c7a64: ldr x4, [x4]
+c7a68: stur x4, [x29, #-72]
+c7a6c: mov x19, x0
+c7a70: mov x21, x1
+c7a74: mov w20, w2
+c7a78: lsl w0, w20, #4
+c7a7c: mov w0, w0
+c7a80: mov x22, x0
+c7a84: tst x22, x22
+c7a88: b.eq c7aa4
+c7a8c: add x22, x22, #0xf
+c7a90: and x22, x22, #0xfffffffffffffff0
+c7a94: stp xzr, xzr, [sp, #-16]!
+c7a98: subs x22, x22, #0x10
+c7a9c: b.ne c7a94
+c7aa0: mov x22, sp
+c7aa4: mov x0, x19
+c7aa8: mov x1, x22
+c7aac: mov w2, w20
+c7ab0: bl c7800
+c7ab4: asr w23, w0, #0
+c7ab8: mov w24, wzr
+c7abc: mov w2, wzr
+c7ac0: cmp w23, #0x0
+c7ac4: b.le c7b20
+c7ac8: add w25, w2, #0x1
+c7acc: ldr w0, [x19, #16]
+c7ad0: mul w0, w25, w0
+c7ad4: add x0, x22, w0, sxtw
+c7ad8: ldur x0, [x0, #-8]
+c7adc: cmn x0, #0x1
+c7ae0: b.eq c7b00
+c7ae4: add w1, w24, #0x1
+c7ae8: asr w26, w1, #0
+c7aec: cmp w24, w20
+c7af0: b.cs c7b60
+c7af4: str x0, [x21, w24, uxtw #3]
+c7af8: mov w24, w26
+c7afc: b c7b14
+candidate Rill_Rill_Poller_Epoll__Wait
+c7a40: sub sp, sp, #0x60
+c7a44: stp x19, x20, [sp, #16]
+c7a48: stp x21, x22, [sp, #32]
+c7a4c: stp x23, x24, [sp, #48]
+c7a50: stp x25, x26, [sp, #64]
+c7a54: stp x29, x30, [sp, #80]
+c7a58: add x29, sp, #0x50
+c7a5c: adrp x4, 1ba000
+c7a60: add x4, x4, #0xfe8
+c7a64: ldr x4, [x4]
+c7a68: stur x4, [x29, #-72]
+c7a6c: mov x19, x0
+c7a70: mov x21, x1
+c7a74: mov w20, w2
+c7a78: lsl w0, w20, #4
+c7a7c: mov w0, w0
+c7a80: mov x22, x0
+c7a84: tst x22, x22
+c7a88: b.eq c7ac4
+c7a8c: mov x1, x22
+c7a90: add x1, x1, #0xf
+c7a94: and x1, x1, #0xfffffffffffffff0
+c7a98: subs x1, sp, x1
+c7a9c: b.vc c7aa4
+c7aa0: mov x1, xzr
+c7aa4: ldr wzr, [sp]
+c7aa8: sub x2, sp, #0x1, lsl #12
+c7aac: cmp x2, x1
+c7ab0: b.cc c7abc
+c7ab4: mov sp, x2
+c7ab8: b c7aa4
+c7abc: mov sp, x1
+c7ac0: mov x22, sp
+c7ac4: mov x0, x19
+c7ac8: mov x1, x22
+c7acc: mov w2, w20
+c7ad0: bl c7800
+c7ad4: asr w23, w0, #0
+c7ad8: mov w24, wzr
+c7adc: mov w2, wzr
+c7ae0: cmp w23, #0x0
+c7ae4: b.le c7b40
+c7ae8: add w25, w2, #0x1
+c7aec: ldr w0, [x19, #16]
+c7af0: mul w0, w25, w0
+c7af4: add x0, x22, w0, sxtw
+c7af8: ldur x0, [x0, #-8]
+c7afc: cmn x0, #0x1
