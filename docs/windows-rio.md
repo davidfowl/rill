@@ -2,7 +2,7 @@
 
 [Measured source](https://github.com/davidfowl/rill/commit/4212f97663afe2697030a178e304360e5632956e) · [Windows jobs](https://github.com/davidfowl/rill/actions/runs/52348707789) · [Runner A](../benchmarks/results/windows-rio/iocp/summary.md) · [Runner B](../benchmarks/results/windows-rio/rio/summary.md)
 
-Keep RIO experimental. Its strongest result was small batched echoes with the ordinary IOCP client. Switching both endpoints gave mixed results, and ordinary IOCP handled the application workloads more efficiently. Compare within each runner. The four-processor guests had different AMD EPYC models, a 7763 on A and a 9V74 on B. The server and driver hashes matched across hosts.
+Keep RIO experimental. In the first measurement its strongest result was small batched echoes with the ordinary IOCP client. A [later size study](#receive-and-send-sizes) found a larger effect from the receive size. Switching both endpoints gave mixed results, and ordinary IOCP handled the application workloads more efficiently. Compare within each runner. The four-processor guests had different AMD EPYC models, a 7763 on A and a 9V74 on B. The server and driver hashes matched across hosts.
 
 ## What changed in Rill?
 
@@ -44,7 +44,7 @@ flowchart TD
 
 The worker splits a registered page into disjoint 64-byte receive ranges. A socket keeps its range from its first receive until it closes. A completed read stays in that range and the protocol copies from it. The worker posts the next receive only after the protocol has taken every byte, so a later turn can consume a partial result. The completion cells carry no read payload for RIO. The measured revision instead copied each read into a 64-byte cell and returned the range at completion. Every simultaneous send needs exclusive use of an entire registration. The worker copies output directly into a separately registered page and can send up to 4 KiB on these hosts. It recycles pages at completion and retains the high-water pool until disposal. An idle socket that has never sent anything requires no transmit registration.
 
-Three internal options change these sizes for the [follow-up below](#receive-and-send-sizes). The defaults keep 64-byte receives, page sends and no prewarming.
+Three internal options change these sizes in the [follow-up below](#receive-and-send-sizes). The defaults keep 64-byte receives, page sends and no prewarming.
 
 Registered bytes cover only the page-aligned ranges given to Winsock. Each page currently uses a pinned managed array of up to two pages minus one byte for alignment. Account separately for the regular completion cells, session dictionary, per-socket request queues, runtime and kernel memory. Each worker sizes its completion queue for twice the global connection cap to tolerate concentration on one worker. See the [Windows API notes](native.md#windows-registered-io) for the buffer lifetime rules. This path still copies payloads.
 
@@ -98,13 +98,45 @@ Both servers verified every scheduled WebSocket update. RIO took two turns per u
 
 ## Receive and send sizes
 
-This follow-up is **unmeasured**. The results above predate it.
+[Measured source](https://github.com/davidfowl/rill/commit/73b1ed8fe676c9f47257617a69bbc94e7528d27b) · [Windows jobs](https://github.com/davidfowl/rill/actions/runs/52356395496) · [Runner A](../benchmarks/results/windows-rio-sizes/iocp/summary.md) · [Runner B](../benchmarks/results/windows-rio-sizes/rio/summary.md)
 
-* `RioReceiveBytes` sets the range each socket holds, a power of two from 64 through 4,096. At 512 bytes one receive can cover a 352-byte Redis pipeline. Idle sockets then lock 512 bytes each, 2 MiB at 4,096 sockets.
-* `RioBulkSendBytes` adds a second pool of larger registrations, a multiple of the page size up to 1 MiB. The worker rents one only when the pending output exceeds a page and returns it at completion. Short replies keep using single pages. At 64 KiB a 1 MiB HTTP body needs 17 sends.
-* `RioWarmSends` registers that many send pages on each worker at startup and reserves the session table, so a first burst of writers neither allocates nor registers.
+**A 512-byte receive made RIO faster than ordinary IOCP on Redis in all eight rounds.** Larger send registrations recovered most of the HTTP loss but RIO still delivered about half of IOCP. Keep RIO experimental and keep the 64-byte default until memory at scale is settled.
 
-The [workflow](../.github/workflows/rio-comparison.yml) now rotates ordinary IOCP and five RIO shapes through four rounds of the three application checks. It records turns, CPU, p99, allocation and the high-water registered bytes per trial. It also repeats the 4,096-socket idle snapshot at 512 and 4,096 bytes. The [validator](../scripts/RioReport.cs) checks accounting and registration bounds and adds a table when these records exist. The Windows tests repeat every RIO lifetime check with 512-byte receives, 64 KiB bulk sends and one prewarmed send page, and with 4,096-byte receives.
+Three internal options set the sizes. The results earlier on this page predate them.
+
+* `RioReceiveBytes` sets the range each socket holds, a power of two from 64 through 4,096.
+* `RioBulkSendBytes` adds a second pool of larger registrations, a multiple of the page size up to 1 MiB. The worker rents one only when the pending output exceeds a page and returns it at completion. Short replies keep using single pages.
+* `RioWarmSends` registers that many send pages on each worker at startup and reserves the session table.
+
+The [workflow](../.github/workflows/rio-comparison.yml) rotated ordinary IOCP and five RIO shapes through four rounds of the three application checks on each runner, reversing the order every second round. The clients, workers and windows match the [application checks](#application-checks). Each cell is a median of four fresh servers, shown as runner A / runner B. A was again an EPYC 7763 and B an EPYC 9V74. Registered KiB is the high-water total across both workers.
+
+| Server | Redis M GET/s | Redis CPU µs/GET | Redis turns/pipeline | Redis registered KiB |
+|---|---:|---:|---:|---:|
+| IOCP | 0.437 / 0.728 | 3.81 / 2.16 | 1 / 1 | 0 |
+| RIO, 64-byte receive | 0.152 / 0.264 | 11.91 / 6.99 | 12 / 12 | 72 / 74 |
+| RIO, 512-byte receive | 0.762 / 1.302 | 2.16 / 1.25 | 2 / 2 | 80 / 80 |
+
+With 512 bytes the within-round ratio to IOCP ranged from 1.70 to 1.96 across the eight rounds. Pipeline p99 fell from 1,289 to 764 µs on A and from 763 to 458 µs on B. A pipeline still takes two turns, one for the read and one for the posted reply.
+
+| Server | HTTP Gbit/s | HTTP CPU µs/response | Turns/response | HTTP registered KiB |
+|---|---:|---:|---:|---:|
+| IOCP | 47.50 / 64.20 | 330 / 241 | 5 / 5 | 0 |
+| RIO, page sends | 1.74 / 2.82 | 8,969 / 5,630 | 258 / 258 | 40 / 40 |
+| RIO, 64 KiB bulk sends | 20.24 / 32.07 | 784 / 492 | 18 / 18 | 552 / 552 |
+
+Bulk sends raised RIO goodput 9.4 to 13.6 times within a round. Against IOCP the ratio was 0.42 to 0.57, below one in all eight rounds. Each response still needs 17 registered sends and one copy per send. A larger registration or a path that sends the response memory in place is untested.
+
+| Server | WebSocket alloc B/update | Scheduled p99 ms | Registered KiB |
+|---|---:|---:|---:|
+| IOCP | 0.43 / 0.43 | 19.98 / 18.18 | 0 |
+| RIO, no prewarm | 104.85 / 104.85 | 20.48 / 18.33 | 576 / 576 |
+| RIO, 128 warm sends per worker | 2.40 / 2.40 | 20.35 / 18.37 | 1,536 / 1,536 |
+
+Prewarming removed 97.7% of the measured allocation, identically in all eight rounds. The remaining 2.40 B/update is still above IOCP and its source is unidentified. No trial reported a Gen 0 collection. The paced check offers only 2,560 updates/s, so it says nothing about capacity. RIO still took two turns per update.
+
+Receive size is paid by every open socket. At 4,096 idle sockets RIO registered 256 KiB, 2 MiB and 16 MiB for 64, 512 and 4,096-byte receives. Server working sets were 41.39, 45.79 and 73.82 MiB on A and 41.38, 46.00 and 73.89 MiB on B, against 38.13 and 38.29 MiB for IOCP. These are single snapshots that include runtime startup.
+
+The 64-byte RIO rows also changed since the first measurement, because reads now stay in the registered range. They landed close to the earlier medians. These are paired samples on shared VMs with no identical-build control, 24 clients and loopback. The Redis result needs a repeat with a blinded control and other pipeline sizes before changing a default. The Windows tests repeat every RIO lifetime check with 512-byte receives, 64 KiB bulk sends and one prewarmed send page, and with 4,096-byte receives.
 
 ## Reproduce
 
@@ -126,7 +158,9 @@ For the application runs use the alternating order and environment in the workfl
 ```sh
 dotnet run --file scripts/RioReport.cs -- benchmarks/results/windows-rio/iocp
 dotnet run --file scripts/RioReport.cs -- benchmarks/results/windows-rio/rio
-git diff --exit-code -- benchmarks/results/windows-rio
+dotnet run --file scripts/RioReport.cs -- benchmarks/results/windows-rio-sizes/iocp
+dotnet run --file scripts/RioReport.cs -- benchmarks/results/windows-rio-sizes/rio
+git diff --exit-code -- benchmarks/results/windows-rio benchmarks/results/windows-rio-sizes
 ```
 
 The reports check order, row counts, frame and byte accounting, registration bounds and completion batching. Runner directory names indicate which server ran first for the idle and application measurements. Both contain all six echo combinations. These are paired samples on shared VMs with no CPU pinning or blinded identical-build control. Do not extrapolate to a physical NIC, many-core scaling or small repeatable improvements.
