@@ -39,30 +39,32 @@ jobs:
             "cpus=$([Environment]::ProcessorCount)"
             (dotnet --version)
           ) | Set-Content records/manifest.txt
-      - name: Close WebSockets for 30 seconds per backend and collection mode
+      - name: Close WebSockets for 30 seconds per backend, with and without a send shutdown
         run: |
-          # name = IOCP, post-only flag unused, then RIO receive, bulk and warm sizes
-          $shapes = [ordered]@{ 'iocp' = $null; 'rio-r64' = 64,0,0; 'rio-r512-b64k-warm' = 512,65536,128 }
-          foreach ($round in 1,2) {
-            foreach ($mode in 'quiet','induced','churn') {
-              foreach ($name in $shapes.Keys) {
-                $shape = $shapes[$name]
-                foreach ($variable in 'RILL_RIO_RECEIVE','RILL_RIO_BULK','RILL_RIO_WARM') {
-                  Remove-Item "Env:$variable" -ErrorAction SilentlyContinue
-                }
-                $env:RILL_RIO = [int]($null -ne $shape)
-                $env:RILL_IOCP = [int]($null -eq $shape)
-                if ($null -ne $shape) {
-                  $env:RILL_RIO_RECEIVE = $shape[0]
-                  $env:RILL_RIO_BULK = $shape[1]
-                  $env:RILL_RIO_WARM = $shape[2]
-                }
-                $env:RILL_GC_STUDY = $mode
-                $file = "records\close-$round-$mode-$name"
-                cmd /c "dotnet $env:APP close-stress 30 > $file.csv 2> $file.log"
-                if ($LASTEXITCODE) { Get-Content "$file.log"; throw "Stress failed for $mode $name" }
-                "$round $mode $name $(Get-Content "$file.csv" | Select-Object -Last 1)"
+          # name = RIO receive, bulk and warm sizes, then whether to shut down sends before closing
+          $shapes = [ordered]@{
+            'iocp' = $null; 'rio-r64' = 64,0,0,0; 'rio-r64-shutdown' = 64,0,0,1
+            'rio-r512-b64k-warm' = 512,65536,128,0; 'rio-r512-b64k-warm-shutdown' = 512,65536,128,1
+          }
+          $env:RILL_GC_STUDY = 'quiet'
+          foreach ($round in 1,2,3) {
+            foreach ($name in $shapes.Keys) {
+              $shape = $shapes[$name]
+              foreach ($variable in 'RILL_RIO_RECEIVE','RILL_RIO_BULK','RILL_RIO_WARM','RILL_RIO_SHUTDOWN') {
+                Remove-Item "Env:$variable" -ErrorAction SilentlyContinue
               }
+              $env:RILL_RIO = [int]($null -ne $shape)
+              $env:RILL_IOCP = [int]($null -eq $shape)
+              if ($null -ne $shape) {
+                $env:RILL_RIO_RECEIVE = $shape[0]
+                $env:RILL_RIO_BULK = $shape[1]
+                $env:RILL_RIO_WARM = $shape[2]
+                $env:RILL_RIO_SHUTDOWN = $shape[3]
+              }
+              $file = "records\close-$round-$name"
+              cmd /c "dotnet $env:APP close-stress 30 > $file.csv 2> $file.log"
+              if ($LASTEXITCODE) { Get-Content "$file.log"; throw "Stress failed for $name" }
+              "$round $name $(Get-Content "$file.csv" | Select-Object -Last 1) $(Get-Content "$file.log" | Select-String '^RIOCLOSE')"
             }
           }
       - name: Preserve measurements

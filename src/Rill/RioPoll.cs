@@ -21,6 +21,7 @@ internal sealed class RioPoll : CompletionPoller
     // Diagnostic totals for the process. A socket closed while a request is
     // outstanding, and one closed with nothing outstanding.
     internal static long ClosedWithReceive, ClosedWithSend, ClosedIdle;
+    internal static bool ShutdownBeforeClose;
     internal long Completed { get; private set; }
     internal long Batches { get; private set; }
     internal RioQueue Queue => queue;
@@ -106,6 +107,8 @@ internal sealed class RioPoll : CompletionPoller
         if (fd != -1)
         {
             Interlocked.Increment(ref ClosedIdle);
+            // Experiment. Queue FIN behind the completed sends before the handle goes away.
+            if (ShutdownBeforeClose && !stopping) Native.shutdown(fd, 1);
             Native.Close(fd);
         }
         // Stop closes every socket before Drain. Retain the slice lookup
