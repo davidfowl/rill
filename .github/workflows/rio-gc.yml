@@ -5,6 +5,7 @@ on:
     branches: ['perf/**', 'claude/**']
     paths:
       - 'benchmarks/Rill.Benchmarks/GcStudy.cs'
+      - 'src/Rill/Rio*.cs'
       - '.github/workflows/rio-gc.yml'
       - 'scripts/RioGcReport.cs'
 permissions:

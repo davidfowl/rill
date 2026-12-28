@@ -110,7 +110,9 @@ internal sealed class RioQueue : IDisposable
             var make = Marshal.GetDelegateForFunctionPointer<CreateCQ>(table.CreateCQ);
             port = CreateIoCompletionPort(-1, 0, 0, 1);
             if (port == 0) throw new Win32Exception(Native.Error);
-            notification = GCHandle.Alloc(new byte[CompletionPool.OverlappedBytes], GCHandleType.Pinned);
+            // Lives as long as the worker. Allocate it on the pinned heap so the
+            // handle never holds a young object in place.
+            notification = GCHandle.Alloc(GC.AllocateArray<byte>(CompletionPool.OverlappedBytes, pinned: true), GCHandleType.Pinned);
             var config = new Notification
             {
                 Type = 2, Key = NotifyKey, Port = port, Overlapped = notification.AddrOfPinnedObject()
@@ -132,33 +134,35 @@ internal sealed class RioQueue : IDisposable
 
     // A send borrows its entire registration. Reads may occupy disjoint
     // ranges in one receive registration. Neither pool is shared across workers.
-    internal sealed class Page
+    // Registered memory is native. A registration locks whole pages for its
+    // lifetime, so the range must be page aligned and can never move. Keeping
+    // it off the managed heaps means growth cannot trigger a collection, a
+    // collection has nothing to pin and no alignment padding is committed.
+    internal sealed unsafe class Page
     {
-        internal readonly byte[] Bytes;
-        internal readonly int Start;
+        internal readonly byte* Address;
         internal readonly nint Id;
-        internal GCHandle Pin;
 
         internal Page(RioQueue owner, int size)
         {
-            int align = Environment.SystemPageSize;
-            Bytes = GC.AllocateArray<byte>(size + align - 1, pinned: true);
-            Pin = GCHandle.Alloc(Bytes, GCHandleType.Pinned);
-            nint address = Pin.AddrOfPinnedObject();
-            Start = (int)(-address & (align - 1));
-            Id = owner.register(address + Start, (uint)size);
+            Address = (byte*)NativeMemory.AlignedAlloc((nuint)size, (nuint)Environment.SystemPageSize);
+            NativeMemory.Clear(Address, (nuint)size);
+            Id = owner.register((nint)Address, (uint)size);
             if ((nuint)Id == uint.MaxValue)
             {
                 int code = Native.Error;
-                Pin.Free();
+                NativeMemory.AlignedFree(Address);
                 throw new Win32Exception(code, $"RIORegisterBuffer failed ({code})");
             }
         }
+
+        // Only after RIODeregisterBuffer, with no request referring to the range.
+        internal void Free() => NativeMemory.AlignedFree(Address);
     }
 
     internal readonly record struct Slice(Page Page, int Offset, int Capacity)
     {
-        internal Span<byte> Data => Page.Bytes.AsSpan(Page.Start + Offset, Capacity);
+        internal unsafe Span<byte> Data => new(Page.Address + Offset, Capacity);
     }
 
     Page Add(int size)
@@ -270,7 +274,7 @@ internal sealed class RioQueue : IDisposable
         foreach (var page in pages)
         {
             deregister(page.Id);
-            page.Pin.Free();
+            page.Free();
         }
         pages.Clear();
     }

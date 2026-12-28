@@ -26,7 +26,8 @@ internal sealed class RioAccept : IDisposable
 
     readonly nint listener, port;
     readonly Func<bool> stopping;
-    readonly byte[] storage = new byte[CompletionPool.OverlappedBytes + 2 * AddressBytes];
+    // Pinned for the listener's lifetime, so keep it out of the young generations.
+    readonly byte[] storage = GC.AllocateArray<byte>(CompletionPool.OverlappedBytes + 2 * (int)AddressBytes, pinned: true);
     GCHandle pin;
     bool pending;
 
