@@ -1,0 +1,67 @@
+name: Windows RIO client and server
+on:
+  workflow_dispatch:
+  push:
+    branches: [perf/windows-rio]
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        idle: [iocp, rio]
+    env:
+      DOTNET_gcServer: 1
+      DOTNET_TieredCompilation: 0
+      APP: benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build the driver and the core
+        run: |
+          dotnet build benchmarks/Rill.Benchmarks -c Release
+          if ($LASTEXITCODE) { throw "Build failed" }
+          mkdir records
+          @(
+            "source=$env:GITHUB_SHA idle=${{ matrix.idle }} server_gc=1 tiered=0"
+            (Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name)
+            [Environment]::OSVersion.VersionString
+            "cpus=$([Environment]::ProcessorCount)"
+            (dotnet --version)
+            (Get-FileHash $env:APP).Hash
+            (Get-FileHash (Join-Path (Split-Path $env:APP) Rill.dll)).Hash
+          ) | Set-Content records/manifest.txt
+      - name: Compare post-only IOCP, ordinary IOCP and RIO with both client drivers
+        run: dotnet $env:APP rio-batch > records/echo.csv
+      - name: Measure idle process and registration costs, then close with receives pending
+        run: dotnet $env:APP rio-idle ${{ matrix.idle }} > records/idle.csv
+      - name: Run HTTP, Redis and WebSocket checks through RIO
+        run: node tests/interop.mjs
+        env:
+          RILL_RIO: 1
+          RILL_API: inline-timed
+          RILL_TIMERS: HierarchicalWheel
+      - name: Preserve measurements
+        if: always()
+        run: |
+          Get-ChildItem -File records | ForEach-Object {
+            "BEGIN $($_.Name)"
+            Get-Content $_.FullName
+            "END $($_.Name)"
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rio-${{ matrix.idle }}
+          path: records/

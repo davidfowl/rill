@@ -16,6 +16,13 @@ if (args is ["resident", "header"]) { Console.WriteLine(ResidentMemory.Header); 
 if (args is ["pressure" or "pressure-shards", ..]) { RefreshLab.Pressure(args); return; }
 if (args is ["rio"]) { WindowsRioLab.Run(); return; }
 if (args is ["rio-compare"]) { WindowsRioLab.Run(compare: true); return; }
+if (args is ["rio-batch"]) { WindowsRioLab.Compare(); return; }
+if (args is ["rio-idle", var idleTransport]) { WindowsRioLab.Idle(idleTransport); return; }
+if (args is ["rio-serve", var transport, var batchText, var capacityText])
+{
+    WindowsRioLab.Serve(transport, int.Parse(batchText), int.Parse(capacityText));
+    return;
+}
 if (args is ["threads", var threadCount]) { ThreadCensus.Run(int.Parse(threadCount)); return; }
 if (args is ["storm"]) { StormLab.Run(); return; }
 if (args is ["refresh", var target, var clients, var period, var preheat, var iteration])
@@ -61,6 +68,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
         BalancedPoll = Enum.Parse<EpollMode>(Environment.GetEnvironmentVariable("RILL_EPOLL") ?? "Level"),
         UseIoUring = Environment.GetEnvironmentVariable("RILL_RING") == "1",
         UseIocp = Environment.GetEnvironmentVariable("RILL_IOCP") == "1",
+        UseRio = Environment.GetEnvironmentVariable("RILL_RIO") == "1",
         IocpZeroByteReads = Environment.GetEnvironmentVariable("RILL_IOCP_ZERO") == "1",
         ConnectionTimers = Enum.Parse<TimerIndex>(Environment.GetEnvironmentVariable("RILL_TIMERS") ?? "Heap"),
         MaxConnections = int.Parse(Environment.GetEnvironmentVariable("RILL_LIMIT") ?? "4096")

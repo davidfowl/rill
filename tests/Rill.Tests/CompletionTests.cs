@@ -271,11 +271,15 @@ internal static class CompletionTests
 
     static void Reuse(Options options)
     {
-        using var server = new Server<Parser, Frame>(options with { MaxConnections = 1 });
+        using var server = new Server<Parser, Frame>(options with { MaxConnections = 1, CaptureFaults = true });
         for (int i = 1; i <= 8; i++)
         {
             using var peer = new Peer(server.Port);
             peer.Send("a"u8);
+            if (!SpinWait.SpinUntil(() => server.Stats.WrittenBytes == 8*i - 4 ||
+                server.Failure != null || server.Stats.Faults != 0, 5000) || server.Failure != null || server.Stats.Faults != 0)
+                throw new IOException($"First reply failed. {server.Stats} worker={server.GetWorkerStatistics(0)} fault={server.TakeFault()}",
+                    server.Failure);
             peer.Expect("more"u8);
             peer.Send("b"u8);
             peer.Expect("done"u8);
