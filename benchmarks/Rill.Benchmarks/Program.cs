@@ -73,6 +73,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
         RioReceiveBytes = int.Parse(Environment.GetEnvironmentVariable("RILL_RIO_RECEIVE") ?? "64"),
         RioBulkSendBytes = int.Parse(Environment.GetEnvironmentVariable("RILL_RIO_BULK") ?? "0"),
         RioWarmSends = int.Parse(Environment.GetEnvironmentVariable("RILL_RIO_WARM") ?? "0"),
+        RioCloseDelayMs = int.Parse(Environment.GetEnvironmentVariable("RILL_RIO_CLOSE_DELAY_MS") ?? "100"),
         IocpZeroByteReads = Environment.GetEnvironmentVariable("RILL_IOCP_ZERO") == "1",
         ConnectionTimers = Enum.Parse<TimerIndex>(Environment.GetEnvironmentVariable("RILL_TIMERS") ?? "Heap"),
         MaxConnections = int.Parse(Environment.GetEnvironmentVariable("RILL_LIMIT") ?? "4096")
@@ -102,7 +103,6 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
     if (api == "matched") ThreadPlacement.Workers(server.ScheduleAt, options.Workers, work);
     Console.WriteLine(server.Port);
     using var gcStudy = GcStudy.Start(work);
-    RioPoll.LingerMs = int.Parse(Environment.GetEnvironmentVariable("RILL_RIO_LINGER_MS") ?? "0");
     while (Console.ReadLine() is string command)
     {
         if (command == "registered")

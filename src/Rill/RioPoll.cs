@@ -22,9 +22,12 @@ internal sealed class RioPoll : CompletionPoller
     // Diagnostic totals for the process. A socket closed while a request is
     // outstanding, and one closed with nothing outstanding.
     internal static long ClosedWithReceive, ClosedWithSend, ClosedIdle;
-    internal static int LingerMs;
-    const int MaxLingering = 1024;
-    readonly Queue<(nint Fd, long Due)> lingering = new();
+    // Sockets waiting for their deferred close. Each still owns a request
+    // queue, so the completion queue is sized for this many extra sockets.
+    // Beyond the bound the oldest closes early.
+    internal const int MaxLingering = 1024;
+    readonly Queue<(nint Fd, long Due)> lingering = new(MaxLingering + 1);
+    readonly long closeDelayMs;
 
     // Returns microseconds until the oldest lingering socket is due, or -1.
     long Reap(bool all)
@@ -44,9 +47,10 @@ internal sealed class RioPoll : CompletionPoller
     internal RioQueue Queue => queue;
 
     internal RioPoll(CompletionPool pool, int capacity, int receiveBytes = CompletionPool.InlineBytes,
-        int bulkBytes = 0, int warmSends = 0) : base(pool, postOnly: true)
+        int bulkBytes = 0, int warmSends = 0, int closeDelayMs = 0) : base(pool, postOnly: true)
     {
-        queue = new(capacity, receiveBytes, bulkBytes);
+        this.closeDelayMs = closeDelayMs;
+        queue = new(capacity + (closeDelayMs > 0 ? MaxLingering : 0), receiveBytes, bulkBytes);
         if (warmSends == 0) return;
         try
         {
@@ -125,11 +129,13 @@ internal sealed class RioPoll : CompletionPoller
         if (fd != -1)
         {
             Interlocked.Increment(ref ClosedIdle);
-            if (LingerMs > 0 && !stopping)
+            if (closeDelayMs > 0 && !stopping)
             {
-                // Experiment. Send FIN now and release the handle later.
+                // closesocket straight after the last RIOSend completes resets
+                // about one connection in ten thousand on loopback, even with
+                // nothing outstanding. Send FIN now and release the handle later.
                 Native.shutdown(fd, 1);
-                lingering.Enqueue((fd, Stopwatch.GetTimestamp() + LingerMs * Stopwatch.Frequency / 1000));
+                lingering.Enqueue((fd, Stopwatch.GetTimestamp() + closeDelayMs * Stopwatch.Frequency / 1000));
             }
             else Native.Close(fd);
         }

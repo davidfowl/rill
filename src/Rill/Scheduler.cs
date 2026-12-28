@@ -84,7 +84,7 @@ public sealed partial class Server<TProtocol, TState>
 #endif
             Poll = config.UseIoUring ? new UringPoll(server.completions!, config.MaxConnections, config.BatchRingReceives) :
                 config.UseRio ? new RioPoll(server.completions!, config.MaxConnections, config.RioReceiveBytes,
-                    config.RioBulkSendBytes, config.RioWarmSends) :
+                    config.RioBulkSendBytes, config.RioWarmSends, config.RioCloseDelayMs) :
                 config.UseIocp ? new IocpPoll(server.completions!, config.PostOnlyIocp) : Poller.Create(
                 config.Policy == Scheduling.Balanced ? config.BalancedPoll : EpollMode.OneShot, config.PreciseTimers);
             Completion = Poll as CompletionPoller;

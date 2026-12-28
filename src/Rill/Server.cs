@@ -49,6 +49,9 @@ public sealed record Options
     internal int RioBulkSendBytes { get; init; }
     // RIO experiment. One-page send registrations each worker creates at startup.
     internal int RioWarmSends { get; init; }
+    // RIO. Milliseconds between shutting down sends on a finished socket and
+    // closing its handle. Zero closes at once, which can reset the peer.
+    internal int RioCloseDelayMs { get; init; } = 100;
     // Matched experiment. Avoid the usual synchronous write on IOCP.
     internal bool PostOnlyIocp { get; init; }
     // Windows benchmark control. A zero-length receive signals that a
@@ -109,6 +112,8 @@ public sealed record Options
         if (options.RioBulkSendBytes != 0 && (options.RioBulkSendBytes is <= 4096 or > RioQueue.MaxBulkBytes ||
             options.RioBulkSendBytes % 4096 != 0))
             throw new ArgumentException("A RIO bulk send takes a multiple of 4096 bytes above one page, up to 1 MiB.");
+        if (options.RioCloseDelayMs is < 0 or > 10_000)
+            throw new ArgumentException("The RIO close delay ranges from 0 through 10000 ms.");
         if (options.RioWarmSends < 0 || options.RioWarmSends > options.MaxConnections)
             throw new ArgumentException("Prewarmed RIO sends range from zero through the connection limit.");
         if (options.UseRio && (!OperatingSystem.IsWindows() ||
