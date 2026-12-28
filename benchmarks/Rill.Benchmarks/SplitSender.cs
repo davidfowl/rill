@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Lab;
 using static System.Diagnostics.Stopwatch;
@@ -9,22 +8,6 @@ using static System.Diagnostics.Stopwatch;
 internal sealed class SplitSender : IDisposable
 {
     readonly record struct Slot(int Id, long Target, long Started, long Returned);
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct Timespec
-    {
-        public long Seconds, Nanoseconds;
-    }
-
-    [DllImport("libc", SetLastError = true)]
-    static extern int clock_gettime(int clock, out Timespec value);
-
-    static long Cpu()
-    {
-        if (clock_gettime(3, out var time) != 0) // CLOCK_THREAD_CPUTIME_ID
-            throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
-        return time.Seconds * 1_000_000_000 + time.Nanoseconds;
-    }
 
     readonly List<Peer> peers;
     readonly int[] counts;
@@ -64,13 +47,13 @@ internal sealed class SplitSender : IDisposable
         try
         {
             ThreadPlacement.Pin(cpu);
-            Cpu();
+            SenderCpu.Now();
             done.Set();
             while (true)
             {
                 start.WaitOne();
                 if (stopping) return;
-                long begin = Cpu();
+                long begin = SenderCpu.Now();
                 for (int i = 0; i < limit; i++)
                 {
                     // Acquire the slot and the expected state written by Peer.Update.
@@ -95,7 +78,7 @@ internal sealed class SplitSender : IDisposable
                         AfterSend += now - item.Started;
                     }
                 }
-                readerCpu = Cpu() - begin;
+                readerCpu = SenderCpu.Now() - begin;
                 done.Set();
             }
         }
@@ -122,7 +105,7 @@ internal sealed class SplitSender : IDisposable
         published = consumed = waits = peak = posted = 0;
         Starts = Verified = Late = BeforeSend = AfterSend = creditWait = longestWait = writeTicks = 0;
         int mask = masks.Length;
-        long begin = Cpu();
+        long begin = SenderCpu.Now();
         start.Set();
         for (int i = 0; i < limit; i++)
         {
@@ -167,7 +150,7 @@ internal sealed class SplitSender : IDisposable
             write.Add(end - stamp);
             writeTicks += end - stamp;
         }
-        writerCpu = Cpu() - begin;
+        writerCpu = SenderCpu.Now() - begin;
         done.WaitOne();
         if (failure != null) throw new IOException("Verifier failed", failure);
         if (consumed != limit || returned.Count != limit || afterWrite.Count != limit || write.Count != limit ||

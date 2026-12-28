@@ -15,8 +15,8 @@ static class RefreshLab
     internal static void Pressure(string[] args)
     {
         if (args is [_, "header"]) { Console.WriteLine(Header + Extra); return; }
-        if (args.Length is not (11 or 12) && !(args.Length == 13 && args[12] is "eager" or "pooled" or "batch" or "sleep" or "pooled-batch" or "pooled-elastic" or "split"))
-            throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s [eager|pooled|batch|sleep|pooled-batch|pooled-elastic|split]]");
+        if (args.Length is not (11 or 12) && !(args.Length == 13 && args[12] is "eager" or "pooled" or "batch" or "sleep" or "pooled-batch" or "pooled-sleep" or "pooled-elastic" or "split"))
+            throw new ArgumentException("pressure <engine> <clients> <seconds> <warm> <run> <workers> <senders> <window> <refill> <single|buffer> [updates/s [eager|pooled|batch|sleep|pooled-batch|pooled-sleep|pooled-elastic|split]]");
         int N(int i) => int.Parse(args[i]);
         Run(args[1], N(2), N(3), N(4), N(5), N(6), N(7), N(8), N(9), args[10], args.Length >= 12 ? N(11) : 0, true,
             args[0] == "pressure-shards", args.Length == 13 ? args[12] : "fixed");
@@ -124,8 +124,12 @@ static class RefreshLab
         int rate = 0, bool details = false, bool shards = false, string pacing = "fixed")
     {
         bool elastic = pacing == "pooled-elastic";
-        bool eager = pacing == "eager", pooled = elastic || pacing is "pooled" or "pooled-batch";
-        bool batch = elastic || pacing is "batch" or "sleep" or "pooled-batch", sleep = pacing == "sleep";
+        bool sleep = pacing is "sleep" or "pooled-sleep";
+        bool eager = pacing == "eager", pooled = elastic || pacing is "pooled" or "pooled-batch" or "pooled-sleep";
+        bool batch = elastic || sleep || pacing is "batch" or "pooled-batch";
+        bool lanes = details && Environment.GetEnvironmentVariable("RILL_WS_LANES") == "1";
+        if (lanes && (!OperatingSystem.IsLinux() || !Environment.Is64BitProcess || rate <= 0 || pacing == "split"))
+            throw new ArgumentException("Lane counters require paced inline verification on 64-bit Linux");
         int idleMs = details && Environment.GetEnvironmentVariable("RILL_WS_IDLE_MS") is { } idle ? int.Parse(idle) : 3000;
         string ordering = details ? Environment.GetEnvironmentVariable("RILL_WS_ORDER") ?? "linear" : "linear";
         if (idleMs is not (0 or 3000) || ordering is not ("linear" or "shuffle" or "paired")) throw new ArgumentException();
@@ -508,11 +512,14 @@ static class RefreshLab
                         }
                         trace.Prepare();
                         polls = misses = waits = 0;
+                        if (lanes) _ = SenderCpu.Now();
                         ready.Signal();
                         signalled = true;
                         go.Wait();
                         if (Volatile.Read(ref failure) != null || deadline == 0) return;
+                        long cpu = lanes ? SenderCpu.Now() : 0;
                         Drive(true, startTime, deadline, (long)rate * seconds);
+                        if (lanes) cpu = SenderCpu.Now() - cpu;
                         trace.Enter(Phase.Other, GetTimestamp());
                         // Capture /proc before any generator exits. Histogram
                         // merging happens after the last verified response.
@@ -523,6 +530,12 @@ static class RefreshLab
                         {
                             trace.Report(lane);
                             split?.Report();
+                            // Compute the individual percentiles after all senders
+                            // finish. No extra clock reads inside the send loop.
+                            if (lanes)
+                                Console.Error.WriteLine(string.Join(",", "LANE", lane, h.Count, starts,
+                                    completionsInWindow, cpu, lag!.P(990), h.P(990), due!.P(990),
+                                    h.Count - lag.Bins.Take(500).Sum(), late, lag.Max, due.Max));
 #if RILL_PACE_TIMELINE
                             sent.Report("sent", lane, firstLag, starts);
                             checkedReplies.Report("verified", lane, firstLag, completionsInWindow);

@@ -11,7 +11,8 @@ study=${1:-verification}
 case $study in
   verification) client=$a,$b workers=2 policy=other ;;
   ownership) client=$cpus workers=4 policy=batch ;;
-  *) echo "Expected verification or ownership" >&2; exit 1 ;;
+  reserve) client=$cpus workers=4 policy=batch ;;
+  *) echo "Expected verification, ownership or reserve" >&2; exit 1 ;;
 esac
 out=artifacts/$study
 if [[ -e $out ]]; then out=$(mktemp -d "$out.XXXXXXXX"); fi
@@ -19,14 +20,17 @@ mkdir -p "$out"
 echo "Data in $out"
 export RILL_GC=server RILL_GC_REPORT=1 RILL_AOT_FINISH_BATCH=1 RILL_WS_PACED_WARMUP=1
 export RILL_WS_IDLE_MS=3000 RILL_WS_COMPLETIONS=fifo RILL_WS_ORDER=shuffle RILL_SERVER_CPUS=$c,$d
-unset RILL_WS_WORKER_CPUS RILL_WS_REPLICA_CPUS RILL_NET_CPUS RILL_WS_READ_PROBES DOTNET_PROCESSOR_COUNT
-if [[ $study == ownership ]]; then
+unset RILL_WS_WORKER_CPUS RILL_WS_REPLICA_CPUS RILL_NET_CPUS RILL_WS_READ_PROBES DOTNET_PROCESSOR_COUNT RILL_WS_LANES
+if [[ $study == ownership || $study == reserve ]]; then
   export RILL_WS_SENDER_CPUS=$cpus RILL_WS_WORKER_CPUS=$cpus RILL_SERVER_CPUS=$cpus
   unset RILL_WS_VERIFIER_CPUS
 fi
 readelf -d artifacts/peers/librill_wire.so | grep 'NEEDED.*libnettle\.' >/dev/null
 {
   echo "revision=$(git rev-parse HEAD) client=$client server=$RILL_SERVER_CPUS workers=$workers rounds=3 warm=2 seconds=4"
+  if [[ $study == reserve ]]; then
+    echo "study=reserve paired=$cpus disjoint_client=$a,$b disjoint_server=$c,$d policy=batch window=16 refill=16"
+  fi
   uname -srmo
   LC_ALL=C lscpu | grep -E '^(Architecture|Vendor ID|Model name|Thread\(s\) per core|Hypervisor vendor|Virtualization type):'
   lscpu -e=CPU,CORE,SOCKET,CACHE
@@ -43,6 +47,10 @@ echo "scenario,profile,$(dotnet "$app" pressure header)" | tee "$out/pressure.cs
 if [[ $study == verification ]]; then
   echo "scenario,profile,run,updates,posted,return_p99_us,after_write_p99_us,peak,waits,wait_ns,longest_wait_ns,writer_cpu_ns,reader_cpu_ns,write_ns,write_p99_us,write_max_us,return_miss_500us" | tee "$out/split.csv"
   cases=(batch low elastic split burst grouped reserve)
+elif [[ $study == reserve ]]; then
+  export RILL_WS_LANES=1
+  echo 'scenario,profile,run,lane,updates,dispatch_by_end,verified_by_end,cpu_ns,dispatch_p99_us,p99_us,scheduled_p99_us,dispatch_miss_500us,scheduled_miss_500us,dispatch_max_us,scheduled_max_us' | tee "$out/lanes.csv"
+  cases=(spin315 separate360 fixed315 park360 separate315 spin360 park315)
 else
   cases=(paired315 shuffle360 paired300 shuffle315 paired360 shuffle300)
 fi
@@ -61,13 +69,28 @@ for run in 1 2 3; do
       batch) rate=315000 pacing=pooled-batch window=16 refill=8 ;;
       elastic) rate=315000 pacing=pooled-elastic refill=8 ;;
       reserve) rate=360000 pacing=pooled-elastic refill=8 ;;
+      fixed*|spin*|park*|separate*)
+        rate=$(( ${scenario: -3} * 1000 ))
+        workers=4 count=3 client=$cpus window=16 refill=16 pacing=pooled-batch
+        export RILL_WS_ORDER=paired RILL_WS_WORKER_CPUS=$cpus RILL_SERVER_CPUS=$cpus
+        case $scenario in
+          fixed*) pacing=batch ;;
+          park*) pacing=pooled-sleep ;;
+          separate*)
+            workers=2 count=6 client=$a,$b
+            export RILL_WS_ORDER=shuffle RILL_SERVER_CPUS=$c,$d
+            unset RILL_WS_WORKER_CPUS ;;
+        esac ;;
       paired*|shuffle*)
         export RILL_WS_ORDER=${scenario%???}
         rate=$(( ${scenario: -3} * 1000 ))
         count=3 window=16 pacing=fixed ;;
     esac
     mode=("$pacing")
-    if [[ $pacing == fixed ]]; then
+    if [[ $study == reserve ]]; then
+      senders=$workers
+      export RILL_WS_SENDER_CPUS=$client
+    elif [[ $pacing == fixed ]]; then
       senders=4
       mode=()
     elif [[ $pacing == split ]]; then
@@ -95,6 +118,10 @@ for run in 1 2 3; do
       if [[ $pacing == split ]]; then
         [[ $(grep -c '^SPLIT,' "$log") == 1 ]]
         sed -n "s/^SPLIT,/$scenario,$profile,$run,/p" "$log" | tee -a "$out/split.csv"
+      fi
+      if [[ $study == reserve ]]; then
+        [[ $(grep -c '^LANE,' "$log") == "$senders" ]]
+        sed -n "s/^LANE,/$scenario,$profile,$run,/p" "$log" | sort -t, -k4,4n | tee -a "$out/lanes.csv"
       fi
       sed "s/^/$scenario,$profile,/" "$log.row" | tee -a "$out/pressure.csv"
     done

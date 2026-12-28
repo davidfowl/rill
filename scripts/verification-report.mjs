@@ -5,11 +5,16 @@ import assert from 'node:assert/strict'
 
 const dir=process.argv[2]
 const read=name=>readFileSync(join(dir,name),'utf8').trim()
-const header=read('manifest.txt').split('\n')[0]
+const [header,study]=read('manifest.txt').split('\n')
 const config=/^revision=[0-9a-f]{40} client=([\d,]+) server=([\d,]+) workers=([24]) rounds=3 warm=2 seconds=4$/.exec(header)
 assert.ok(config)
 const [client,server]=config.slice(1,3).map(list=>list.split(',').map(Number))
 const workers=Number(config[3]), ownership=workers===4
+const reserve=study.startsWith('study=reserve ')
+if(reserve){
+  assert.ok(ownership)
+  assert.equal(study,`study=reserve paired=${client} disjoint_client=${client.slice(0,2)} disjoint_server=${client.slice(2)} policy=batch window=16 refill=16`)
+}
 assert.equal(client.length,workers)
 assert.equal(server.length,workers)
 if(ownership) assert.deepEqual(client,server)
@@ -24,9 +29,15 @@ function csv(file){
   })
 }
 const pressure=csv('pressure.csv'), split=ownership?[]:csv('split.csv')
+const lanes=reserve?csv('lanes.csv'):[]
 const profiles=['rill','cpp','tokio','libuv','netty','kestrel']
 const names=['Rill','C++ epoll','Tokio','libuv','Netty','Kestrel']
-const scenarios=ownership?{
+const scenarios=reserve?{
+  fixed315:[3,315000,'batch',16,16],
+  spin315:[3,315000,'pooled-batch',16,16], park315:[3,315000,'pooled-sleep',16,16],
+  spin360:[3,360000,'pooled-batch',16,16], park360:[3,360000,'pooled-sleep',16,16],
+  separate315:[6,315000,'pooled-batch',16,16], separate360:[6,360000,'pooled-batch',16,16]
+}:ownership?{
   paired300:[3,300000,'fixed',16,1], shuffle300:[3,300000,'fixed',16,1],
   paired315:[3,315000,'fixed',16,1], shuffle315:[3,315000,'fixed',16,1],
   paired360:[3,360000,'fixed',16,1], shuffle360:[3,360000,'fixed',16,1]
@@ -39,7 +50,7 @@ const scenarios=ownership?{
   elastic:[6,315000,'pooled-elastic',256,8],
   reserve:[6,360000,'pooled-elastic',256,8]
 }
-assert.equal(pressure.length,ownership?54:78)
+assert.equal(pressure.length,Object.values(scenarios).reduce((n,[count])=>n+3*count,0))
 assert.equal(split.length,ownership?0:24)
 const near=(x,y)=>Math.abs(x-y)<0.001
 const same=(x,t)=>x.scenario===t.scenario && x.profile===t.profile && x.run===t.run
@@ -47,9 +58,11 @@ for(const t of pressure){
   const [count,rate,pacing,window,refill]=scenarios[t.scenario]
   assert.ok(profiles.slice(0,count).includes(t.profile))
   assert.equal(t.engine,t.profile==='rill'?'match-aot-speed-wheel':'match-'+t.profile)
-  assert.ok(t.workers===workers && t.senders===(pacing==='split'?1:workers) &&
+  const paired=reserve?!t.scenario.startsWith('separate'):t.scenario.startsWith('paired')
+  const threads=reserve&&!paired?2:workers
+  assert.ok(t.workers===threads && t.senders===(pacing==='split'?1:threads) &&
     t.pacing===pacing && t.rate===rate && t.window===window && t.refill===refill &&
-    t.masks==='buffer' && t.completions==='fifo' && t.ordering===(t.scenario.startsWith('paired')?'paired':'shuffle') && t.read_probes===0)
+    t.masks==='buffer' && t.completions==='fifo' && t.ordering===(paired?'paired':'shuffle') && t.read_probes===0)
   assert.ok(t.clients===4096 && t.idle_ms===3000 && t.expired===4 && t.least>0 &&
     t.least*4092<=t.updates && t.most*4092>=t.updates && t.seconds>=3.999 && t.updates===4*rate)
   assert.ok(near(t.updates_s*t.seconds,t.updates) && near(t.client_us_update*t.updates/1e6,t.client_cores*t.seconds) &&
@@ -61,6 +74,31 @@ for(const t of pressure){
     t.dispatch_miss_500us<=t.scheduled_miss_500us && t.scheduled_miss_500us<=t.updates &&
     t.late_dispatch_s+t.late_after_dispatch_s+1e-8>=t.scheduled_miss_500us*0.0005)
   if(pacing==='pooled-elastic') assert.ok(t.early_reads>0 && t.fallbacks<=t.early_empty)
+  if(reserve) {
+    const a=lanes.filter(l=>same(l,t))
+    assert.deepEqual(a.map(l=>l.lane),Array.from({length:threads},(_,i)=>i))
+    for(const l of a) {
+      assert.ok(Object.values(l).slice(2).every(v=>Number.isSafeInteger(v)&&v>=0))
+      assert.ok(l.updates>0 && l.updates>=l.dispatch_by_end && l.dispatch_by_end>=l.verified_by_end &&
+        l.dispatch_by_end-l.verified_by_end<=window && l.cpu_ns>0 && l.cpu_ns<=t.seconds*1e9+1e6 &&
+        l.scheduled_p99_us>=Math.max(l.p99_us,l.dispatch_p99_us) && l.dispatch_max_us>=l.dispatch_p99_us &&
+        l.scheduled_max_us>=Math.max(l.scheduled_p99_us,l.dispatch_max_us) &&
+        l.dispatch_miss_500us<=l.scheduled_miss_500us && l.scheduled_miss_500us<=l.updates)
+      // 4,092 active sessions split into equal partitions with round-robin service.
+      if(pacing==='batch') assert.equal(l.updates,t.updates/threads)
+    }
+    const sum=k=>a.reduce((n,l)=>n+l[k],0)
+    for(const k of ['updates','dispatch_by_end','verified_by_end','dispatch_miss_500us','scheduled_miss_500us'])
+      assert.equal(sum(k),t[k])
+    for(const k of ['dispatch_p99_us','p99_us','scheduled_p99_us'])
+      assert.ok(Math.min(...a.map(l=>l[k]))<=t[k] && t[k]<=Math.max(...a.map(l=>l[k])))
+    assert.equal(t.least,Math.floor(Math.min(...a.map(l=>l.updates))*threads/4092))
+    assert.equal(t.most,Math.ceil(Math.max(...a.map(l=>l.updates))*threads/4092))
+    t.senderSeconds=sum('cpu_ns')/1e9
+    t.worstLane=Math.max(...a.map(l=>l.scheduled_p99_us))
+    // The parent's process counters can have a resolution of 10 ms.
+    assert.ok(t.senderSeconds<=t.client_cores*t.seconds+0.025)
+  }
   if(pacing!=='split') continue
   assert.ok(t.most-t.least<=1)
   const details=split.filter(x=>same(x,t))
@@ -75,6 +113,7 @@ for(const t of pressure){
     t.dispatch_miss_500us<=s.return_miss_500us && s.return_miss_500us<=t.scheduled_miss_500us)
   Object.assign(t,s)
 }
+assert.equal(lanes.length,reserve?pressure.reduce((n,t)=>n+t.senders,0):0)
 const rows=[]
 function table(labels){
   rows.push('| '+labels.join(' | ')+' |','|---|---|'+labels.slice(2).map(()=> '---:|').join(''))
@@ -91,9 +130,34 @@ function group(scenario,i){
   assert.deepEqual(a.map(t=>t.run),[1,2,3])
   return a
 }
-if(ownership) placement()
+if(reserve) headroom()
+else if(ownership) placement()
 else verification()
 writeFileSync(join(dir,'summary.md'),rows.join('\n')+'\n')
+
+function headroom(){
+  rows.push('# WebSocket sender capacity','',
+    'All rows are medians of three trials with 4,096 connections, four idle expirations and 16 slots per sender. The client drains the full group before refilling. Rates count verified replies before four seconds. CPU and latency include the drain. All p99s are in µs. Worst lane is the median of the largest sender p99 in each trial.','',
+    'A pass requires over 300K verified/s, server CPU below 4.5 µs/update and scheduled p99 below 500 µs in the same trial. The progress ratio compares the least and most updated active sessions. Sender cores count the sending threads alone. Client cores include the rest of their process.','')
+  for(const separate of [false,true]){
+    rows.push(separate?'## Disjoint CPU pairs, six servers':'## Four sender and worker pairs','',
+      separate?'Two pinned senders use pooled arrivals with spinning and shuffled connections. The server has a separate pair of CPUs.':
+      'Each sender talks to its local worker. Fixed assigns every fourth arrival. Spin and park pool consecutive arrival groups. Park sleeps when early. All other modes spin.','')
+    table(['Offer and mode','Server','Verified k/s','Sender cores','Client cores','Server µs','User µs','Dispatch p99','Send p99','Scheduled p99','Worst lane','Misses','Progress','Passes'])
+    for(const [scenario,[count]] of Object.entries(scenarios)){
+      if(scenario.startsWith('separate')!==separate)continue
+      for(let i=0;i<count;i++){
+        const a=group(scenario,i)
+        row(scenario,names[i],median(a,t=>t.verified_by_end/4000,3),median(a,t=>t.senderSeconds/t.seconds),
+          median(a,t=>t.client_cores),median(a,t=>t.cpu_us_update),median(a,t=>1e6*t.server_user_s/t.updates),
+          median(a,t=>t.dispatch_p99_us,0),median(a,t=>t.p99_us,0),median(a,t=>t.scheduled_p99_us,0),
+          median(a,t=>t.worstLane,0),median(a,t=>100*t.scheduled_miss_500us/t.updates)+'%',
+          median(a,t=>100*t.least/t.most,1)+'%',a.filter(pass).length+'/3')
+      }
+    }
+    rows.push('')
+  }
+}
 
 function placement(){
   rows.push('# Who sends an update to each worker?','',

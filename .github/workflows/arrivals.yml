@@ -1,11 +1,14 @@
 name: WebSocket arrival schedules
 
 on:
+  push:
+    branches: [perf/ws-client-reserve]
+    paths: [scripts/compare-verification.sh]
   workflow_dispatch:
     inputs:
       study:
         type: choice
-        options: [arrivals, fifo, rates, rates-paired, verification, ownership]
+        options: [arrivals, fifo, rates, rates-paired, verification, ownership, reserve]
         default: arrivals
       runner:
         type: choice
@@ -17,10 +20,14 @@ permissions:
 
 jobs:
   compare:
-    runs-on: ${{ inputs.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     env:
-      LAB: ${{ inputs.study }}
+      LAB: reserve
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,7 +55,7 @@ jobs:
           RILL_AOT_FINISH_BATCH=1 RILL_TIMERS=HierarchicalWheel node tests/matched.mjs --shared --aot-speed
       - name: Measure WebSocket arrivals
         run: |
-          if [[ $LAB == verification || $LAB == ownership ]]; then
+          if [[ $LAB == verification || $LAB == ownership || $LAB == reserve ]]; then
             bash scripts/compare-verification.sh "$LAB"
           elif [[ $LAB == rates* ]]; then
             bash scripts/compare-rates.sh "$LAB"
@@ -58,7 +65,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ env.LAB }}
+          name: ${{ env.LAB }}-${{ matrix.runner }}
           path: |
             artifacts/${{ env.LAB }}/manifest.txt
             artifacts/${{ env.LAB }}/*.csv
