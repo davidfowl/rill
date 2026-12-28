@@ -100,6 +100,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
     };
     if (api == "matched") ThreadPlacement.Workers(server.ScheduleAt, options.Workers, work);
     Console.WriteLine(server.Port);
+    using var gcStudy = GcStudy.Start(work);
     while (Console.ReadLine() is string command)
     {
         if (command == "registered")
@@ -128,6 +129,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
     server.Dispose();
     CallTiming.Report("server");
 #endif
+    gcStudy?.Report(server.RioRegisteredBytes, server.Stats.Active);
     server.Dispose();
     if (server.Failure is { } failure) throw failure;
     return;
@@ -215,6 +217,13 @@ sealed class Remote : IDisposable, IEndpoint
             info.Environment.Remove("RILL_EPOLL");
         }
         ServerRuntime.Configure(info);
+        // Optional EventPipe file for the server alone, readable by PerfView.
+        if (Environment.GetEnvironmentVariable("RILL_GC_TRACE") is { Length: > 0 } trace)
+        {
+            info.Environment["DOTNET_EnableEventPipe"] = "1";
+            info.Environment["DOTNET_EventPipeConfig"] = "Microsoft-Windows-DotNETRuntime:0x1:5";
+            info.Environment["DOTNET_EventPipeOutputPath"] = $"{trace}-{name}.nettrace";
+        }
         child = Process.Start(info)!;
         Port = int.Parse(child.StandardOutput.ReadLine() ?? throw new IOException("Server startup failed"));
     }
