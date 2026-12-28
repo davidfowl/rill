@@ -1,5 +1,6 @@
-using System.Runtime.InteropServices;
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using static Rill.Native;
 namespace Rill;
 
@@ -27,7 +28,7 @@ internal sealed class RingMemory : IDisposable
     internal struct Parameters
     {
         public uint SqCount, CqCount, Flags, Cpu, Idle, Features, Wq;
-        public uint Reserved0, Reserved1, Reserved2;
+        public InlineArray3<uint> Reserved; // __u32 resv[3] in io_uring_params
         public Offsets Sq, Cq;
     }
     [StructLayout(LayoutKind.Explicit, Size = SubmissionBytes)]

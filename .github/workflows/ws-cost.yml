@@ -1,6 +1,9 @@
 name: WebSocket CPU, allocation and memory study
 
 on:
+  push:
+    branches: [perf/overlap-credits]
+    paths: [scripts/compare-inline-mask.sh]
   workflow_dispatch:
     inputs:
       echo:
@@ -12,7 +15,28 @@ permissions:
   contents: read
 
 jobs:
+  mask:
+    if: github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: Verify layout, ring operations and WebSocket echo
+        run: dotnet run --project tests/Rill.Tests -c Release
+      - name: Compare custom and .NET 11 inline arrays
+        run: bash scripts/compare-inline-mask.sh
   cost:
+    if: github.event_name != 'push'
     strategy:
       fail-fast: false
       matrix:

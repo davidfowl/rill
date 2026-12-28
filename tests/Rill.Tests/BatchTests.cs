@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using Lab;
 using Rill;
 using static Rill.RingMemory;
@@ -14,6 +15,19 @@ static class BatchTests
 
     internal static void Run()
     {
+        // io_uring_params embeds three reserved words. Verify that the
+        // managed field aliases the same bytes passed to the kernel.
+        Parameters parameters = default;
+        Span<uint> reserved = parameters.Reserved;
+        var layout = MemoryMarshal.AsBytes(new Span<Parameters>(ref parameters));
+        reserved[2] = uint.MaxValue;
+        if (reserved.Length != 3 || layout.Length != 120 || Marshal.SizeOf<Parameters>() != 120 ||
+            Marshal.OffsetOf<Parameters>(nameof(Parameters.Reserved)) != 28 ||
+            Marshal.OffsetOf<Parameters>(nameof(Parameters.Sq)) != 40 ||
+            Marshal.OffsetOf<Parameters>(nameof(Parameters.Cq)) != 80 ||
+            MemoryMarshal.Read<uint>(layout[36..]) != uint.MaxValue)
+            throw new Exception("Unexpected io_uring_params layout");
+
         // The io_uring ABI uses byte offsets. A bad offset must fail
         // inside the borrowed range, even without a live Linux ring.
         var bytes = new byte[8];

@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics.Arm;
 using System.Text.Unicode;
+using MaskBlock = System.Runtime.CompilerServices.InlineArray4<System.Numerics.Vector<uint>>;
 using static System.Buffers.Binary.BinaryPrimitives;
 
 namespace Rill.Samples;
@@ -67,12 +68,6 @@ internal readonly record struct WebSocketFrame(Opcode Code, bool Final, bool Com
         if (input.Length < maskAt + 4) return 0;
         frame = new(code, final, compressed, length, ReadUInt32LittleEndian(input[maskAt..]), maskAt + 4);
         return 0;
-    }
-
-    [InlineArray(4)]
-    struct MaskBlock
-    {
-        Vector<uint> lane;
     }
 
     // Rill supports little-endian targets. Rotate by the consumed bytes

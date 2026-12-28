@@ -431,6 +431,19 @@ static class WebSocketTests
             var bad = new RealtimeState().Parse(Encoding.ASCII.GetBytes(request));
             Check(bad.Close && bad.Output.Span.StartsWith(Encoding.ASCII.GetBytes($"HTTP/1.1 {status} ")), "invalid upgrade");
         }
+        // Echo deliberately fragments its input. Also exercise the decoder
+        // in a single call across both sides of the four-vector block.
+        byte[] maskInput = new byte[130], maskOutput = new byte[131];
+        new Random(422).NextBytes(maskInput);
+        foreach (int n in new[] { 63, 64, 65, 127, 128, 129 })
+        {
+            maskOutput.AsSpan().Fill(0xa5);
+            const uint mask = 0x04030201;
+            WebSocketFrame.Decode(maskInput.AsSpan(1, n), maskOutput.AsSpan(1), mask);
+            for (int i = 0; i < n; i++)
+                Check(maskOutput[i + 1] == (maskInput[i + 1] ^ (1 + i % 4)), "mask block");
+            Check(maskOutput[0] == 0xa5 && !maskOutput.AsSpan(n + 1).ContainsAnyExcept((byte)0xa5), "mask bounds");
+        }
         foreach (int n in new[] { 0, 1, 125, 126, 127, 16383, 65535, 65536, 262161 }) Echo(n);
         Close(Open().Parse([0x82, 0]), 1002);
         Close(Open().Parse([0x89, 0xfe]), 1002);
