@@ -14,6 +14,7 @@ internal static class CompletionTests
     public static void Run()
     {
         OperationLifetime();
+        NotificationLifetime();
         try
         {
             Options.Validate(new() { UseIocp = true, UseIoUring = true });
@@ -24,23 +25,27 @@ internal static class CompletionTests
         if (!windows && !(OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("RILL_TEST_RING") == "1"))
             return;
 
-        foreach (var policy in new[] { Scheduling.Balanced, Scheduling.Steal })
+        foreach (bool zero in windows ? new[] { false, true } : new[] { false })
         {
-            var options = new Options
+            var backend = new Options { UseIocp = windows, UseIoUring = !windows, IocpZeroByteReads = zero };
+            foreach (var policy in new[] { Scheduling.Balanced, Scheduling.Steal })
             {
-                Workers = 2, Policy = policy, PollBatch = 1, UseIocp = windows, UseIoUring = !windows,
-                ConnectionTimers = policy == Scheduling.Balanced ? TimerIndex.Heap : TimerIndex.HierarchicalWheel
-            };
-            Reuse(options);
-            Backpressure(options);
-            Console.WriteLine($"{(windows ? "IOCP" : "io_uring")} {policy} passed fragmented reads, timer writes, slot reuse, duplex abort and shutdown");
+                var options = backend with
+                {
+                    Workers = 2, Policy = policy, PollBatch = 1,
+                    ConnectionTimers = policy == Scheduling.Balanced ? TimerIndex.Heap : TimerIndex.HierarchicalWheel
+                };
+                Reuse(options);
+                Backpressure(options);
+                Console.WriteLine($"{(windows ? "IOCP" : "io_uring")} {policy} zero={zero} passed fragmented reads, timer writes, slot reuse, duplex abort and shutdown");
+            }
+            Burst(backend with { Workers = 1, PollBatch = 8 });
         }
-        Burst(new Options { Workers = 1, PollBatch = 8, UseIocp = windows, UseIoUring = !windows });
     }
 
     // Control packet order explicitly, including a late packet for an older
     // operation on the same connection. Real kernel tests follow this one.
-    sealed class Packets(CompletionPool pool) : CompletionPoller(pool)
+    sealed class Packets(CompletionPool pool, bool notify = false) : CompletionPoller(pool)
     {
         internal ulong Token;
         internal nint Data;
@@ -48,9 +53,10 @@ internal static class CompletionTests
         internal long Deliver(ulong token, int result) => Complete(token, result);
         protected override void Submit(nint fd, bool first, ulong token, CompletionKind kind, nint address, int length)
         {
-            Check((ulong)Marshal.ReadInt64(address - sizeof(ulong)) == token, "Token offset");
+            Check((ulong)Marshal.ReadInt64(address - CompletionPool.DataOffset + CompletionPool.OverlappedBytes) == token, "Token offset");
             Check(Marshal.ReadInt64(address - CompletionPool.DataOffset) == 0, "OVERLAPPED offset");
-            Check(kind == CompletionKind.Receive && length == 3, "Exceeded input bound");
+            Check(notify ? kind == CompletionKind.PollRead && length == 0 :
+                kind == CompletionKind.Receive && length == 3, "Exceeded input bound");
             Token = token;
             Data = address;
         }
@@ -62,6 +68,24 @@ internal static class CompletionTests
         protected override int Receive(Span<long> output, int timeoutUs) => throw new Exception("Outstanding operation");
         internal override void Wake() { }
         public override void Dispose() { }
+    }
+
+    static void NotificationLifetime()
+    {
+        using var pool = new CompletionPool(65, zeroByteReads: true);
+        using var port = new Packets(pool, notify: true);
+        var c = new Connection(-1, 0) { Generation = 9 };
+        Check(pool.At(63, false, out var a).Data.IsEmpty && pool.At(64, false, out var b).Data.IsEmpty &&
+            b - a == CompletionPool.DataOffset && pool.At(65, true, out _).Data.Length == CompletionPool.InlineBytes,
+            "A notification must omit its payload without shrinking writes");
+        Check(!port.Start(64, ref c, false, 3), "Notification completed inline");
+        Check(port.Deliver(port.Token, 0) == c.Tag(64) && pool.Find(64, false).Header.Result < 0,
+            "Zero-byte notification mistaken for EOF");
+        Check(port.Retire(64, c.Fd), "Notification leaked after completion");
+        Check(!port.Start(65, ref c, false, 3) && !port.Retire(65, c.Fd), "Released a live notification");
+        port.Deliver(port.Token, 0);
+        Check(port.Retire(65, c.Fd), "Lost canceled notification");
+        port.Drain();
     }
 
     static void OperationLifetime()

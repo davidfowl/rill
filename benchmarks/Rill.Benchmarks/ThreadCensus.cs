@@ -42,12 +42,16 @@ static class ThreadCensus
         var owners = new Dictionary<string, int>();
         var peers = new List<Peer>(Capacity);
         string backend = OperatingSystem.IsWindows()
-            ? Environment.GetEnvironmentVariable("RILL_IOCP") == "1" ? "iocp" : "wsapoll"
+            ? Environment.GetEnvironmentVariable("RILL_IOCP_ZERO") == "1" ? "iocp-zero" :
+                Environment.GetEnvironmentVariable("RILL_IOCP") == "1" ? "iocp" : "wsapoll"
             : Environment.GetEnvironmentVariable("RILL_RING") == "1" ? "io_uring" : "epoll";
+        bool collect = Environment.GetEnvironmentVariable("RILL_CENSUS_GC") == "1";
 
         void Checkpoint(string phase, int active, int verified = 0)
         {
-            var state = remote.Sample();
+            // In memory trials force collection before the baseline for
+            // the CPU delta. Never charge a forced GC to the update loop.
+            var state = remote.Sample(collect && phase is "start" or "idle");
             if (state.Stats.Active != active || state.Stats.Rejected != 0 || state.Stats.Faults != 0)
                 throw new IOException("Unexpected WebSocket server state");
             child.Refresh();
@@ -74,10 +78,10 @@ static class ThreadCensus
                 throw new IOException($"Expected {workers} workers and one acceptor, observed {string.Join(", ", cpu.Keys)}");
             Console.WriteLine(string.Join(",", backend, workers, phase, active, verified, threads.Count, cpu.Count,
                 state.Rss, state.Cpu / (double)TimeSpan.TicksPerMillisecond, cpu["Rill accept"],
-                expected.Take(workers).Sum(name => cpu[name])));
+                expected.Take(workers).Sum(name => cpu[name]), state.Heap, state.Gen0));
         }
 
-        Console.WriteLine("engine,workers,mode,active,verified,process_threads,rill_threads,rss_bytes,process_ms,accept_ms,workers_ms");
+        Console.WriteLine("engine,workers,mode,active,verified,process_threads,rill_threads,rss_bytes,process_ms,accept_ms,workers_ms,heap_bytes,gen0");
         try
         {
             remote.Sample(); // warm up the control channel

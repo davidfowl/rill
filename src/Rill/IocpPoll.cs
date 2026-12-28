@@ -56,12 +56,12 @@ internal sealed class IocpPoll : CompletionPoller
 
         // Winsock captures WSABUF during submission. Only its payload and
         // OVERLAPPED must remain pinned until the port returns the packet.
-        var buffer = new Buffer { Length = (uint)length, Address = address };
+        var buffer = new Buffer { Length = (uint)length, Address = length == 0 ? 0 : address };
         nint operation = address - CompletionPool.DataOffset;
         uint flags = 0;
         int rc = kind switch
         {
-            CompletionKind.Receive => WSARecv(fd, in buffer, 1, 0, ref flags, operation, 0),
+            CompletionKind.Receive or CompletionKind.PollRead => WSARecv(fd, in buffer, 1, 0, ref flags, operation, 0),
             CompletionKind.Send => WSASend(fd, in buffer, 1, 0, 0, operation, 0),
             _ => throw new NotSupportedException("Unexpected IOCP operation")
         };

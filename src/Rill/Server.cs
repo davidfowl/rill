@@ -36,6 +36,9 @@ public sealed record Options
     public bool UseIoUring { get; init; }
     /// <summary>Use a Windows I/O completion port per worker for connected sockets.</summary>
     public bool UseIocp { get; init; }
+    // Windows benchmark control. A zero-length receive signals that a
+    // normal recv should run. It carries no data and cannot identify FIN.
+    internal bool IocpZeroByteReads { get; init; }
     public bool ListenOnAllInterfaces { get; init; }
 
     /// <summary>Dedicated event loops, excluding the acceptor. Defaults to the
@@ -68,6 +71,8 @@ public sealed record Options
 
     internal static void Validate(Options options)
     {
+        if (options.IocpZeroByteReads && !options.UseIocp)
+            throw new ArgumentException("Zero-byte notifications require IOCP.");
         if (options.UseIoUring && options.UseIocp)
             throw new ArgumentException("Select only one completion backend.");
         if ((options.UseIoUring && !OperatingSystem.IsLinux()) || (options.UseIocp && !OperatingSystem.IsWindows()))
@@ -130,7 +135,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         factory = createState;
         config = options ?? new();
         Options.Validate(config);
-        if (config.UseIoUring || config.UseIocp) completions = new(config.MaxConnections);
+        if (config.UseIoUring || config.UseIocp) completions = new(config.MaxConnections, config.IocpZeroByteReads);
 #if RILL_POLL_PAIR
         string? trial = config.PollTrial ?? Environment.GetEnvironmentVariable("RILL_POLL_TRIAL");
         if (trial != null)

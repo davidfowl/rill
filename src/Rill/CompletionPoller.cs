@@ -3,19 +3,17 @@ using System.Runtime.InteropServices;
 
 namespace Rill;
 
-internal enum CompletionKind : byte { Receive, Send, PollWrite }
+internal enum CompletionKind : byte { Receive, Send, PollWrite, PollRead }
 
 // One page per 64 global slots, allocated on first use. Read and write
 // pages are independent. Idle connections ordinarily need only a read.
 // A thief submits to the home port using the same slot and same address.
-internal sealed class CompletionPool(int capacity) : IDisposable
+internal sealed class CompletionPool(int capacity, bool zeroByteReads = false) : IDisposable
 {
     const int PageShift = 6, PageSize = 1 << PageShift;
     internal const int InlineBytes = 64;
     internal const int OverlappedBytes = 4 * sizeof(ulong);
-    internal const int DataOffset = OverlappedBytes + sizeof(ulong);
-    [InlineArray(InlineBytes)]
-    internal struct Buffer { byte first; }
+    internal static readonly int DataOffset = Unsafe.SizeOf<Cell>();
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct Cell
@@ -24,54 +22,71 @@ internal sealed class CompletionPool(int capacity) : IDisposable
         // its address. Neither backend is allowed to retain a span.
         internal InlineArray4<ulong> Overlapped;
         internal ulong Token;
-        internal Buffer Data;
         internal long Tag;
         internal int State, Result, Offset, Length;
         internal CompletionKind Kind;
+    }
+
+    // The header starts at an aligned address. Only buffered operations
+    // have a payload following it. A notification has an empty data span.
+    internal readonly ref struct Slot(Span<byte> storage)
+    {
+        readonly Span<byte> bytes = storage;
+        internal bool IsEmpty => bytes.IsEmpty;
+        internal ref Cell Header => ref MemoryMarshal.AsRef<Cell>(bytes);
+        internal Span<byte> Data => bytes[DataOffset..];
     }
 
     sealed class Page
     {
         // Isolate long-lived pins from the compacting heaps. The handle
         // also keeps the page alive if native retirement itself fails.
-        internal readonly Cell[] Cells = GC.AllocateArray<Cell>(PageSize, pinned: true);
+        readonly byte[] cells;
+        readonly int stride;
         internal GCHandle Pin;
         internal readonly nint Address;
-        internal Page()
+        internal Page(int payloadBytes)
         {
-            Pin = GCHandle.Alloc(Cells, GCHandleType.Pinned);
+            stride = DataOffset + payloadBytes;
+            cells = GC.AllocateArray<byte>(PageSize * stride, pinned: true);
+            Pin = GCHandle.Alloc(cells, GCHandleType.Pinned);
             Address = Pin.AddrOfPinnedObject();
+        }
+        internal Slot At(int index, out nint data)
+        {
+            int offset = index * stride;
+            data = Address + offset + DataOffset;
+            return new(cells.AsSpan(offset, stride));
         }
     }
 
     readonly Page?[] reads = new Page[1 + (capacity - 1) / PageSize];
     readonly Page?[] writes = new Page[1 + (capacity - 1) / PageSize];
 
-    static Page Get(Page?[] pages, int index)
+    static Page Get(Page?[] pages, int index, int payloadBytes)
     {
         lock (pages)
         {
             if (pages[index] is { } previous) return previous;
-            var page = new Page();
+            var page = new Page(payloadBytes);
             Volatile.Write(ref pages[index], page);
             return page;
         }
     }
 
-    internal ref Cell At(int id, bool write, out nint data)
+    internal Slot At(int id, bool write, out nint data)
     {
         var pages = write ? writes : reads;
         int index = (id - 1) >> PageShift, slot = (id - 1) & (PageSize - 1);
-        var page = Volatile.Read(ref pages[index]) ?? Get(pages, index);
-        data = page.Address + slot * Unsafe.SizeOf<Cell>() + DataOffset;
-        return ref page.Cells[slot];
+        var page = Volatile.Read(ref pages[index]) ?? Get(pages, index, !write && zeroByteReads ? 0 : InlineBytes);
+        return page.At(slot, out data);
     }
 
-    internal Span<Cell> Find(int id, bool write)
+    internal Slot Find(int id, bool write)
     {
         var pages = write ? writes : reads;
         var page = Volatile.Read(ref pages[(id - 1) >> PageShift]);
-        return page == null ? [] : page.Cells.AsSpan((id - 1) & (PageSize - 1), 1);
+        return page == null ? default : page.At((id - 1) & (PageSize - 1), out _);
     }
 
     public void Dispose()
@@ -105,18 +120,20 @@ internal abstract class CompletionPoller(CompletionPool pool) : Poller
     // gate. A pending or completed send already owns its staging bytes.
     internal void PrepareWrite(int id, ref Connection c)
     {
-        ref var op = ref pool.At(id, true, out _);
+        var slot = pool.At(id, true, out _);
+        ref var op = ref slot.Header;
         if (Volatile.Read(ref op.State) != Idle) return;
         op.Kind = c.Pending.IsFile ? CompletionKind.PollWrite : CompletionKind.Send;
         op.Length = c.Pending.IsFile ? 0 : Math.Min(c.Pending.Length, CompletionPool.InlineBytes);
-        if (op.Length > 0) c.Pending.Span[..op.Length].CopyTo(op.Data);
+        if (op.Length > 0) c.Pending.Span[..op.Length].CopyTo(slot.Data);
     }
 
     // Called under the home publication gate when stealing is enabled.
     // A packet can race with a timer turn, including during Submit itself.
     internal bool Start(int id, ref Connection c, bool write, int maxInput)
     {
-        ref var op = ref pool.At(id, write, out nint address);
+        var slot = pool.At(id, write, out nint address);
+        ref var op = ref slot.Header;
         int state = Volatile.Read(ref op.State);
         if (state != Idle) return state == Ready;
         op.Overlapped = default;
@@ -125,9 +142,10 @@ internal abstract class CompletionPoller(CompletionPool pool) : Poller
         op.Offset = 0;
         if (!write)
         {
-            op.Kind = CompletionKind.Receive;
-            op.Length = Math.Min(maxInput - (c.End - c.Start), CompletionPool.InlineBytes);
-            if (op.Length <= 0) throw new InvalidOperationException("No space for an asynchronous read");
+            int available = maxInput - (c.End - c.Start);
+            if (available <= 0) throw new InvalidOperationException("No space for an asynchronous read");
+            op.Kind = slot.Data.IsEmpty ? CompletionKind.PollRead : CompletionKind.Receive;
+            op.Length = Math.Min(available, slot.Data.Length);
         }
         Interlocked.Increment(ref outstanding);
         Volatile.Write(ref op.State, Posted);
@@ -146,10 +164,13 @@ internal abstract class CompletionPoller(CompletionPool pool) : Poller
     protected long Complete(ulong token, int result)
     {
         int id = (int)(token & int.MaxValue);
-        ref var op = ref pool.At(id, (token & WriteBit) != 0, out _);
+        ref var op = ref pool.Find(id, (token & WriteBit) != 0).Header;
         if (Volatile.Read(ref op.State) is not (Posted or Canceling) || op.Token != token)
             throw new IOException("Unexpected completion token");
         if (op.Kind == CompletionKind.PollWrite && result > 0) result = Retry;
+        // A notification completes with zero for both data and FIN. Only
+        // a subsequent real recv can distinguish them (or would-block).
+        if (op.Kind == CompletionKind.PollRead && result == 0) result = Retry;
         if (result > op.Length) throw new IOException("Completion exceeded submitted range");
         long tag = op.Tag;
         op.Result = result;
@@ -165,7 +186,7 @@ internal abstract class CompletionPoller(CompletionPool pool) : Poller
     {
         var slot = pool.Find(id, write);
         if (slot.IsEmpty) return Retry;
-        ref var op = ref slot[0];
+        ref var op = ref slot.Header;
         int state = Volatile.Read(ref op.State);
         if (state == Idle) return Retry;
         if (state != Ready) return Waiting;
@@ -173,7 +194,7 @@ internal abstract class CompletionPoller(CompletionPool pool) : Poller
         if (result > 0 && !write)
         {
             int n = Math.Min(destination.Length, result - op.Offset);
-            op.Data[op.Offset..(op.Offset + n)].CopyTo(destination);
+            slot.Data.Slice(op.Offset, n).CopyTo(destination);
             op.Offset += n;
             if (op.Offset < result) return n;
             result = n;
@@ -202,7 +223,7 @@ internal abstract class CompletionPoller(CompletionPool pool) : Poller
     {
         var slot = pool.Find(id, write);
         if (slot.IsEmpty) return true;
-        ref var op = ref slot[0];
+        ref var op = ref slot.Header;
         int state = Interlocked.CompareExchange(ref op.State, Canceling, Posted);
         if (state == Posted)
         {
