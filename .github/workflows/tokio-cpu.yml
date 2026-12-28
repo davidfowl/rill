@@ -1,10 +1,12 @@
 name: WebSocket CPU profiles
 
 on:
-  push:
-    branches: [perf/ws-ring-client]
-    paths: [.github/workflows/tokio-cpu.yml]
   workflow_dispatch:
+    inputs:
+      study:
+        type: choice
+        options: [cpu, counters]
+        default: cpu
 
 permissions:
   contents: read
@@ -14,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04-arm]
+        runner: ${{ fromJSON(inputs.study == 'counters' && '["ubuntu-24.04-arm"]' || '["ubuntu-latest","ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
@@ -39,6 +41,8 @@ jobs:
             -p:StripSymbols=false -p:DefineConstants=RILL_REUSE_OUTPUT --artifacts-path "$PWD/artifacts/aot-build" -o artifacts/peers/aot-speed
           RILL_AOT_FINISH_BATCH=1 RILL_TIMERS=HierarchicalWheel node tests/matched.mjs --aot-speed
       - name: Compare CPU cost and syscall mix
+        env:
+          STUDY: ${{ inputs.study }}
         run: |
           if /usr/bin/perf version; then
             export PROFILE_PERF=/usr/bin/perf
@@ -46,7 +50,8 @@ jobs:
             export PROFILE_PERF=$(find /usr/lib/linux-tools -name perf | sort -V | tail -1)
           fi
           test -x "$PROFILE_PERF"
-          bash scripts/profile-tokio.sh counters
+          bash scripts/profile-tokio.sh "$STUDY"
+          node scripts/tokio-cpu-report.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

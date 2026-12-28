@@ -1,0 +1,79 @@
+phase,call,count
+setup,accept4 EAGAIN,4088
+setup,accepted,4096
+setup,client SOCK_STREAM|SOCK_CLOEXEC,4096
+setup,client TCP_NODELAY,4096
+setup,listener EPOLL_CTL_ADD level,1
+setup,server TCP_NODELAY,1
+server,epoll_pwait2 detached,1
+server,epoll_pwait2 ready,876
+server,epoll_wait detached,1
+server,epoll_wait ready,1856
+server,futex detached,5
+server,read detached,2
+server,recvfrom 512 0 returned 22,18266
+server,sendto 18 MSG_NOSIGNAL returned 18,18265
+server,sendto detached,1
+client,epoll_wait detached,1
+client,futex,6
+client,futex detached,2
+client,getpid,9
+client,mmap,9
+client,mprotect,39
+client,munmap,7
+client,openat detached,1
+client,read detached,1
+client,recvfrom 18 0 returned 18,16781
+client,recvfrom detached,1
+client,restart_syscall,1
+client,restart_syscall detached,3
+client,sched_yield,9
+client,sendto 22 MSG_NOSIGNAL returned 22,16772
+client,sendto detached,1
+server-http,epoll_wait detached,1
+server-http,epoll_wait ready,1323
+server-http,futex detached,5
+server-http,read detached,2
+server-http,recvfrom 512 0 returned 41,4550
+server-http,recvfrom detached,1
+server-http,sendto 1048660 MSG_NOSIGNAL returned 1048660,4549
+server-http,sendto detached,1
+client-http,epoll_wait detached,1
+client-http,futex,9
+client-http,futex detached,3
+client-http,madvise,1
+client-http,mmap,12
+client-http,mprotect,90
+client-http,munmap,7
+client-http,openat detached,1
+client-http,read detached,1
+client-http,recvfrom 0 returned all remaining bytes,7706
+client-http,recvfrom 0 returned partial bytes,17933
+client-http,recvfrom detached,4
+client-http,restart_syscall,1
+client-http,restart_syscall detached,4
+client-http,sched_yield,10
+client-http,sendto 41 MSG_NOSIGNAL returned 41,7706
+client-http,sendto detached,2
+server-redis,epoll_wait detached,1
+server-redis,epoll_wait ready,1623
+server-redis,futex detached,5
+server-redis,read detached,2
+server-redis,recvfrom 512 0 returned 352,18898
+server-redis,sendto 1136 MSG_NOSIGNAL returned 1136,18898
+server-redis,sendto detached,1
+client-redis,epoll_wait detached,1
+client-redis,futex,9
+client-redis,futex detached,3
+client-redis,mmap,12
+client-redis,mprotect,94
+client-redis,munmap,7
+client-redis,openat detached,1
+client-redis,read detached,1
+client-redis,recvfrom 1136 0 returned 1136,30644
+client-redis,recvfrom detached,6
+client-redis,restart_syscall,1
+client-redis,restart_syscall detached,4
+client-redis,sched_yield,10
+client-redis,sendto 352 MSG_NOSIGNAL returned 352,30636
+client-redis,sendto detached,3

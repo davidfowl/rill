@@ -1,0 +1,20 @@
+revision=e00847d8e252628875f83bf352532e511b0cf425 client=0,1 server=2,3 rounds=3 workers=2 policy=other
+Linux 6.18.64 x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 0:0:0:0
+  2    2      0 1:1:1:0
+  3    3      0 1:1:1:0
+  4    4      0 2:2:2:0
+10.0.405
+rustc 1.90.0 (1159e78c4 2025-09-14)
+bdaeb9c9a668f50aea6b9e7df7001afee6a22065c7cef06b7efc3647a7212237  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+13bd92eb1af842e0391f9d54a11ea3d3e9c4d8050aceea498edcbcd1b6b04ffe  artifacts/peers/librill_wire.so
+a553c2ddb4125a612bbc40eec776214f7d9213817d10e741aff15f59e628d2b0  artifacts/peers/aot-speed/RillAot
+c1d452a2f9f6141a503a9f3f21a13ca3d79fe2b9730726118bad9f6c8d29af9a  artifacts/peers/rust/release/tokio-matched

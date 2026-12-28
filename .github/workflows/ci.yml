@@ -91,6 +91,11 @@ jobs:
           bash -n scripts/compare-poll-batches.sh
           bash -n scripts/compare-verification.sh
           bash -n scripts/compare-ring-client.sh
+          bash -n scripts/profile-tokio.sh
+          node --check scripts/tokio-samples.mjs
+          for host in local x64 arm64 v3; do
+            node scripts/tokio-cpu-report.mjs "benchmarks/results/tokio-cpu/$host"
+          done
           bash -n scripts/compare-allocations.sh
           for host in x64 arm64; do
             node scripts/ring-client-report.mjs "benchmarks/results/ring-client/$host"

@@ -1,0 +1,20 @@
+revision=6579d24618de98a60df6b655c8fa478de88498a2 client=0,1 server=2,3 rounds=3 workers=2 policy=other
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Vendor ID:                               ARM
+Model name:                              Neoverse-V3
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+10.0.405
+rustc 1.100.1 (20ddd0171 2026-11-25)
+strace -- version 6.8
+perf_event_paranoid=4
+perf version 7.0.14
+d36a1d0c59311dcce6d27111d419b03d4b6481bb915229de10916663eef4d428  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+a46cdfbe4ef1e28a5a7737d117cff52379e83f44c522027d0d2c6949d263cdae  artifacts/peers/librill_wire.so
+d93d749e16d4214cd6f0e32fa811f5198dd95e6bdc7b48a365a5c18dab72e10f  artifacts/peers/aot-speed/RillAot
+5b540fb992ad15c6e9e106befebfbfbc1ab3f55786656dec0da303ba452b4d81  artifacts/peers/rust/release/tokio-matched
