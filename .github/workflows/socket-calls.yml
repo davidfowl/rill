@@ -1,9 +1,6 @@
 name: Native socket calls
 
 on:
-  push:
-    branches: [perf/socket-calls]
-    paths: [.github/workflows/socket-calls.yml]
   workflow_dispatch:
 
 permissions:

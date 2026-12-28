@@ -134,6 +134,9 @@ static class RefreshLab
             throw new ArgumentException("Client work requires 1-10000 ns, lane counters and a full pooled-sleep or pooled-due refill");
         if (lanes && (!OperatingSystem.IsLinux() || !Environment.Is64BitProcess || rate <= 0 || pacing == "split"))
             throw new ArgumentException("Lane counters require paced inline verification on 64-bit Linux");
+        int timerSlack = lanes ? int.Parse(Environment.GetEnvironmentVariable("RILL_WS_TIMER_SLACK_NS") ?? "0") : 0;
+        if (timerSlack != 0 && (timerSlack is < 1 or > 1_000_000 || !sleep))
+            throw new ArgumentException("Timer slack requires sleeping senders and 1-1000000 ns");
         int idleMs = details && Environment.GetEnvironmentVariable("RILL_WS_IDLE_MS") is { } idle ? int.Parse(idle) : 3000;
         string ordering = details ? Environment.GetEnvironmentVariable("RILL_WS_ORDER") ?? "linear" : "linear";
         if (idleMs is not (0 or 3000) || ordering is not ("linear" or "shuffle" or "paired")) throw new ArgumentException();
@@ -276,6 +279,11 @@ static class RefreshLab
                         using var split = verifier == null ? null :
                             new SplitSender(peers, counts, window, verifier[0], h, due!, lag!);
                         if (senderCpus != null) ThreadPlacement.Pin(senderCpus[lane]);
+                        if (timerSlack != 0)
+                        {
+                            int prior = ArrivalBatch.SetTimerSlack(timerSlack);
+                            Console.Error.WriteLine($"SLACK,{lane},{prior},{timerSlack}");
+                        }
                         using var io = driver == "direct" ? null : new RingBatch(window, driver);
                         // An out-of-order reply is identified by its socket. FIFO
                         // needs only one timestamp per slot in the rolling window.

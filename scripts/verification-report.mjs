@@ -10,10 +10,15 @@ const config=/^revision=[0-9a-f]{40} client=([\d,]+) server=([\d,]+) workers=([2
 assert.ok(config)
 const [client,server]=config.slice(1,3).map(list=>list.split(',').map(Number))
 const workers=Number(config[3]), ownership=workers===4
-const capacity=study.startsWith('study=capacity ')
+const slack=study.startsWith('study=slack ')
+const capacity=slack||study.startsWith('study=capacity ')
 const bounded=capacity && read('manifest.txt').split('\n')[2].endsWith(' lost_claim=reserve')
 const reserve=capacity||study.startsWith('study=reserve ')
-if(reserve){
+if(slack){
+  assert.ok(ownership)
+  assert.equal(study,`study=slack paired=${client} policy=batch window=16 refill=16`)
+  assert.equal(read('manifest.txt').split('\n')[2],'loaded_ns=1000 rate=315000 slack_ns=50000,1')
+}else if(reserve){
   assert.ok(ownership)
   assert.equal(study,`study=${capacity?'capacity':'reserve'} paired=${client} disjoint_client=${client.slice(0,2)} disjoint_server=${client.slice(2)} policy=batch window=16 refill=16`)
   if(capacity)assert.equal(read('manifest.txt').split('\n')[2],'loaded_ns=1000 rate=315000'+(bounded?' lost_claim=reserve':''))
@@ -34,9 +39,13 @@ function csv(file){
 const pressure=csv('pressure.csv'), split=ownership?[]:csv('split.csv')
 const lanes=reserve?csv('lanes.csv'):[]
 const work=capacity?csv('work.csv'):[]
+const settings=slack?csv('slack.csv'):[]
 const profiles=['rill','cpp','tokio','libuv','netty','kestrel']
 const names=['Rill','C++ epoll','Tokio','libuv','Netty','Kestrel']
-const scenarios=capacity?{
+const scenarios=slack?{
+  park315:[3,315000,'pooled-sleep',16,16], parkTight315:[3,315000,'pooled-sleep',16,16],
+  parkLoaded315:[3,315000,'pooled-sleep',16,16], parkTightLoaded315:[3,315000,'pooled-sleep',16,16]
+}:capacity?{
   park315:[3,315000,'pooled-sleep',16,16], parkLoaded315:[3,315000,'pooled-sleep',16,16],
   due315:[3,315000,'pooled-due',16,16], dueLoaded315:[3,315000,'pooled-due',16,16],
   separatePark315:[3,315000,'pooled-sleep',16,16], separateParkLoaded315:[3,315000,'pooled-sleep',16,16],
@@ -105,6 +114,14 @@ for(const t of pressure){
     assert.equal(t.most,Math.ceil(Math.max(...a.map(l=>l.updates))*threads/4092))
     t.senderSeconds=sum('cpu_ns')/1e9
     if(capacity){
+      if(slack){
+        const set=settings.filter(s=>same(s,t))
+        assert.deepEqual(set.map(s=>s.lane),[0,1,2,3])
+        for(const s of set){
+          assert.ok(Number.isSafeInteger(s.inherited_ns) && s.inherited_ns>0)
+          assert.equal(s.slack_ns,t.scenario.includes('Tight')?1:50000)
+        }
+      }
       assert.ok(Number.isSafeInteger(t.fallbacks) && t.fallbacks>=0 &&
         (bounded && pacing==='pooled-due' ? t.fallbacks<=Math.ceil(t.updates/15)+threads : t.fallbacks===0))
       const costs=work.filter(w=>same(w,t))
@@ -136,6 +153,7 @@ for(const t of pressure){
 }
 assert.equal(lanes.length,reserve?pressure.reduce((n,t)=>n+t.senders,0):0)
 if(capacity)assert.equal(work.length,lanes.length/2)
+if(slack)assert.equal(settings.length,lanes.length)
 const rows=[]
 function table(labels){
   rows.push('| '+labels.join(' | ')+' |','|---|---|'+labels.slice(2).map(()=> '---:|').join(''))
@@ -152,11 +170,29 @@ function group(scenario,i){
   assert.deepEqual(a.map(t=>t.run),[1,2,3])
   return a
 }
-if(capacity) clientWork()
+if(slack) timerSlack()
+else if(capacity) clientWork()
 else if(reserve) headroom()
 else if(ownership) placement()
 else verification()
 writeFileSync(join(dir,'summary.md'),rows.join('\n')+'\n')
+
+function timerSlack(){
+  rows.push('# Linux sender timer slack','',
+    'Three trials per row at 315K arrivals/s over 4,096 WebSockets. Each of four pinned sender threads sets its own timer slack before warm-up. All use the same reservation and sleep policy. Loaded cases add at least 1 µs of measured sender CPU per active update.','',
+    'Rates count replies verified by four seconds. CPU per update and p99 times are in µs through the final drain. Each cell is a median except the range and pass count. Passes require over 300K verified/s, server CPU below 4.5 µs/update and scheduled p99 below 500 µs together.','')
+  table(['Server','Slack, ns','Extra work','Verified k/s','Server CPU','Client CPU','Dispatch p99','Send p99','Scheduled p99','Scheduled range','Late %','Progress','Passes'])
+  for(let i=0;i<3;i++)for(const mode of Object.keys(scenarios)){
+    const a=group(mode,i), p=a.map(t=>t.scheduled_p99_us)
+    const order=pressure.filter(t=>t.scenario===mode)
+    assert.equal(new Set(a.map(t=>order.indexOf(t)%3)).size,3)
+    row(names[i],mode.includes('Tight')?1:50000,median(a,t=>t.extraNs/t.updates/1000,3),
+      median(a,t=>t.verified_by_end/4000,3),median(a,t=>t.cpu_us_update),median(a,t=>t.client_us_update),
+      median(a,t=>t.dispatch_p99_us,0),median(a,t=>t.p99_us,0),median(a,t=>t.scheduled_p99_us,0),
+      Math.min(...p)+'–'+Math.max(...p),median(a,t=>100*t.scheduled_miss_500us/t.updates),
+      median(a,t=>100*t.least/t.most,1)+'%',a.filter(pass).length+'/3')
+  }
+}
 
 function clientWork(){
   rows.push('# How much extra work can the client absorb?','',

@@ -7,14 +7,18 @@ const app = 'benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll'
 function pressure(...args){
   const lanes = ['pooled-sleep','pooled-due'].includes(args.at(-1))
   const work = lanes && args[7]===args[8] ? 1000 : 0
+  const slack = args.at(-1)==='pooled-sleep' ? (work?1:50000) : 0
   const r = spawnSync('dotnet',[app,'pressure',...args],{
     encoding:'utf8', timeout:60000,
     env:{...process.env, RILL_WS_ORDER:'shuffle', RILL_WS_READ_PROBES:'0', RILL_WS_IDLE_MS:'3000',
       RILL_WS_COMPLETIONS:'fifo', RILL_GC:'server', RILL_WS_LANES:lanes?'1':'0',
-      RILL_WS_PACED_WARMUP:lanes?'1':'0', RILL_WS_CLIENT_WORK_NS:String(work)}
+      RILL_WS_PACED_WARMUP:lanes?'1':'0', RILL_WS_CLIENT_WORK_NS:String(work), RILL_WS_TIMER_SLACK_NS:String(slack)}
   })
   assert.equal(r.status,0,r.stderr)
   const fields = r.stdout.trim().split(',')
+  const settings = r.stderr.split('\n').filter(l=>l.startsWith('SLACK,')).map(l=>l.split(',').slice(1).map(Number))
+  assert.deepEqual(settings.map(s=>s[0]).sort(),slack?[0,1,2]:[])
+  for(const [,prior,actual] of settings)assert.ok(prior>0 && actual===slack)
   const reports = r.stderr.split('\n').filter(l=>l.startsWith('LANE,')).map(l=>l.split(',').slice(1).map(Number))
   const loads = r.stderr.split('\n').filter(l=>l.startsWith('WORK,')).map(l=>l.split(',').slice(1).map(Number))
   assert.equal(loads.length,work?3:0)

@@ -55,6 +55,28 @@ internal static class ArrivalBatch
     [DllImport("libc", SetLastError = true)]
     static extern int nanosleep(in Timespec request, nint remaining);
 
+    // Diagnostic on a dedicated Linux sender thread only. The server and
+    // other client threads retain their inherited timer slack.
+    [DllImport("libc", SetLastError = true)]
+    static extern int prctl(int option, nuint arg2, nuint arg3, nuint arg4, nuint arg5);
+
+    internal static int SetTimerSlack(int ns)
+    {
+        const int PR_SET_TIMERSLACK = 29, PR_GET_TIMERSLACK = 30;
+        int prior = Read();
+        if (prctl(PR_SET_TIMERSLACK, (nuint)ns, 0, 0, 0) != 0)
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
+        if (Read() != ns) throw new IOException("Unexpected sender timer slack");
+        return prior;
+
+        static int Read()
+        {
+            int result = prctl(PR_GET_TIMERSLACK, 0, 0, 0, 0);
+            if (result < 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
+            return result;
+        }
+    }
+
     internal static void Wait(long release, bool sleep)
     {
         long left;

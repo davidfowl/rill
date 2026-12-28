@@ -11,10 +11,12 @@ study=${1:-verification}
 case $study in
   verification) client=$a,$b workers=2 policy=other ;;
   ownership) client=$cpus workers=4 policy=batch ;;
-  reserve|capacity) client=$cpus workers=4 policy=batch ;;
+  reserve|capacity|slack) client=$cpus workers=4 policy=batch ;;
   segments) client=$a,$b workers=2 policy=batch ;;
-  *) echo "Expected verification, ownership, reserve, capacity or segments" >&2; exit 1 ;;
+  *) echo "Expected verification, ownership, reserve, capacity, slack or segments" >&2; exit 1 ;;
 esac
+capacity=0
+if [[ $study == capacity || $study == slack ]]; then capacity=1; fi
 out=artifacts/$study
 if [[ -e $out ]]; then out=$(mktemp -d "$out.XXXXXXXX"); fi
 mkdir -p "$out"
@@ -22,15 +24,18 @@ echo "Data in $out"
 export RILL_GC=server RILL_GC_REPORT=1 RILL_AOT_FINISH_BATCH=1 RILL_WS_PACED_WARMUP=1
 export RILL_WS_IDLE_MS=3000 RILL_WS_COMPLETIONS=fifo RILL_WS_ORDER=shuffle RILL_SERVER_CPUS=$c,$d
 unset RILL_WS_WORKER_CPUS RILL_WS_REPLICA_CPUS RILL_NET_CPUS RILL_WS_READ_PROBES DOTNET_PROCESSOR_COUNT RILL_WS_LANES
-unset RILL_WS_TCPINFO RILL_WS_VERIFIER_CPUS RILL_WS_DRIVER RILL_WS_CLIENT_WORK_NS
-if [[ $study == ownership || $study == reserve || $study == capacity ]]; then
+unset RILL_WS_TCPINFO RILL_WS_VERIFIER_CPUS RILL_WS_DRIVER RILL_WS_CLIENT_WORK_NS RILL_WS_TIMER_SLACK_NS
+if [[ $study == ownership || $study == reserve || $capacity == 1 ]]; then
   export RILL_WS_SENDER_CPUS=$cpus RILL_WS_WORKER_CPUS=$cpus RILL_SERVER_CPUS=$cpus
   unset RILL_WS_VERIFIER_CPUS
 fi
 readelf -d artifacts/peers/librill_wire.so | grep 'NEEDED.*libnettle\.' >/dev/null
 {
   echo "revision=$(git rev-parse HEAD) client=$client server=$RILL_SERVER_CPUS workers=$workers rounds=3 warm=2 seconds=4"
-  if [[ $study == reserve || $study == capacity ]]; then
+  if [[ $study == slack ]]; then
+    echo "study=slack paired=$cpus policy=batch window=16 refill=16"
+    echo 'loaded_ns=1000 rate=315000 slack_ns=50000,1'
+  elif [[ $study == reserve || $study == capacity ]]; then
     echo "study=$study paired=$cpus disjoint_client=$a,$b disjoint_server=$c,$d policy=batch window=16 refill=16"
     if [[ $study == capacity ]]; then echo 'loaded_ns=1000 rate=315000 lost_claim=reserve'; fi
   fi
@@ -50,8 +55,13 @@ readelf -d artifacts/peers/librill_wire.so | grep 'NEEDED.*libnettle\.' >/dev/nu
   rustc --version
   g++ -dumpfullversion
   java -version 2>&1
-  sha256sum "$app" artifacts/peers/{librill_wire.so,aot-speed/RillAot,cpp-matched,rust/release/tokio-matched,uv-matched,libnetty_wire.so,netty/Matched*.class} \
-    benchmarks/peers/Kestrel/bin/Release/net11.0/Rill.KestrelPeer.dll
+  if [[ $study == slack ]]; then
+    sha256sum "$app" artifacts/peers/{librill_wire.so,aot-speed/RillAot,cpp-matched,rust/release/tokio-matched} \
+      benchmarks/Rill.Benchmarks/{ArrivalBatch,RefreshLab}.cs scripts/compare-verification.sh
+  else
+    sha256sum "$app" artifacts/peers/{librill_wire.so,aot-speed/RillAot,cpp-matched,rust/release/tokio-matched,uv-matched,libnetty_wire.so,netty/Matched*.class} \
+      benchmarks/peers/Kestrel/bin/Release/net11.0/Rill.KestrelPeer.dll
+  fi
 } | tee "$out/manifest.txt"
 if [[ $study == segments ]]; then
   dotnet "$app" poller-study | grep '^accept' | tee "$out/accept.csv"
@@ -63,13 +73,17 @@ if [[ $study == verification ]]; then
 elif [[ $study == segments ]]; then
   echo 'scenario,profile,run,sockets,updates,bytes_sent,bytes_received,bytes_retransmitted,data_out,data_in,segs_out,segs_in,retransmits,rwnd_limited_us,sndbuf_limited_us' | tee "$out/tcp.csv"
   cases=(direct315 reverse360 shared315 mixed315 direct360 reverse315 info315)
-elif [[ $study == reserve || $study == capacity ]]; then
+elif [[ $study == reserve || $capacity == 1 ]]; then
   export RILL_WS_LANES=1
   echo 'scenario,profile,run,lane,updates,dispatch_by_end,verified_by_end,cpu_ns,dispatch_p99_us,p99_us,scheduled_p99_us,dispatch_miss_500us,scheduled_miss_500us,dispatch_max_us,scheduled_max_us' | tee "$out/lanes.csv"
   cases=(spin315 separate360 fixed315 park360 separate315 spin360 park315)
-  if [[ $study == capacity ]]; then
+  if [[ $capacity == 1 ]]; then
     echo 'scenario,profile,run,lane,updates,ns,work_cpu_ns' > "$out/work.csv"
     cases=(park315 separateDueLoaded315 due315 separateParkLoaded315 parkLoaded315 separateDue315 dueLoaded315 separatePark315)
+    if [[ $study == slack ]]; then
+      echo 'scenario,profile,run,lane,inherited_ns,slack_ns' > "$out/slack.csv"
+      cases=(park315 parkTightLoaded315 parkTight315 parkLoaded315)
+    fi
   fi
 else
   cases=(paired315 shuffle360 paired300 shuffle315 paired360 shuffle300)
@@ -117,14 +131,18 @@ for run in 1 2 3; do
         rate=$(( ${scenario: -3} * 1000 ))
         count=3 window=16 pacing=fixed ;;
     esac
-    if [[ $study == capacity ]]; then
+    if [[ $capacity == 1 ]]; then
       count=3 pacing=pooled-sleep
+      if [[ $study == slack ]]; then
+        export RILL_WS_TIMER_SLACK_NS=50000
+        if [[ $scenario == *Tight* ]]; then export RILL_WS_TIMER_SLACK_NS=1; fi
+      fi
       if [[ $scenario == due* || $scenario == separateDue* ]]; then pacing=pooled-due; fi
       unset RILL_WS_CLIENT_WORK_NS
       if [[ $scenario == *Loaded* ]]; then export RILL_WS_CLIENT_WORK_NS=1000; fi
     fi
     mode=("$pacing")
-    if [[ $study == reserve || $study == capacity ]]; then
+    if [[ $study == reserve || $capacity == 1 ]]; then
       senders=$workers
       export RILL_WS_SENDER_CPUS=$client
     elif [[ $pacing == fixed ]]; then
@@ -160,11 +178,15 @@ for run in 1 2 3; do
         [[ $(grep -c '^SPLIT,' "$log") == 1 ]]
         sed -n "s/^SPLIT,/$scenario,$profile,$run,/p" "$log" | tee -a "$out/split.csv"
       fi
-      if [[ $study == reserve || $study == capacity ]]; then
+      if [[ $study == reserve || $capacity == 1 ]]; then
         [[ $(grep -c '^LANE,' "$log") == "$senders" ]]
         sed -n "s/^LANE,/$scenario,$profile,$run,/p" "$log" | sort -t, -k4,4n | tee -a "$out/lanes.csv"
       fi
-      if [[ $study == capacity && $scenario == *Loaded* ]]; then
+      if [[ $study == slack ]]; then
+        [[ $(grep -c '^SLACK,' "$log") == "$senders" ]]
+        sed -n "s/^SLACK,/$scenario,$profile,$run,/p" "$log" | sort -t, -k4,4n >> "$out/slack.csv"
+      fi
+      if [[ $capacity == 1 && $scenario == *Loaded* ]]; then
         [[ $(grep -c '^WORK,' "$log") == "$senders" ]]
         sed -n "s/^WORK,/$scenario,$profile,$run,/p" "$log" | sort -t, -k4,4n >> "$out/work.csv"
       fi
