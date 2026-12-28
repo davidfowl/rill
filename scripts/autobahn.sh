@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 image=crossbario/autobahn-testsuite@sha256:519915fb568b04c9383f70a1c405ae3ff44ab9e35835b085239c258b6fac3074
+mkdir -p artifacts
 out=$(mktemp -d artifacts/autobahn.XXXXXXXX)
 echo "Reports in $out"
 coproc SERVER { dotnet samples/Rill.WebSockets/bin/Release/net10.0/Rill.WebSockets.dll 0 2>"$out/server.log"; }

@@ -33,6 +33,7 @@ jobs:
           name: websocket-conformance
           path: artifacts/autobahn.*/*
   sample:
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:

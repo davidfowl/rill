@@ -67,6 +67,25 @@ await server('ws',async host=>{
   const [event]=await closed
   assert.equal(event.code,1000)
   console.log('WebSocket state verified through 200 updates and normal close')
+
+  const echo=new WebSocket('ws://'+host+'/echo')
+  echo.binaryType='arraybuffer'
+  await once(echo,'open')
+  const payload=Buffer.alloc(1024*1024+1)
+  for(let i=0;i<payload.length;i++) payload[i]=(i*31) ^ (i>>>8)
+  for(const data of ['', 'é水🐟'.repeat(8193), payload, Buffer.alloc(0)]){
+    const reply=once(echo,'message')
+    echo.send(data)
+    const [response]=await reply
+    if(typeof data==='string') assert.equal(response.data,data)
+    else assert.ok(Buffer.from(response.data).equals(data))
+  }
+  const ending=once(echo,'close')
+  echo.close(1000,'done ✓')
+  const [goodbye]=await ending
+  assert.equal(goodbye.code,1000)
+  assert.equal(goodbye.reason,'done ✓')
+  console.log('WebSocket echo verified empty messages, Unicode, 1 MiB binary data and a UTF-8 close reason')
 })
 
 await server('redis',async host=>{
