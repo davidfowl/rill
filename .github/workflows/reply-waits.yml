@@ -1,7 +1,14 @@
-name: WebSocket reply order
+name: WebSocket reply order and overlap
 
 on:
+  push:
+    branches: [perf/overlap-credits]
+    paths: [scripts/compare-replies.sh]
   workflow_dispatch:
+    inputs:
+      study:
+        type: choice
+        options: [reply-waits, overlap]
 
 permissions:
   contents: read
@@ -14,6 +21,8 @@ jobs:
         runner: [ubuntu-24.04-arm, ubuntu-latest]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
+    env:
+      STUDY: ${{ inputs.study || 'overlap' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,15 +47,16 @@ jobs:
 
       - name: Build client switch probe
         run: dotnet build benchmarks/Rill.Benchmarks -c Release -m:1 -p:UseSharedCompilation=false -p:DefineConstants=RILL_REPLY_WAITS --artifacts-path "$PWD/artifacts/reply-build"
-      - name: Compare FIFO and tail-first reads
-        run: bash scripts/compare-replies.sh
+      - name: Compare reply policies
+        run: bash scripts/compare-replies.sh "$STUDY"
       - name: Validate the rotation and reconcile sender counters
+        if: env.STUDY == 'reply-waits'
         run: node scripts/reply-report.mjs artifacts/reply-waits
       - name: Preserve process, task and sender counters
         if: always()
         run: |
-          cd artifacts/reply-waits
-          for file in manifest.txt pressure.csv tasks.csv lanes.csv replies.csv; do
+          cd "artifacts/$STUDY"
+          for file in manifest.txt pressure.csv tasks.csv lanes.csv replies.csv poll.csv; do
             if [[ -s $file ]]; then
               echo "BEGIN $file"
               cat "$file"
@@ -56,9 +66,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: reply-waits-${{ matrix.runner }}
+          name: ${{ env.STUDY }}-${{ matrix.runner }}
           path: |
-            artifacts/reply-waits/*.txt
-            artifacts/reply-waits/*.csv
-            artifacts/reply-waits/*.md
+            artifacts/${{ env.STUDY }}/*.txt
+            artifacts/${{ env.STUDY }}/*.csv
+            artifacts/${{ env.STUDY }}/*.md
           if-no-files-found: warn

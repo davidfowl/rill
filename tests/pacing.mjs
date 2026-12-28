@@ -6,8 +6,9 @@ import { spawnSync } from 'node:child_process'
 const app = 'benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll'
 function pressure(...args){
   const lanes = ['pooled-sleep','pooled-due'].includes(args.at(-1))
-  const work = lanes && args[7]===args[8] ? 1000 : 0
-  const slack = args.at(-1)==='pooled-sleep' ? (work?1:50000) : 0
+  // Charge both initial fills and short refills, including at lane wrap.
+  const work = lanes ? 1000 : 0
+  const slack = args.at(-1)==='pooled-sleep' ? (args[7]===args[8]?1:50000) : 0
   const r = spawnSync('dotnet',[app,'pressure',...args],{
     encoding:'utf8', timeout:60000,
     env:{...process.env, RILL_WS_ORDER:'shuffle', RILL_WS_READ_PROBES:'0', RILL_WS_IDLE_MS:'3000',

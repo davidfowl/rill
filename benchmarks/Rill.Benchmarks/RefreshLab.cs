@@ -173,8 +173,8 @@ static class RefreshLab
         bool batch = elastic || sleep || pacing is "batch" or "pooled-batch";
         bool lanes = details && Environment.GetEnvironmentVariable("RILL_WS_LANES") == "1";
         int workNs = details ? int.Parse(Environment.GetEnvironmentVariable("RILL_WS_CLIENT_WORK_NS") ?? "0") : 0;
-        if (workNs != 0 && (workNs is < 0 or > 10000 || !lanes || !pooled || !sleep || window != refill))
-            throw new ArgumentException("Client work requires 1-10000 ns, lane counters and a full pooled-sleep or pooled-due refill");
+        if (workNs != 0 && (workNs is < 0 or > 10000 || !lanes || !pooled || !sleep))
+            throw new ArgumentException("Client work requires 1-10000 ns, lane counters and pooled-sleep or pooled-due pacing");
         if (lanes && (!OperatingSystem.IsLinux() || !Environment.Is64BitProcess || rate <= 0 || pacing == "split"))
             throw new ArgumentException("Lane counters require paced inline verification on 64-bit Linux");
         int timerSlack = lanes ? int.Parse(Environment.GetEnvironmentVariable("RILL_WS_TIMER_SLACK_NS") ?? "0") : 0;
@@ -423,8 +423,9 @@ static class RefreshLab
                                         }
                                         trace.Enter(Phase.Other, GetTimestamp());
                                         if (ordinal >= limit) break;
-                                        // Only charge real sends, after release and before
-                                        // dispatch. No previous group remains outstanding.
+                                        // Charge only new arrivals after release, before dispatch.
+                                        // Older pending replies already paid on the previous fill.
+                                        // Work may overlap service of those outstanding requests.
                                         if (workNs != 0)
                                             workCpu += SenderCpu.Spend(Math.Min(size, limit - ordinal) * workNs);
                                     }
