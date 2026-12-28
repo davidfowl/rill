@@ -4,14 +4,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 case ${1:-standard} in
   standard) protocols=(sample matched) ;;
-  workloads)
+  workloads|sample-workloads)
     # In this probe both ends of the 4,096 connections live in one process.
     if [[ $(ulimit -n) != unlimited ]] && (( $(ulimit -n) < 8400 )); then
       echo 'Workload counts need at least 8,400 available descriptors' >&2
       exit 1
     fi
-    protocols=(workloads) ;;
-  *) echo "Expected standard or workloads" >&2; exit 1 ;;
+    protocols=("$1") ;;
+  *) echo "Expected standard, workloads or sample-workloads" >&2; exit 1 ;;
 esac
 out=artifacts/worker-allocations
 if [[ -e $out ]]; then out=$(mktemp -d artifacts/worker-allocations.XXXXXXXX); fi

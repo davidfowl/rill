@@ -8,13 +8,19 @@ static class AllocationLab
 {
     internal const string Header = "run,work,workers,clients,rounds,operations,read_B,written_B,worker0_B,worker1_B,control0_B,control1_B";
 
-    internal static void Run(int run)
+    internal static void Run(int run, bool workloadCounts = false)
     {
         if (run < 1 || !GCSettings.IsServerGC || !ProtocolDriver.Timed)
             throw new ArgumentException("Expected DOTNET_gcServer=1 RILL_API=inline-timed and a positive run number");
         Measure<HttpProtocol, HttpState>("http", run, 128);
-        Measure<CacheProtocol, CacheState>("redis", run, 4096);
-        Measure<WebSocketProtocol, RealtimeState>("ws", run, 8192);
+        Measure<CacheProtocol, CacheState>("redis", run, 4096, count: workloadCounts ? 24 : 8);
+        if (workloadCounts)
+        {
+            var options = new Options { Workers = 2, MaxConnections = 4096,
+                ConnectionTimers = TimerIndex.HierarchicalWheel, FinishReadyBatch = true };
+            Measure("ws", run, 128, new Server<WebSocketProtocol, RealtimeState>(options), options.MaxConnections);
+        }
+        else Measure<WebSocketProtocol, RealtimeState>("ws", run, 8192);
     }
 
     internal static void RunMatched(int run, bool workloadCounts = false)

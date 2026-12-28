@@ -5,7 +5,7 @@ on:
     inputs:
       counts:
         type: choice
-        options: [standard, workloads]
+        options: [standard, workloads, sample-workloads]
         default: standard
 
 permissions:
@@ -32,7 +32,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y nettle-dev
-          if [[ $COUNTS == workloads && $(ulimit -Sn) != unlimited ]] && (( $(ulimit -Sn) < 8400 )); then
+          if [[ $COUNTS != standard && $(ulimit -Sn) != unlimited ]] && (( $(ulimit -Sn) < 8400 )); then
             ulimit -Sn 8400
           fi
           MATCH_HANDSHAKE=nettle bash scripts/compare-allocations.sh "$COUNTS"
