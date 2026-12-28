@@ -43,6 +43,9 @@ internal sealed class ArrivalStages
     const long Budget = 500_000;
     readonly Histogram inbound = new(), outbound = new(), scheduled = new();
     long dispatchMiss, arrivalMiss, checkedMiss, lag, before, after;
+#if RILL_RX_CLOCK
+    internal readonly ReplyStages Replies = new();
+#endif
 
     internal void Observe(long target, long started, long arrived, long verified)
     {
@@ -61,6 +64,9 @@ internal sealed class ArrivalStages
 
     internal void Reset()
     {
+#if RILL_RX_CLOCK
+        Replies.Reset();
+#endif
         inbound.Reset();
         outbound.Reset();
         scheduled.Reset();
@@ -69,6 +75,9 @@ internal sealed class ArrivalStages
 
     internal void Merge(ArrivalStages other)
     {
+#if RILL_RX_CLOCK
+        Replies.Merge(other.Replies);
+#endif
         inbound.Merge(other.inbound);
         outbound.Merge(other.outbound);
         scheduled.Merge(other.scheduled);
@@ -82,6 +91,9 @@ internal sealed class ArrivalStages
 
     internal void Report(long count, long late, long beforeSend, long afterSend)
     {
+#if RILL_RX_CLOCK
+        Replies.Report(count, checkedMiss - arrivalMiss);
+#endif
         if (inbound.Count != count || checkedMiss != late || lag != beforeSend || before + after != afterSend)
             throw new IOException("Incomplete timing records");
         Console.Error.WriteLine(string.Join(",", "ARRIVAL", count, inbound.P(990), outbound.P(990),

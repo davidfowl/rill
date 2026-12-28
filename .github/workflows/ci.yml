@@ -335,6 +335,7 @@ jobs:
         run: |
           node tests/pacing.mjs
           bash scripts/compare-stamps.sh check
+          bash scripts/compare-reply-stamps.sh check
           node tests/split.mjs
           node tests/shards.mjs
       - name: Verify full-group client reads and voluntary switch accounting

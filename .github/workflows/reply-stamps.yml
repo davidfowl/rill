@@ -1,0 +1,68 @@
+name: WebSocket reply timestamps
+
+on:
+  push:
+    branches: [perf/reply-stamps]
+    paths: [scripts/compare-reply-stamps.sh]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, ubuntu-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build and verify three matched transports
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-dev libfmt-dev libssl-dev nettle-dev
+          MATCH_HANDSHAKE=nettle bash scripts/build-matched.sh
+          rid=linux-x64
+          if [[ $(uname -m) == aarch64 ]]; then rid=linux-arm64; fi
+          dotnet publish benchmarks/peers/RillAot -c Release -r "$rid" -m:1 \
+            -p:CppCompilerAndLinker=gcc -p:UseSharedCompilation=false -p:OptimizationPreference=Speed \
+            -p:DefineConstants=RILL_REUSE_OUTPUT --artifacts-path "$PWD/artifacts/aot-build" -o artifacts/peers/aot-speed
+          RILL_AOT_FINISH_BATCH=1 RILL_TIMERS=HierarchicalWheel node tests/matched.mjs --aot-speed
+
+      - name: Compare full and overlapping groups on shared and dedicated CPUs
+        run: bash scripts/compare-reply-stamps.sh
+      - name: Verify deadlines, both clocks, sender work and byte counts
+        run: node scripts/reply-stamps-report.mjs artifacts/reply-stamps
+      - name: Preserve process and sender counters
+        if: always()
+        run: |
+          cd artifacts/reply-stamps
+          for file in manifest.txt pressure.csv lanes.csv tcp.csv arrivals.csv rx.csv \
+            blind/{manifest.txt,pressure.csv,lanes.csv,key.txt,binaries.sha256,scripts.sha256}; do
+            if [[ -s $file ]]; then
+              echo "BEGIN $file"
+              cat "$file"
+              echo "END $file"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reply-stamps-${{ matrix.runner }}
+          path: |
+            artifacts/reply-stamps/*.txt
+            artifacts/reply-stamps/*.csv
+            artifacts/reply-stamps/*.md
+            artifacts/reply-stamps/*.log
+            artifacts/reply-stamps/blind/
+          if-no-files-found: warn

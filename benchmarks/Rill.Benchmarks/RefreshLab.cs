@@ -300,6 +300,10 @@ static class RefreshLab
         using var records = new ArrivalRecords(clients);
         var arrivals = new ArrivalStages();
         int[]? originalId = null;
+#if RILL_RX_CLOCK
+        if (driver != "direct" || pacing != "pooled-sleep" || !lanes)
+            throw new ArgumentException("Receive clocks need a direct, paced FIFO or tail-first client");
+#endif
 #endif
         using var server = new RuntimeHosts(engine, "ws", workers, idleMs, clients, replicas);
         RuntimePeer? gcProbe = engine is "aot" or "match-aot-speed-wheel" && !shards && Environment.GetEnvironmentVariable("RILL_WS_GC") == "1"
@@ -326,8 +330,14 @@ static class RefreshLab
             {
                 var p = new Peer(server.PortFor(i));
                 peers.Add(p);
+#if RILL_RX_CLOCK
+                ReceiveClock.Enable(p);
+#endif
                 p.Upgrade();
                 p.Update(i);
+#if RILL_RX_CLOCK
+                if (i == 0) { ReceiveClock.CheckSetup(p); continue; }
+#endif
                 p.Verify();
             }
             gcProbe?.GcCheckpoint(); // all upgrades and initial updates verified
@@ -625,6 +635,10 @@ static class RefreshLab
                                     if (!timed || !timedIdle || id % 1024 != 0)
                                     {
                                         trace.Enter(Phase.Verify, GetTimestamp());
+#if RILL_RX_CLOCK
+                                        long entered = GetTimestamp();
+                                        ReceiveClock sample = default;
+#endif
                                         if (partial != null)
                                         {
                                             if (!partial[slot].TryRead(peers[id]))
@@ -649,7 +663,9 @@ static class RefreshLab
                                         else if (received != 0) peers[id].VerifyHead(reply, ref received, false);
                                         else if (probes == 0)
                                         {
-#if RILL_REPLY_WAITS
+#if RILL_RX_CLOCK
+                                            sample = ReceiveClock.Verify(peers[id]);
+#elif RILL_REPLY_WAITS
                                             replyWaits.Verify(peers[id], first);
                                             first = false;
 #else
@@ -685,6 +701,9 @@ static class RefreshLab
 #if RILL_ARRIVALS
                                                 long arrived = records.Read(originalId![id], peers[id].ExpectedSequence);
                                                 stages.Observe(targets[slot], timestamps[slot], arrived, now);
+#if RILL_RX_CLOCK
+                                                stages.Replies.Observe(in sample, targets[slot], arrived, entered, now);
+#endif
 #endif
                                                 due!.Add(elapsedTicks);
                                                 // Attribute both intervals of the SAME late update.
