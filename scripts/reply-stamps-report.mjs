@@ -78,16 +78,32 @@ const out=['# When did Linux timestamp the reply?','',
   'Rate counts verified replies by four seconds. CPU, late counts and latencies include the drain. RSS is active server memory after drain.','',
   '## Ordinary client','',
   'Loaded adds at least 1 µs of CPU work per update to the sender. Busy is the busiest sender’s CPU fraction. '+
+  'Progress divides the least active session count by the most active. '+
   'Met requires over 300K verified/s, below 4.5 µs of server CPU per update and scheduled p99 below 500 µs.','']
-const row=table(out,'Mode','Server','Slots','K/s','Server µs','Kernel µs','Client µs','Busy %','RSS MiB','Dispatch p99 µs','Verified p99 µs','Scheduled p99 µs','Range µs','Late %','Met /3')
+const row=table(out,'Mode','Server','Slots','K/s','Server µs','Kernel µs','Client µs','Busy %','RSS MiB','Progress','Dispatch p99 µs','Dispatch → verified p99 µs','Scheduled p99 µs','Range µs','Late %','Met /3')
 const stat=(group,f,n=0)=>median(group,f).toFixed(n)
 const group=(engine,mode,window)=>trials.filter(t=>t.engine===engine&&t.mode===mode&&t.window===window)
 for(const mode of ['shared','shared-loaded','split','split-loaded']) for(const [i,engine] of engines.entries()) for(const w of [16,20]) {
   const g=group(engine,mode,w), times=g.map(t=>t.scheduled_p99_us)
   row(mode,names[i],w,stat(g,rate,3),stat(g,t=>t.cpu_us_update,2),stat(g,kernel,2),stat(g,t=>t.client_us_update,2),
-    stat(g,t=>100*t.busy,1),stat(g,t=>t.rss_after_MiB,2),stat(g,t=>t.dispatch_p99_us),stat(g,t=>t.p99_us),
+    stat(g,t=>100*t.busy,1),stat(g,t=>t.rss_after_MiB,2),stat(g,t=>t.least/t.most,3),
+    stat(g,t=>t.dispatch_p99_us),stat(g,t=>t.p99_us),
     stat(g,t=>t.scheduled_p99_us),Math.min(...times)+'–'+Math.max(...times),
     stat(g,t=>100*t.scheduled_miss_500us/t.updates,2),g.filter(target).length)
+}
+out.push('','## CPU needed at the offered rate','',
+  'At the measured costs, multiply µs/update by 0.315 to get logical CPUs needed for 315K/s. '+
+  'Shared has four logical CPUs in total. Split has two per process. Over counts trials that exceed the applicable budget. '+
+  'The second figure in each cell includes added sender work. Fitting the arithmetic budget alone cannot establish headroom.','')
+const budget=table(out,'Placement','Server','Slots','Server CPUs','Client CPUs','Total CPUs','Over /3','≥99% verified by cutoff /3')
+for(const mode of ['shared','split']) for(const [i,engine] of engines.entries()) for(const w of [16,20]) {
+  const server=t=>t.cpu_us_update*t.rate/1e6, client=t=>t.client_us_update*t.rate/1e6
+  const total=t=>server(t)+client(t)
+  const over=t=>mode==='shared'?total(t)>4:Math.max(server(t),client(t))>2
+  const both=f=>[mode,mode+'-loaded'].map(m=>f(group(engine,m,w))).join(' / ')
+  const cost=f=>both(g=>stat(g,f,2))
+  budget(mode,names[i],w,cost(server),cost(client),cost(total),both(g=>g.filter(over).length),
+    both(g=>g.filter(t=>t.verified_by_end>=.99*t.updates).length))
 }
 out.push('','## Instrumented client and parser','',
   'RX is a Linux software receive timestamp, which can precede socket readability. Earlier means the entire clock bracket precedes or equals read entry. '+

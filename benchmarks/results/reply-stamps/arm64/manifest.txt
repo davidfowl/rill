@@ -1,0 +1,42 @@
+revision=8e8c4ec6d3a644acb0d45b71056ae78ea5ef9537 cpus=0,1,2,3 rounds=3 warm=2 seconds=4
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+sessions=4096 shared=0,1,2,3 batch split=0,2/1,3 other slack_ns=1
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Vendor ID:                               ARM
+Model name:                              Neoverse-N2
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+13.3.0
+3.9.1
+1f5444496f1accb9a673a8cde44340db3f086b26cf9b6d5fb1c5f8d257629c6b  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+f4a7646122ba6e5775efbee8b573bbbc9e457dfcddef131523ab0f0711e55de6  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+a46cdfbe4ef1e28a5a7737d117cff52379e83f44c522027d0d2c6949d263cdae  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+057788fa029ee04f979432bc34c669cf23014a86e295e18b941cef977004b808  artifacts/peers/aot-speed/RillAot
+3d239a47db1bc76c868588abd396b847d56bcf7f111220cec5f027f2b25f57b4  artifacts/peers/cpp-matched
+5b540fb992ad15c6e9e106befebfbfbc1ab3f55786656dec0da303ba452b4d81  artifacts/peers/rust/release/tokio-matched
+73538bd0b9042cbbd489a7f4dad9542e55028868cd7451622f7192c9f8d422fd  scripts/compare-reply-stamps.sh
+479479c31be30b5023c62fecd649a673ec3ba7f49bc9cdc0baad2d09b0b6ac8c  benchmarks/peers/matched/receive-clock.c
+a53d4b8c7f2c30091b509351d3ebbc8e7b83313eaa0d2a9879d0b4da9665ad02  benchmarks/Rill.Benchmarks/ReceiveClock.cs
+f7378db41a000c190dd3ca669a0b4b5f078c7d9defe9f7e09ee7811b6533c76b  benchmarks/Rill.Benchmarks/RefreshLab.cs
+272e122ee19550bc0837d8a1199aa361bf8ef805ae2b303fabafc5ca24395f6e  client/Rill.Benchmarks.dll
+ccd4ec03b436ec582d3bce146b69fc72fbcbfba61a793386f2fdbecc3b55a240  client/Rill.dll
+19830ac4ad7181e03baca5bc6a3eec1ec6177236de85b11ab9bc202c16f236da  client/librill_rx.so
+454b14a2e3c4975d3fe9755f83f5d4fe549b66be6a9306b86094ef82734e2647  stage/artifacts/peers/librill_wire.so

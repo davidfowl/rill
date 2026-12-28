@@ -1,5 +1,7 @@
 # Where did each update cross 500 µs?
 
+The [receive timestamp follow-up](reply-stamps.md) separates the return path at the Linux software receive timestamp and checks the cost of keeping four replies in flight.
+
 **90.6% of late replies were already late when the client began encoding their request.** This fraction pools all late replies in 27 instrumented runs on a local EPYC 9V74. A sender can be delayed by the previous group of responses, a CPU pause or its own work. A late dispatch alone cannot assign blame to the client.
 
 [Per-run deadlines](../benchmarks/results/stamps/epyc/arrivals.csv) · [Verified throughput and CPU](../benchmarks/results/stamps/epyc/pressure.csv) · [Median intervals](../benchmarks/results/stamps/epyc/summary.md) · [Uninstrumented study](reserve.md)

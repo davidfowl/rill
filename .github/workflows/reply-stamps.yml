@@ -1,9 +1,6 @@
 name: WebSocket reply timestamps
 
 on:
-  push:
-    branches: [perf/reply-stamps]
-    paths: [benchmarks/Rill.Benchmarks/DriverRuntime.cs]
   workflow_dispatch:
     inputs:
       study:
@@ -21,7 +18,7 @@ jobs:
         runner: [ubuntu-24.04-arm, ubuntu-latest]
     runs-on: ${{ matrix.runner }}
     env:
-      STUDY: ${{ inputs.study || 'runtime' }}
+      STUDY: ${{ inputs.study }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -53,7 +50,9 @@ jobs:
         run: node scripts/reply-stamps-report.mjs artifacts/reply-stamps
       - name: Profile client compilation, garbage collection and sender allocations
         if: env.STUDY == 'runtime'
-        run: bash scripts/compare-reply-stamps.sh --runtime
+        run: |
+          bash scripts/compare-reply-stamps.sh --runtime
+          node scripts/driver-runtime-report.mjs artifacts/reply-stamps
       - name: Preserve process and sender counters
         if: always()
         run: |

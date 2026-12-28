@@ -44,7 +44,7 @@ if (server.TakeFault() is { } fault)
 
 The ID matches `ConnectionContext.Id` during that connection's lifetime. Two readers racing to take a sample cannot receive the same one. Later faults still increment the counter while the slot is full. For example, a cleanup exception cannot overwrite a read exception that is still waiting there. With multiple workers, publication order can differ from throw order.
 
-Capture is off by default. Enabling it retains the exception and its referenced objects until taken or the server is collected. Only exception handlers check the option. They never format or export the sample. Inspect the full exception in a trusted location because messages and stack traces can contain application data.
+Capture is off by default. Enabling it retains the exception and its referenced objects until taken or the server is collected. Only exception handlers check the option. They never format or export the sample. Inspect the full exception in a trusted location because messages and stack traces can contain application data. The [worker allocation checks](../benchmarks/results/monitoring/README.md#fault-capture-on-successful-requests) cover successful requests with capture enabled in the samples.
 
 Ordinary disconnects, protocol closes and socket errors returned as status codes do not pass through these exception handlers. Record the ID and protocol phase in application state if you need to investigate them. A fatal worker or listener failure remains in `server.Failure` even after a take.
 

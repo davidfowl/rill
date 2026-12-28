@@ -1,0 +1,20 @@
+source=8e8c4ec6d3a644acb0d45b71056ae78ea5ef9537 harness=8e8c4ec6d3a644acb0d45b71056ae78ea5ef9537 rid=linux-x64 pairs=8
+study=paired315 cpus=0,1,2,3 policy=SCHED_BATCH warm=2 seconds=4 slack_ns=1 completions=fifo
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+assignment_sha256=530fabe205f1939e843324508430423a86c6245beb46ed7664b7f3b385fdf1cf
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Model name:                              Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+11.0.101
+Microsoft.NETCore.App 11.0.1
+15.2.0
+3.10.2
+d42acc955d36456599b7787153339c8f1ea37af9c74d98ed8b97c2401a0fccbe  lanes.csv
+3723d622ea0933d0d7cd8d14ef732a34fa06446e7866e5fa2f640f2db512ceff  pressure.csv

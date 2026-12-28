@@ -1,0 +1,38 @@
+revision=8e8c4ec6d3a644acb0d45b71056ae78ea5ef9537 cpus=0,1,2,3 rounds=3 warm=2 seconds=4
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+sessions=4096 shared=0,1,2,3 batch split=0,2/1,3 other slack_ns=1
+Linux 6.18.64 x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 0:0:0:0
+  2    2      0 1:1:1:0
+  3    3      0 1:1:1:0
+  4    4      0 2:2:2:0
+400000 100000
+11.0.101
+Microsoft.NETCore.App 11.0.1
+rustc 1.90.0 (1159e78c4 2025-09-14)
+14.2.0
+3.10.1
+63687dc25182ae07881176357511e85b18d751e05160f83d27e1489b1309b50e  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+a7c528d7d9070d1073caa64875e338d8029d7aa1d5532afb918136c5f94408d5  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+13bd92eb1af842e0391f9d54a11ea3d3e9c4d8050aceea498edcbcd1b6b04ffe  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+6cca3a75891f78a8d3b28ab816c0e8e1c20f73cb3f86bc216249df557ecbbdd7  artifacts/peers/aot-speed/RillAot
+01917417e40bfb7ee5a8884a60c6ab0857b8889b16f30fa47111f6b5332bfce8  artifacts/peers/cpp-matched
+c1d452a2f9f6141a503a9f3f21a13ca3d79fe2b9730726118bad9f6c8d29af9a  artifacts/peers/rust/release/tokio-matched
+73538bd0b9042cbbd489a7f4dad9542e55028868cd7451622f7192c9f8d422fd  scripts/compare-reply-stamps.sh
+479479c31be30b5023c62fecd649a673ec3ba7f49bc9cdc0baad2d09b0b6ac8c  benchmarks/peers/matched/receive-clock.c
+a53d4b8c7f2c30091b509351d3ebbc8e7b83313eaa0d2a9879d0b4da9665ad02  benchmarks/Rill.Benchmarks/ReceiveClock.cs
+f7378db41a000c190dd3ca669a0b4b5f078c7d9defe9f7e09ee7811b6533c76b  benchmarks/Rill.Benchmarks/RefreshLab.cs
+9f7a5817a1d44fd10a75977c81f501107a60340364d17f4216ac7563ff8099eb  client/Rill.Benchmarks.dll
+84d7c37c1424a973a9218adaf8ea5d0c1ffee9f2fa653c4159f34d85c13677d5  client/Rill.dll
+ee6a2947c10bccb751055069d8b971b166aac3477e76d4a03ce67291dbc56723  client/librill_rx.so
+6721b19d1d393856b79dd50502ba0e01c42abe5d79e76c283e1d17cd37d7a344  stage/artifacts/peers/librill_wire.so

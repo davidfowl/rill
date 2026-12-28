@@ -140,6 +140,7 @@ jobs:
             node scripts/tokio-cpu-report.mjs "benchmarks/results/tokio-cpu/$host"
           done
           bash -n scripts/compare-allocations.sh
+          bash -n scripts/compare-reply-stamps.sh
           bash -n scripts/compare-jit-allocations.sh
           bash -n scripts/compare-processes.sh
           bash -n scripts/compare-one-worker.sh
@@ -199,11 +200,15 @@ jobs:
             node scripts/ring-client-report.mjs "benchmarks/results/ring-client/$host"
             node scripts/worker-snapshots-report.mjs "benchmarks/results/worker-snapshots/$host"
             node scripts/worker-snapshots-report.mjs "benchmarks/results/net11-workers/$host"
+            grep -qx 'capture_faults=sample-only' "benchmarks/results/monitoring/$host/manifest.txt"
+            node scripts/worker-snapshots-report.mjs "benchmarks/results/monitoring/$host"
+            node scripts/driver-runtime-report.mjs "benchmarks/results/reply-stamps/runtime/$host"
             grep -q '^Allocation diagnostics for ws on .NET 11\.' "benchmarks/results/net11-workers/$host/intervals.txt"
             node scripts/verification-report.mjs "benchmarks/results/capacity/pilot-$host"
           done
           for host in local x64 arm64; do
             net11="benchmarks/results/net11/$host"
+            node scripts/reply-stamps-report.mjs "benchmarks/results/reply-stamps/$host"
             node scripts/receive-report.mjs "benchmarks/results/socket-calls/$host"
             node scripts/socket-report.mjs "benchmarks/results/socket-calls/$host"
             node scripts/receive-report.mjs "$net11"

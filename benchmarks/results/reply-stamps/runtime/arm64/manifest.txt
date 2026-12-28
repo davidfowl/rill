@@ -1,0 +1,40 @@
+revision=5f768eac2cda991c1b79e812c6ae97e402aa4390 cpus=0,1,2,3 rounds=4 warm=2 seconds=4
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+sessions=4096 shared=0,1,2,3 batch split=0,2/1,3 other slack_ns=1
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Vendor ID:                               ARM
+Model name:                              Neoverse-N2
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+13.3.0
+3.9.1
+a619bec0c11b9297d2b98734e50182081bc14a3e26e4e88d8002806327a06c2c  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+1a7b6defe2d86603699877f68ad5c8ffdcf6f76f0ecdea77369376736dfd716e  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+a46cdfbe4ef1e28a5a7737d117cff52379e83f44c522027d0d2c6949d263cdae  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+e77442f970296e45e27bee188ab18d29d14b8ad23842a350fdf0f2375e71d5f8  artifacts/peers/aot-speed/RillAot
+3d239a47db1bc76c868588abd396b847d56bcf7f111220cec5f027f2b25f57b4  artifacts/peers/cpp-matched
+5b540fb992ad15c6e9e106befebfbfbc1ab3f55786656dec0da303ba452b4d81  artifacts/peers/rust/release/tokio-matched
+4cff646fc953c1dbf813f4562777395e502e6ea0bd788bdc8da3126f97754e65  scripts/compare-reply-stamps.sh
+479479c31be30b5023c62fecd649a673ec3ba7f49bc9cdc0baad2d09b0b6ac8c  benchmarks/peers/matched/receive-clock.c
+a53d4b8c7f2c30091b509351d3ebbc8e7b83313eaa0d2a9879d0b4da9665ad02  benchmarks/Rill.Benchmarks/ReceiveClock.cs
+403bd87998a8843fe6d8f733f04d1fa19ede5608b3e6c6f5e5c189bfa9a36cb3  benchmarks/Rill.Benchmarks/RefreshLab.cs
+runtime=driver tiering=1,0 diagnostic=1
+ee82c3a8ac3bcdeca715d34b07a7b893db8c30a7b6fcc6242807432e49e4a235  benchmarks/Rill.Benchmarks/DriverRuntime.cs

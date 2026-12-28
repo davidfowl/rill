@@ -1,9 +1,6 @@
 name: Native AOT worker allocations
 
 on:
-  push:
-    branches: [perf/reply-stamps]
-    paths: [benchmarks/Rill.Benchmarks/AllocationLab.cs]
   workflow_dispatch:
     inputs:
       counts:
@@ -31,7 +28,7 @@ jobs:
           dotnet-version: 11.0.x
       - name: Check measured worker bytes and positive controls
         env:
-          COUNTS: ${{ inputs.counts || 'workers' }}
+          COUNTS: ${{ inputs.counts }}
         run: |
           sudo apt-get update
           sudo apt-get install -y nettle-dev
@@ -40,13 +37,12 @@ jobs:
           fi
           MATCH_HANDSHAKE=nettle bash scripts/compare-allocations.sh "$COUNTS"
       - name: Record worker counter diagnostics
-        if: always() && (github.event_name == 'push' || inputs.counts == 'workers')
+        if: always() && inputs.counts == 'workers'
         run: |
           cd artifacts/worker-allocations
           for file in manifest.txt idle-{1,2,3}.csv allocations.csv intervals.txt; do
             echo "BEGIN $file"
             cat "$file"
-            echo "END $file"
           done
           echo "END RECORDS"
       - uses: actions/upload-artifact@v4

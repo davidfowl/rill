@@ -1,0 +1,69 @@
+before 6cca3a75891f78a8d3b28ab816c0e8e1c20f73cb3f86bc216249df557ecbbdd7
+Service 2193 bytes, 25 direct calls
+  +99 Rill_Rill_Server_2_Shard<RillAot_MatchedProtocol__RillAot_MatchedState>__StartTurn
+  +551 SystemNative_GetTimestamp
+  +889 RillAot_MatchedProtocol__OnRead
+  +974 Rill_Rill_Connection__Tail
+  +1114 Rill_Rill_Native__recv
+  +1163 Rill_Rill_Native__recv
+  +1219 Rill_Rill_CompletionPoller__Transfer
+  +1314 Rill_Rill_Native__recv
+  +1360 Rill_Rill_Native__recv
+  +1417 Rill_Rill_Native__Again
+  +1622 Rill_Rill_PendingWrite__Send
+  +1649 Rill_Rill_CompletionPoller__Transfer
+  +1670 Rill_Rill_PendingWrite__Send
+  +1723 Rill_Rill_Native__Again
+  +1898 RhpAssignRefESI
+  +2033 RhpGcPoll
+  +2057 __GetNonGCStaticBase_Rill_Rill_Native
+  +2067 __GetGCStaticBase_RillAot_MatchedProtocol
+  +2097 __GetNonGCStaticBase_Rill_Rill_Native
+  +2114 __GetNonGCStaticBase_Rill_Rill_Native
+  +2138 __GetNonGCStaticBase_Rill_Rill_Native
+  +2148 S_P_CoreLib_System_ThrowHelper__ThrowArgumentOutOfRangeException
+  +2161 RhpNewFast
+  +2179 S_P_CoreLib_System_InvalidOperationException___ctor_0
+  +2187 RhpThrowEx
+StartTurn 218 bytes, 1 direct calls
+Loop 2251 bytes, 39 direct calls
+RunTimers 193 bytes, 5 direct calls
+AcceptLoop 941 bytes, 19 direct calls
+Drop 614 bytes, 16 direct calls
+after 22caf5c1d6376c0fb7512ed2ec44871d4919e7d1d94958a60a093d6088e768ba
+Service 2193 bytes, 25 direct calls
+  +99 Rill_Rill_Server_2_Shard<RillAot_MatchedProtocol__RillAot_MatchedState>__StartTurn
+  +551 SystemNative_GetTimestamp
+  +889 RillAot_MatchedProtocol__OnRead
+  +974 Rill_Rill_Connection__Tail
+  +1114 Rill_Rill_Native__recv
+  +1163 Rill_Rill_Native__recv
+  +1219 Rill_Rill_CompletionPoller__Transfer
+  +1314 Rill_Rill_Native__recv
+  +1360 Rill_Rill_Native__recv
+  +1417 Rill_Rill_Native__Again
+  +1622 Rill_Rill_PendingWrite__Send
+  +1649 Rill_Rill_CompletionPoller__Transfer
+  +1670 Rill_Rill_PendingWrite__Send
+  +1723 Rill_Rill_Native__Again
+  +1898 RhpAssignRefESI
+  +2033 RhpGcPoll
+  +2057 __GetNonGCStaticBase_Rill_Rill_Native
+  +2067 __GetGCStaticBase_RillAot_MatchedProtocol
+  +2097 __GetNonGCStaticBase_Rill_Rill_Native
+  +2114 __GetNonGCStaticBase_Rill_Rill_Native
+  +2138 __GetNonGCStaticBase_Rill_Rill_Native
+  +2148 S_P_CoreLib_System_ThrowHelper__ThrowArgumentOutOfRangeException
+  +2161 RhpNewFast
+  +2179 S_P_CoreLib_System_InvalidOperationException___ctor_0
+  +2187 RhpThrowEx
+StartTurn 218 bytes, 1 direct calls
+Loop 2338 bytes, 41 direct calls
+  +2211 Rill_Rill_Server_2<RillAot_MatchedProtocol__RillAot_MatchedState>__RecordFault
+RunTimers 205 bytes, 5 direct calls
+  +188 Rill_Rill_Server_2<RillAot_MatchedProtocol__RillAot_MatchedState>__RecordFault
+AcceptLoop 950 bytes, 19 direct calls
+  +905 Rill_Rill_Server_2<RillAot_MatchedProtocol__RillAot_MatchedState>__RecordFault
+Drop 612 bytes, 18 direct calls
+RecordFault 223 bytes, 8 direct calls
+  +64 Rill_Rill_ServerFault__Equals_0
