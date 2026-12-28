@@ -4,7 +4,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
-out=artifacts/tokio-cpu
+case ${1:-cpu} in
+  cpu) out=artifacts/tokio-cpu ;;
+  windows) out=artifacts/tokio-window ;;
+  counters) out=artifacts/tokio-cpu ;;
+  *) echo 'Expected cpu, counters or windows' >&2; exit 2 ;;
+esac
 if [[ -e $out ]]; then out=$(mktemp -d "$out.XXXXXXXX"); fi
 mkdir -p "$out/raw"
 cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str,sorted(os.sched_getaffinity(0))[:4])))')}
@@ -60,15 +65,17 @@ profile_cpu() {
   if "${profiler[@]}" stat -x, -e cycles:u,cycles:k,instructions:u,instructions:k -p "$child" -- sleep 1.5 2>"$raw.stat"; then
     awk -F, -v p="$name" -v r="$rate" 'BEGIN{OFS=","} /cycles:|instructions:/ { print p,r,$3,$1,$2 }' "$raw.stat" >> "$out/hardware.csv"
   else head -6 "$raw.stat"; fi
-  if "${profiler[@]}" stat -x, -e syscalls:sys_enter_epoll_wait,syscalls:sys_enter_epoll_pwait2,syscalls:sys_enter_recvfrom,syscalls:sys_enter_sendto,syscalls:sys_enter_futex -p "$child" -- sleep 1.5 2>"$raw.events"; then
+  local epoll=epoll_wait
+  if [[ $(uname -m) == aarch64 ]]; then epoll=epoll_pwait; fi
+  if "${profiler[@]}" stat -x, -e "syscalls:sys_enter_$epoll,syscalls:sys_enter_epoll_pwait2,syscalls:sys_enter_recvfrom,syscalls:sys_enter_sendto,syscalls:sys_enter_futex" -p "$child" -- sleep 1.5 2>"$raw.events"; then
     awk -F, -v p="$name" -v r="$rate" 'BEGIN{OFS=","} /sys_enter_/ {print p,r,$3,$1,"calls"}' "$raw.events" >> "$out/hardware.csv"
   else head -6 "$raw.events"; fi
 }
 trial() {
   local mode=$1 name=$2 rate=$3 run=$4 engine=match-$2 seconds=4
   if [[ $name == rill ]]; then engine=match-aot-speed-wheel; fi
-  local log=$out/raw/$mode-$name-$rate-$run
-  local window=(16 1 buffer 0)
+  local log=$out/raw/$mode-$name-$rate-$run-${5:-16}-${6:-1}
+  local window=("${5:-16}" "${6:-1}" buffer 0)
   if (( rate )); then window=(16 16 buffer "$rate" pooled-batch); fi
   if [[ $mode == profile ]]; then seconds=9; fi
   echo "Trial $mode $name $rate $run"
@@ -85,6 +92,15 @@ trial() {
     [[ $child =~ ^[0-9]+$ && $(ps -o ppid= -p "$child" | tr -d ' ') == "$parent" ]]
     if [[ $mode == profile ]]; then
       profile_cpu
+    elif [[ $mode == counters ]]; then
+      # Same interval and server threads for counter values and denominator.
+      # The tracepoint adds measurement overhead to the TCP send path.
+      if ! "${profiler[@]}" stat -x, -e cycles:u,cycles:k,instructions:u,instructions:k \
+        -e syscalls:sys_exit_sendto --filter 'ret == 18' -p "$child" -- sleep 2.5 2>"$log.stat"; then
+        cat "$log.stat"; exit 1
+      fi
+      cat "$log.stat"
+      awk -F, -v p="$name" -v r="$rate" -v n="$run" 'BEGIN{OFS=","} /cycles:|instructions:|sys_exit_sendto/ {print p,r,n,$3,$1,$4,$5}' "$log.stat" >> "$out/counters.csv"
     else
       "${tracer[@]}" -ff -s 0 -qq -p "$child" -o "$log.trace" || rc=$?
       [[ $rc == 124 ]]
@@ -100,6 +116,41 @@ trial() {
   if [[ $mode == plain ]]; then sed "s/^/$name,/" "$log.row" >> "$out/pressure.csv"
   else sed "s/^/$mode,$name,/" "$log.row" >> "$out/diagnostics.csv"; fi
 }
+if [[ ${1:-} == counters ]]; then
+  (( ${#profiler[@]} ))
+  echo 'profile,rate,run,event,value,active_ns,running_pct' > "$out/counters.csv"
+  for run in 1 2 3; do
+    for rate in 0 315000; do
+      order=(rill tokio)
+      if (( (run+rate/315000)%2==0 )); then order=(tokio rill); fi
+      for name in "${order[@]}"; do trial counters "$name" "$rate" "$run"; done
+    done
+  done
+  for file in manifest.txt counters.csv diagnostics.csv; do
+    echo "BEGIN $file"
+    cat "$out/$file"
+  done
+  echo 'END RECORDS'
+  exit 0
+fi
+if [[ ${1:-} == windows ]]; then
+  for run in 1 2 3; do
+    for i in 0 1 2; do
+      case $(( (i+run-1)%3 )) in
+        0) width=16 refill=1 ;;
+        1) width=16 refill=16 ;;
+        2) width=64 refill=1 ;;
+      esac
+      order=(rill tokio)
+      if (( (run+i)%2==0 )); then order=(tokio rill); fi
+      for name in "${order[@]}"; do trial plain "$name" 0 "$run" "$width" "$refill"; done
+    done
+  done
+  mv "$out/pressure.csv" "$out/windows.csv"
+  mv "$out/manifest.txt" "$out/windows.txt"
+  echo "Data in $out"
+  exit 0
+fi
 for run in 1 2 3; do
   for rate in 0 315000; do
     order=(rill tokio)

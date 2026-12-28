@@ -24,8 +24,11 @@ def inspect(label, binary, names):
             continue
         address, size, name = match.groups()
         address = int(address, 16)
-        symbols[address] = name
+        # The Rust linker can fold identical TcpStream and UnixStream bodies.
+        # Prefer the symbol for the TCP path selected below.
+        symbols.setdefault(address, name)
         if name in names:
+            symbols[address] = name
             selection.append((address, int(size, 16), name))
     missing = names.difference(name for _, _, name in selection)
     if missing:
@@ -41,13 +44,15 @@ def inspect(label, binary, names):
             dst = symbols.get(int(dst.split("+")[1], 16), dst)
         got[int(offset, 16)] = dst
     with (out / (label + ".asm")).open("w") as dst:
-        for start, size, name in selection:
+        for index, (start, size, name) in enumerate(selection):
+            if index:
+                print(file=dst)
             print(f"{name} 0x{start:x} {size} bytes", file=dst)
             code = read("objdump", "-d", "-M", "intel", "--no-show-raw-insn",
                         "--start-address=" + str(start), "--stop-address=" + str(start + size), binary)
             # Preserve instructions for send, receive and the native wire bridge.
             # For the larger state machines, save only calls and tail jumps.
-            full = name.endswith(("__recv", "__send", "__Step", "poll_read_priv", "poll_write_priv"))
+            full = name.endswith(("__recv", "__send", "__Step", "poll_read_priv", "poll_write_priv", ">::read", ">::write"))
             for row in code:
                 match = re.fullmatch(r"\s*([0-9a-f]+):\s+(\S+)\s*(.*)", row)
                 if not match:
@@ -67,11 +72,11 @@ def inspect(label, binary, names):
                 if target:
                     text += "  # " + target
                 print(text, file=dst)
-            print(file=dst)
 
 
 inspect("rill", root / "aot-speed/RillAot", {
     "Rill_Rill_Native__recv", "Rill_Rill_Native__send", "Rill_Rill_Native__Write",
+    "Rill_Rill_PendingWrite__Send",
     "RillAot_MatchedProtocol__Step", "RillAot_MatchedProtocol__OnRead",
     "Rill_Rill_Poller_Epoll__WaitNative",
     "Rill_Rill_Server_2_Shard<RillAot_MatchedProtocol__RillAot_MatchedState>__Loop",
@@ -82,5 +87,10 @@ inspect("tokio", root / "rust/release/tokio-matched", {
     "tokio::net::tcp::stream::TcpStream::poll_read_priv",
     "tokio::net::tcp::stream::TcpStream::poll_write_priv",
     "tokio::runtime::io::driver::Driver::turn",
+    "mio::poll::Poll::poll",
+    "<&mio::net::tcp::stream::TcpStream as std::io::Read>::read",
+    "<&mio::net::tcp::stream::TcpStream as std::io::Write>::write",
+    "<&std::net::tcp::TcpStream as std::io::Read>::read",
+    "<&std::net::tcp::TcpStream as std::io::Write>::write",
     "<core::future::poll_fn::PollFn<F> as core::future::future::Future>::poll",
 })

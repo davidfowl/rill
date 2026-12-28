@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-latest, ubuntu-24.04-arm]
+        runner: [ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
@@ -46,7 +46,7 @@ jobs:
             export PROFILE_PERF=$(find /usr/lib/linux-tools -name perf | sort -V | tail -1)
           fi
           test -x "$PROFILE_PERF"
-          bash scripts/profile-tokio.sh
+          bash scripts/profile-tokio.sh counters
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -54,4 +54,5 @@ jobs:
           path: |
             artifacts/tokio-cpu/*.csv
             artifacts/tokio-cpu/*.txt
+            artifacts/tokio-cpu/summary.md
           if-no-files-found: warn
