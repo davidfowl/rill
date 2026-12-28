@@ -1,0 +1,10 @@
+<Project>
+  <!-- Only import in the Linux Native AOT comparison, never in the Rill package. -->
+  <ItemGroup Condition="'$(SocketCalls)' == 'direct'">
+    <DirectPInvoke Include="rill-sockets!recv;rill-sockets!send" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(SocketCalls)' == 'bridge'">
+    <DirectPInvoke Include="rill-bridge" />
+    <NativeLibrary Include="$(BridgeObject)" />
+  </ItemGroup>
+</Project>

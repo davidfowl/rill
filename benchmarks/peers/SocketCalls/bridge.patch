@@ -1,0 +1,18 @@
+--- a/src/Rill/Native.cs
++++ b/src/Rill/Native.cs
+@@ -62,4 +62,13 @@
+     static extern int DarwinIoctl(int s, nuint cmd, nint a, nint b, nint c, nint d, nint e, nint f, ref uint mode);
+-    [DllImport(Lib, SetLastError = true)] static extern int recv(nint s, byte* p, nuint len, int flags);
+-    [DllImport(Lib, SetLastError = true)] static extern int send(nint s, byte* p, nuint len, int flags);
++    [DllImport("rill-bridge")] static extern int rill_recv(nint s, byte* p, nuint len, int flags);
++    [DllImport("rill-bridge")] static extern int rill_send(nint s, byte* p, nuint len, int flags);
++    static int recv(nint s, byte* p, nuint len, int flags) => Result(rill_recv(s, p, len, flags));
++    static int send(nint s, byte* p, nuint len, int flags) => Result(rill_send(s, p, len, flags));
++
++    static int Result(int n)
++    {
++        if (n >= 0) return n;
++        Marshal.SetLastPInvokeError(-n);
++        return -1;
++    }
+     [DllImport(Lib, SetLastError = true)] internal static extern int shutdown(nint fd, int how);

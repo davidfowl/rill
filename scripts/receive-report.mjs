@@ -29,14 +29,17 @@ function report(files) {
   const readwait = manifest.includes('study=readwait')
   const waitbatch = manifest.includes('study=waitbatch')
   const context = manifest.includes('study=context')
-  const pooled = context || manifest.includes('study=isolated315')
+  const calls = manifest.includes('study=socketcalls')
+  const pooled = calls || context || manifest.includes('study=isolated315')
   const offer = pooled ? 315000 : 300000
-  const paired = refresh || turn || write || dequeue || readwait || waitbatch || context
+  const paired = refresh || turn || write || dequeue || readwait || waitbatch || context || calls
   const currentOrArchived = manifest.includes('version=working') || (paired && manifest.includes('version=archived'))
   check(!optimized || (shared || paired) && currentOrArchived, 'optimized configuration')
-  if (paired) check(optimized && !shared && rounds===4 && warm===2, 'paired comparison')
-  const profiles = shared ? ['candidate','tokio','cpp','libuv','netty','kestrel'] : ['baseline','candidate','tokio','cpp']
+  if (paired) check(optimized && !shared && rounds===(calls?5:4) && warm===2, 'paired comparison')
+  const profiles = calls ? ['binder','direct','bridge','cpp','tokio'] :
+    shared ? ['candidate','tokio','cpp','libuv','netty','kestrel'] : ['baseline','candidate','tokio','cpp']
   const names = {baseline:'Rill before', candidate:currentOrArchived?'Rill':'Rill scratch', tokio:'Tokio', cpp:'C++ epoll',
+                 binder:'Rill', direct:'Direct', bridge:'Bridge',
                  libuv:'libuv', netty:'Netty', kestrel:'Kestrel'}
   function check(value,context) { if (!value) throw Error('Bad or missing '+context) }
   function csv(file) {
@@ -54,7 +57,7 @@ function report(files) {
   check(loops.length===(optimized?0:shared?1:2)*rounds*5, 'loop counts')
   function group(rows,id,filter) {
     const a = rows.filter(t=>t.profile===id && filter(t))
-    const engine = id==='baseline' || id==='candidate' ? 'match-aot-speed-wheel' : 'match-'+id
+    const engine = ['baseline','candidate','binder','direct','bridge'].includes(id) ? 'match-aot-speed-wheel' : 'match-'+id
     check(a.length===rounds && a.every((t,i)=>t.run===i+1),id+' round')
     for (const t of a) {
       if (rows===loops) {
@@ -82,7 +85,7 @@ function report(files) {
         check(t.ordering===(shared?'shuffle':'paired') && t.window===16 && t.refill===(pooled&&t.rate?16:1) &&
               t.masks==='buffer' && t.completions==='fifo' && t.read_probes===0, id+' generator')
         if (t.rate===0) check(t.pacing==='unpaced',id+' saturation')
-        else check(t.rate===offer && t.pacing===(pooled?'pooled-batch':'fixed') && t.updates===4*offer &&
+        else check(t.rate===offer && t.pacing===(calls?'pooled-sleep':pooled?'pooled-batch':'fixed') && t.updates===4*offer &&
               t.verified_by_end>0 && t.dispatch_by_end<=ops && t.verified_by_end<=t.dispatch_by_end &&
               t.dispatch_by_end-t.verified_by_end<=workers*t.window && t.scheduled_p99_us>=Math.max(t.p99_us,t.dispatch_p99_us) &&
               t.scheduled_miss_500us>=t.dispatch_miss_500us && t.scheduled_miss_500us<=ops, id+' fixed arrivals')
@@ -109,6 +112,7 @@ function report(files) {
   if (waitbatch) out.push('Only the initialization of the Linux epoll event buffer changes. The candidate decodes the records written by the kernel without first clearing the full buffer.','')
   if (context) out.push('The candidate requests inline consumption, output range checks and common deadline conversions. Only IProtocol.cs differs between Rill builds. The scheduled test uses pooled groups of 16 with a paced primer. The saturation test refills one slot at a time.','')
   if (isolated && pooled) out.push('The 315K/s test uses pooled groups of 16 after a paced primer. At saturation each reply opens one slot.','')
+  if (calls) out.push('Rill uses normal P/Invoke binding. Direct links recv and send to libc. Bridge links two native wrappers that capture errno on failure. At 315K/s senders reserve groups of 16, sleep until due and verify the entire group before refilling. At saturation each reply frees one slot.','')
   if (turn) out.push('Rill before uses the previous scheduler in the same source tree. Both versions enable FinishReadyBatch. The candidate keeps a new batch in the poll buffer when the run queue is empty.','')
   if (refresh) out.push('Rill before uses the previous relative deadline conversion in the same source tree. The HTTP and Redis runs provide controls without per-request idle resets.','')
   const row = (...cells)=>out.push('| '+cells.join(' | ')+' |')
@@ -150,7 +154,7 @@ function report(files) {
         stat(a,t=>t.scheduled_p99_us/1000,3,true),stat(a,t=>100*t.dispatch_miss_500us/t.updates)+'%',
         stat(a,t=>100*t.scheduled_miss_500us/t.updates)+'%')
   }
-  if (isolated && pooled) {
+  if ((isolated && pooled) || calls) {
     out.push('','## Scheduled WebSocket CPU by process','',
       'CPU times are µs per update through drain. System time is total process CPU less user time. Each column is a separate median. A pass requires over 300K verified/s by cutoff, under 4.5 µs server CPU and under 500 µs scheduled p99 in the same trial.','')
     row('Server','Server cores','Server user','Server system','Client cores','Client user','Client system','Passes')

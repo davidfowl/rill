@@ -1,0 +1,54 @@
+name: Native socket calls
+
+on:
+  push:
+    branches: [perf/socket-calls]
+    paths: [.github/workflows/socket-calls.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build and verify matched TCP peers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-dev libfmt-dev nettle-dev
+          MATCH_HANDSHAKE=nettle bash scripts/build-matched.sh
+          node tests/matched.mjs
+      - name: Compare normal binding, direct calls and native error capture
+        run: bash scripts/compare-socket-calls.sh
+      - name: Record source hashes, generated code and measurements
+        if: always()
+        run: |
+          cd artifacts/socket-calls
+          for file in manifest.txt wrappers.asm probe.csv pressure.csv network.csv resident.csv lifetime.csv; do
+            if [[ -s $file ]]; then
+              echo "BEGIN $file"
+              cat "$file"
+              echo "END $file"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: socket-calls-${{ matrix.runner }}
+          path: artifacts/socket-calls/*
+          if-no-files-found: warn
