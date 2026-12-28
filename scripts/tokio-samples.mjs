@@ -24,7 +24,7 @@ if (mode==='trace') {
   const raw=readFileSync(file,'utf8')
   for (const block of raw.trim().split(/\n\s*\n/)) {
     const [line,...frames]=block.trim().split('\n')
-    const pid=/^(\d+)\s+/.exec(line)?.[1]
+    const pid=/^(\d+)(?:\s+|\/)/.exec(line)?.[1]
     const who=pid===parent?'client':pid===child?'server':null
     if (!who || !frames.length) continue
     const symbols=frames.map(row=>/^\s*[\da-fA-F]+\s+(.+)\s+\(([^()]*)\)\s*$/.exec(row)).filter(Boolean)

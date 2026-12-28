@@ -16,11 +16,15 @@ export RILL_WS_IDLE_MS=3000 RILL_WS_ORDER=shuffle RILL_WS_COMPLETIONS=fifo
 export RILL_SERVER_CPUS=$c,$d RILL_WS_SENDER_CPUS=$a,$b
 unset RILL_WS_WORKER_CPUS RILL_NET_CPUS RILL_WS_TCPINFO RILL_WS_DRIVER RILL_WS_READ_PROBES RILL_WS_LANES DOTNET_PROCESSOR_COUNT
 profiler=()
+tracer=(timeout -s INT 1.5s strace)
 if [[ -n ${PROFILE_PERF:-} ]]; then
   [[ -x $PROFILE_PERF ]]
   if [[ ${GITHUB_ACTIONS:-} == true ]]; then
     [[ $PROFILE_PERF == /usr/bin/perf || $PROFILE_PERF == /usr/lib/linux-tools/*/perf ]]
     profiler=(sudo -n)
+    # Runner ptrace policy restricts sibling attachment. Profile only the
+    # verified direct child of this trial, without changing host settings.
+    tracer=(sudo -n /usr/bin/timeout -s INT 1.5s /usr/bin/strace)
   fi
   profiler+=("$PROFILE_PERF")
 fi
@@ -82,7 +86,7 @@ trial() {
     if [[ $mode == profile ]]; then
       profile_cpu
     else
-      timeout -s INT 1.5s strace -ff -s 0 -qq -p "$child" -o "$log.trace" || rc=$?
+      "${tracer[@]}" -ff -s 0 -qq -p "$child" -o "$log.trace" || rc=$?
       [[ $rc == 124 ]]
       node scripts/tokio-samples.mjs trace "$out" "$name" "$rate" "$log.trace".[0-9]*
     fi
@@ -103,12 +107,12 @@ for run in 1 2 3; do
     for name in "${order[@]}"; do trial plain "$name" "$rate" "$run"; done
   done
 done
-for name in tokio rill; do trial trace "$name" 0 1; done
 if (( ${#profiler[@]} )); then
   for rate in 0 315000; do
     for name in rill tokio; do trial profile "$name" "$rate" 1; done
   done
 fi
+for name in tokio rill; do trial trace "$name" 0 1; done
 for file in manifest.txt pressure.csv trace.csv hardware.csv cpu.csv leaves.csv diagnostics.csv; do
   echo "BEGIN $file"
   cat "$out/$file"
