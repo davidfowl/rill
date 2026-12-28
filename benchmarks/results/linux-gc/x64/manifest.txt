@@ -1,0 +1,8 @@
+source=aec175f00be1fa789a59db9e7a41e9faf8bbded0 server_gc=1 tiered=0 epoll=Level
+Architecture:                            x86_64
+Model name:                              AMD EPYC 7763 64-Core Processor
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+cpus=4
+11.0.101
+c4b9c39162be0d84ce2178e92858154b645221e35643b232904e4d4f307d8463  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+2ea0d3ce3103f4057d4e612b073f99b040b4f99a2d38bcac0953adbb17066fcc  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll

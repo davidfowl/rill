@@ -1,0 +1,6 @@
+rill GC=server processors=4
+GCMEM,redis,quiet,0,0,0,0,0,0,0,0,0,0,0,True,Interactive
+rill GC=server processors=4
+GCMEM,http,quiet,0,0,0,0,0,0,0,0,0,8,0,True,Interactive
+rill GC=server processors=4
+GCMEM,ws,quiet,0,0,0,0,0,0,0,0,0,0,0,True,Interactive
