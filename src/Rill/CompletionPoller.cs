@@ -8,7 +8,7 @@ internal enum CompletionKind : byte { Receive, Send, PollWrite, PollRead }
 // One page per 64 global slots, allocated on first use. Read and write
 // pages are independent. Idle connections ordinarily need only a read.
 // A thief submits to the home port using the same slot and same address.
-internal sealed class CompletionPool(int capacity, bool zeroByteReads = false) : IDisposable
+internal sealed class CompletionPool(int capacity, bool zeroByteReads = false, bool externalWrites = false) : IDisposable
 {
     const int PageShift = 6, PageSize = 1 << PageShift;
     internal const int InlineBytes = 64;
@@ -78,7 +78,7 @@ internal sealed class CompletionPool(int capacity, bool zeroByteReads = false) :
     {
         var pages = write ? writes : reads;
         int index = (id - 1) >> PageShift, slot = (id - 1) & (PageSize - 1);
-        var page = Volatile.Read(ref pages[index]) ?? Get(pages, index, !write && zeroByteReads ? 0 : InlineBytes);
+        var page = Volatile.Read(ref pages[index]) ?? Get(pages, index, (write ? externalWrites : zeroByteReads) ? 0 : InlineBytes);
         return page.At(slot, out data);
     }
 
@@ -100,7 +100,7 @@ internal sealed class CompletionPool(int capacity, bool zeroByteReads = false) :
 // One specific operation owns an inline range until its target packet.
 // A timer may run with a pending receive. An independent write can make
 // progress without canceling that receive or disturbing its sequence.
-internal abstract class CompletionPoller(CompletionPool pool) : Poller
+internal abstract class CompletionPoller(CompletionPool pool, bool postOnly = false) : Poller
 {
     const int Idle = 0, Posted = 1, Canceling = 2, Ready = 3;
     const uint WriteBit = 1u << 31;
@@ -112,6 +112,9 @@ internal abstract class CompletionPoller(CompletionPool pool) : Poller
     protected abstract void Submit(nint fd, bool first, ulong token, CompletionKind kind, nint address, int length);
     protected abstract void Cancel(nint fd, ulong token, nint address);
     protected abstract int Receive(Span<long> output, int timeoutUs);
+    // A backend may keep received bytes outside the completion cell.
+    protected virtual int ReadCapacity(int inline) => inline;
+    protected virtual ReadOnlySpan<byte> Input(int id, ReadOnlySpan<byte> inline) => inline;
     internal sealed override int Wait(Span<long> output, int timeoutUs, Span<byte> scratch) => Receive(output, timeoutUs);
     internal sealed override void Arm(nint fd, bool write, bool first, long key) =>
         throw new NotSupportedException("A completion needs a connection and a buffer range.");
@@ -125,6 +128,11 @@ internal abstract class CompletionPoller(CompletionPool pool) : Poller
         ref var op = ref slot.Header;
         if (Volatile.Read(ref op.State) != Idle) return;
         op.Kind = c.Pending.IsFile ? CompletionKind.PollWrite : CompletionKind.Send;
+        if (this is RioPoll rio)
+        {
+            op.Length = rio.Stage(c.Pending.Span);
+            return;
+        }
         op.Length = c.Pending.IsFile ? 0 : Math.Min(c.Pending.Length, CompletionPool.InlineBytes);
         if (op.Length > 0) c.Pending.Span[..op.Length].CopyTo(slot.Data);
     }
@@ -145,8 +153,9 @@ internal abstract class CompletionPoller(CompletionPool pool) : Poller
         {
             int available = maxInput - (c.End - c.Start);
             if (available <= 0) throw new InvalidOperationException("No space for an asynchronous read");
-            op.Kind = slot.Data.IsEmpty ? CompletionKind.PollRead : CompletionKind.Receive;
-            op.Length = Math.Min(available, slot.Data.Length);
+            int capacity = ReadCapacity(slot.Data.Length);
+            op.Kind = capacity == 0 ? CompletionKind.PollRead : CompletionKind.Receive;
+            op.Length = Math.Min(available, capacity);
         }
         Interlocked.Increment(ref outstanding);
         Volatile.Write(ref op.State, Posted);
@@ -195,7 +204,7 @@ internal abstract class CompletionPoller(CompletionPool pool) : Poller
         if (result > 0 && !write)
         {
             int n = Math.Min(destination.Length, result - op.Offset);
-            slot.Data.Slice(op.Offset, n).CopyTo(destination);
+            Input(id, slot.Data).Slice(op.Offset, n).CopyTo(destination);
             op.Offset += n;
             if (op.Offset < result) return n;
             result = n;
@@ -207,13 +216,13 @@ internal abstract class CompletionPoller(CompletionPool pool) : Poller
     internal int Read(int id, nint fd, Span<byte> destination)
     {
         int n = Transfer(id, false, destination);
-        return n == Retry ? Native.Read(fd, destination) : n;
+        return n == Retry ? postOnly ? Waiting : Native.Read(fd, destination) : n;
     }
 
     internal int Write(int id, ref Connection c, int size)
     {
         int n = Transfer(id, true);
-        return n == Retry ? c.Pending.Send(c.Fd, size) : n;
+        return n == Retry ? postOnly ? Waiting : c.Pending.Send(c.Fd, size) : n;
     }
 
     // Cancel only on final close. A successful cancel request is never

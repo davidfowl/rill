@@ -17,7 +17,7 @@ for (int i = 0; i < server.WorkerCount; i++)
 ```
 
 * Compare **deltas** in turns, polls, events, repeat notifications, steals, would-blocks and bytes. A growing runnable queue with little progress on just one worker warrants a stack sample on that thread. Queue depth excludes admissions and the connection currently running.
-* `OutstandingIo` is the count of operations still awaiting retirement on the home IOCP or ring. Idle receives count, so a large value can be normal. It is null on readiness backends. A connection can have a receive and send in progress together.
+* `OutstandingIo` counts operations still awaiting retirement on the home IOCP, [RIO completion queue](windows-rio.md) or ring. Idle receives count, so a large value can be normal. It is null on readiness backends. A connection can have a receive and send in progress together.
 * Compare `NextTimerTimestamp` with `Stopwatch.GetTimestamp()`. A wheel wake can be a promotion. `long.MaxValue` means no scheduled wake. A single observation cannot measure a callback's actual lateness.
 
 The [worker snapshot](../src/Rill/Scheduler.cs) reads existing fields without entering the scheduler, taking a queue lock or allocating a result object. Different fields and workers may be sampled at slightly different times. Formatting and exporting the sample are caller work. See the [allocation check](../benchmarks/results/monitoring/README.md) and [profiling guide](profiling.md).

@@ -40,8 +40,10 @@ internal sealed class IocpPoll : CompletionPoller
     readonly Entry[] entries = new Entry[Options.MaxEventsPerPoll];
     nint port;
     int wakePosted;
+    internal long Batches { get; private set; }
+    internal long Completed { get; private set; }
 
-    internal IocpPoll(CompletionPool pool) : base(pool)
+    internal IocpPoll(CompletionPool pool, bool postOnly = false) : base(pool, postOnly)
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
             throw new PlatformNotSupportedException();
@@ -125,6 +127,8 @@ internal sealed class IocpPoll : CompletionPoller
             };
             output[n++] = Complete(token, result);
         }
+        if (n != 0) Batches++;
+        Completed += n;
         return n;
     }
 

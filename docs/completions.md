@@ -20,7 +20,7 @@ The example explicitly requests io_uring on Linux. Ring setup needs a 64-bit x64
 
 Rill starts **one acceptor plus `Workers` dedicated event loops** per server. Automatic sizing uses `Environment.ProcessorCount` capped at eight workers. An explicit count can range from 1 through 128. Protocol callbacks, timer callbacks and I/O completions share those loops. A blocking callback can stall other connections assigned to that worker.
 
-On Windows the [acceptor](../src/Rill/Server.cs#L212-L258) uses WSAPoll and assigns new connections round-robin. Each worker has a private IOCP with a concurrency hint of one. Windows queues completion packets. Rill creates the threads that take them off the ports.
+For ordinary IOCP the [acceptor](../src/Rill/Server.cs) uses WSAPoll and assigns new connections round-robin. Each worker has a private IOCP with a concurrency hint of one. Windows queues completion packets. Rill creates the threads that take them off the ports.
 
 1. [The worker loop](../src/Rill/Scheduler.cs#L307-L326) calls `Poll.Wait` with zero timeout while runnable work exists. When idle it can wait until the next timer or wakeup.
 2. [CompletionPoller.Wait](../src/Rill/CompletionPoller.cs#L98-L99) forwards to [IocpPoll.Receive](../src/Rill/IocpPoll.cs#L94-L128). It calls `GetQueuedCompletionStatusEx` for up to 64 entries, handles wakeups and publishes results for the corresponding connections.
@@ -40,6 +40,8 @@ The total includes the main thread and runtime helpers. It depends on the host, 
 To repeat, build Release, set `RILL_IOCP=1` on Windows or `RILL_RING=1` on Linux and run `dotnet benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll threads 2`. The last argument sets the worker count.
 
 ## Ownership and scheduling
+
+The diagram and read/write policy below describe IOCP and io_uring. [Registered I/O](windows-rio.md) posts every transfer, uses dedicated registered transmit pages and requires the home worker to run each turn.
 
 ```mermaid
 flowchart LR
@@ -84,6 +86,8 @@ The [page layout](../src/Rill/CompletionPoller.cs) omits the 64-byte payload on 
 One GET pipeline sends 352 bytes, so the first 64 bytes alone cannot cover the pipeline. A 22-byte masked WebSocket update can fit entirely in a staged receive. These sizes suggest why the tradeoff can differ. The Windows trials did not count recv calls or establish repeatability. The default stays at 64 bytes. The zero-byte control is internal to the experiments.
 
 ## How does RIO compare?
+
+This branch also has a [registered server and a paired client/server study](windows-rio.md). Set `UseRio = true` alone with Balanced scheduling on Windows x64. It uses a separate AcceptEx port and one registered completion queue per worker. The earlier serial probe below measures only clients.
 
 The [client comparison](../benchmarks/Rill.Benchmarks/WindowsRioLab.cs) uses the same Rill one-worker IOCP echo server for both clients. One client posts overlapped WSASend and WSARecv. The other uses RIOSend and RIOReceive on a registered page, requests IOCP notification and dequeues the RIO result. Both serialize send and receive, validate every byte and use one socket. Each run warms 4,096 frames and measures 65,536 64-byte echoes.
 

@@ -156,7 +156,7 @@ internal enum State : byte
 
 internal struct Connection(nint fd, int home)
 {
-    internal readonly nint Fd = fd;
+    internal nint Fd = fd;
     internal readonly byte Home = checked((byte)home);
     public uint Generation;
     public readonly long Tag(int id) => ((long)Generation << 32) | (uint)id;

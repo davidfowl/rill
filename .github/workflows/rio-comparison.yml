@@ -1,0 +1,137 @@
+name: Windows RIO client and server
+on:
+  workflow_dispatch:
+  push:
+    branches: [perf/windows-rio]
+    paths:
+      - 'src/Rill/**'
+      - 'benchmarks/Rill.Benchmarks/WindowsRio*.cs'
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        idle: [iocp, rio]
+    env:
+      DOTNET_gcServer: 1
+      DOTNET_TieredCompilation: 0
+      APP: benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build the driver and the core
+        run: |
+          dotnet build benchmarks/Rill.Benchmarks -c Release
+          if ($LASTEXITCODE) { throw "Build failed" }
+          mkdir records
+          @(
+            "source=$env:GITHUB_SHA idle=${{ matrix.idle }} server_gc=1 tiered=0"
+            (Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name)
+            [Environment]::OSVersion.VersionString
+            "cpus=$([Environment]::ProcessorCount)"
+            (dotnet --version)
+            (Get-FileHash $env:APP).Hash
+            (Get-FileHash (Join-Path (Split-Path $env:APP) Rill.dll)).Hash
+          ) | Set-Content records/manifest.txt
+      - name: Compare post-only IOCP, ordinary IOCP and RIO with both client drivers
+        run: dotnet $env:APP rio-batch > records/echo.csv
+      - name: Measure idle process and registration costs, then close with receives pending
+        run: |
+          $first = '${{ matrix.idle }}'
+          $second = if ($first -eq 'rio') { 'iocp' } else { 'rio' }
+          foreach ($backend in $first,$second) {
+            dotnet $env:APP rio-idle $backend > "records/idle-$backend.csv"
+            if ($LASTEXITCODE) { throw "Idle shutdown failed for $backend" }
+          }
+      - name: Run HTTP, Redis and WebSocket checks through RIO
+        run: node tests/interop.mjs
+        env:
+          RILL_RIO: 1
+          RILL_API: inline-timed
+          RILL_TIMERS: HierarchicalWheel
+      - name: Alternate the two servers with identical application clients
+        env:
+          RILL_API: inline-timed
+          RILL_TIMERS: HierarchicalWheel
+          RILL_GC: server
+          RILL_GC_REPORT: 1
+        run: |
+          $first = '${{ matrix.idle }}'
+          $second = if ($first -eq 'rio') { 'iocp' } else { 'rio' }
+          foreach ($pair in 1..4) {
+            foreach ($backend in $first,$second) {
+              $env:RILL_RIO = [int]($backend -eq 'rio')
+              $env:RILL_IOCP = [int]($backend -eq 'iocp')
+              dotnet $env:APP bench 1 3 4 2 all Balanced > "records/app-$pair-$backend.csv"
+              if ($LASTEXITCODE) { throw "Application trial failed for $backend" }
+            }
+            $first,$second = $second,$first
+          }
+      - name: Repeat the idle snapshot with larger RIO receive ranges
+        run: |
+          foreach ($size in 512,4096) {
+            $env:RILL_RIO_RECEIVE = $size
+            dotnet $env:APP rio-idle rio > "records/idle-rio-$size.csv"
+            if ($LASTEXITCODE) { throw "Idle shutdown failed at $size bytes" }
+          }
+      - name: Vary RIO receive, bulk send and prewarmed sizes against ordinary IOCP
+        env:
+          RILL_API: inline-timed
+          RILL_TIMERS: HierarchicalWheel
+          RILL_GC: server
+          RILL_GC_REPORT: 1
+        run: |
+          # name = receive bytes, bulk send bytes, prewarmed send pages per worker
+          $shapes = [ordered]@{
+            'iocp' = $null; 'r64' = 64,0,0; 'r512' = 512,0,0; 'b64k' = 64,65536,0
+            'r512-b64k' = 512,65536,0; 'r512-b64k-warm' = 512,65536,128
+          }
+          $names = @($shapes.Keys)
+          $start = [int]('${{ matrix.idle }}' -eq 'rio')
+          foreach ($round in 1..4) {
+            $order = @(0..($names.Count - 1) | ForEach-Object { $names[($_ + $round - 1 + $start) % $names.Count] })
+            if ($round % 2 -eq 0) { [array]::Reverse($order) }
+            foreach ($name in $order) {
+              $shape = $shapes[$name]
+              foreach ($variable in 'RILL_RIO_RECEIVE','RILL_RIO_BULK','RILL_RIO_WARM','RILL_RIO_REPORT') {
+                Remove-Item "Env:$variable" -ErrorAction SilentlyContinue
+              }
+              $env:RILL_RIO = [int]($null -ne $shape)
+              $env:RILL_IOCP = [int]($null -eq $shape)
+              if ($null -ne $shape) {
+                $env:RILL_RIO_RECEIVE = $shape[0]
+                $env:RILL_RIO_BULK = $shape[1]
+                $env:RILL_RIO_WARM = $shape[2]
+                $env:RILL_RIO_REPORT = 1
+              }
+              dotnet $env:APP bench 1 3 4 2 all Balanced > "records/size-$round-$name.csv"
+              if ($LASTEXITCODE) { throw "Size trial failed for $name" }
+            }
+          }
+      - name: Validate measurements
+        run: dotnet run --file scripts/RioReport.cs -- records
+      - name: Preserve measurements
+        if: always()
+        run: |
+          Get-ChildItem -File records | ForEach-Object {
+            "BEGIN $($_.Name)"
+            Get-Content $_.FullName
+            "END $($_.Name)"
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rio-${{ matrix.idle }}
+          path: records/

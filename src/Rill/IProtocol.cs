@@ -38,8 +38,10 @@ public readonly ref struct ConnectionContext
 
     /// <summary>Borrow the native fd (Unix) or SOCKET (Windows) only for this callback.
     /// Never close it, change blocking mode, transfer ownership, or register another poller.
-    /// Direct reads and writes bypass Rill's buffers, byte budgets and accounting.</summary>
-    public nint DangerousGetSocketHandle() => slot.Fd;
+    /// Direct reads and writes bypass Rill's buffers, byte budgets and accounting.
+    /// RIO sockets only support registered I/O. Cancellation can close one before OnClose.</summary>
+    public nint DangerousGetSocketHandle() => slot.Fd == -1
+        ? throw new ObjectDisposedException("Socket") : slot.Fd;
 
     /// <summary>Advance through the current OnRead input. Unconsumed bytes stay buffered.</summary>
     public void Consume(int count)

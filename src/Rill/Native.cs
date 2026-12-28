@@ -3,7 +3,8 @@ using System.Runtime.InteropServices;
 using System.Buffers.Binary;
 namespace Rill;
 
-// Only the IPv4 stream subset. All accepted descriptors are nonblocking.
+// IPv4 streams. Readiness paths use nonblocking descriptors. Registered
+// sockets only use posted operations and must never be set to FIONBIO.
 // SOCKET is pointer-sized on Windows, while POSIX file descriptors are int.
 internal static class Native
 {
@@ -115,17 +116,18 @@ internal static class Native
         else if (armMac) Check(DarwinIoctl((int)fd, BsdFionbio, 0, 0, 0, 0, 0, 0, ref mode));
         else Check(ioctl((int)fd, Mac ? BsdFionbio : LinuxFionbio, ref mode));
     }
-    internal static nint Listen(int port, bool any, out int actual)
+    internal static nint Listen(int port, bool any, out int actual, bool registered = false)
     {
         var addr = new Address(port, any);
-        nint fd = Handle(socket(AddressFamilyInet, OperatingSystem.IsLinux() ? StreamSocket | LinuxFlags : StreamSocket, Tcp));
+        nint fd = registered ? RioQueue.Socket() :
+            Handle(socket(AddressFamilyInet, OperatingSystem.IsLinux() ? StreamSocket | LinuxFlags : StreamSocket, Tcp));
         if (fd == -1) throw new Win32Exception(Error);
         try
         {
             // Linux copies TCP_NODELAY into each child. Configure it before
             // the first SYN so even the first accepted stream inherits it.
             if (OperatingSystem.IsLinux()) Option(fd, Tcp, TcpNoDelay, 1);
-            else Configure(fd, true);
+            else if (!registered) Configure(fd, true);
             if (!Win) Option(fd, Mac ? BsdSocketLevel : LinuxSocketLevel, Mac ? 4 : 2, 1); // SO_REUSEADDR
             Check(bind(fd, ref addr, AddressBytes));
             Check(listen(fd, ListenBacklog));

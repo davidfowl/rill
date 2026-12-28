@@ -5,7 +5,7 @@ using Rill;
 
 // Windows x64, separate probe process. A registered-I/O client exchanges
 // numbered frames with the normal Rill TCP server. No library dependency on RIO.
-static class WindowsRioLab
+static partial class WindowsRioLab
 {
     const int FrameSize = 64;
     const int Iterations = 4096;

@@ -39,6 +39,18 @@ public sealed record Options
     internal bool BatchRingReceives { get; init; }
     /// <summary>Use a Windows I/O completion port per worker for connected sockets.</summary>
     public bool UseIocp { get; init; }
+    /// <summary>Experimental Windows x64 registered I/O. Requires Balanced scheduling.</summary>
+    public bool UseRio { get; init; }
+    // RIO experiment. Bytes of registered memory held by each socket's
+    // receive, a power of two from 64 through one page.
+    internal int RioReceiveBytes { get; init; } = CompletionPool.InlineBytes;
+    // RIO experiment. Size of the registrations rented for output longer
+    // than one page, a multiple of the page size up to 1 MiB. Zero disables them.
+    internal int RioBulkSendBytes { get; init; }
+    // RIO experiment. One-page send registrations each worker creates at startup.
+    internal int RioWarmSends { get; init; }
+    // Matched experiment. Avoid the usual synchronous write on IOCP.
+    internal bool PostOnlyIocp { get; init; }
     // Windows benchmark control. A zero-length receive signals that a
     // normal recv should run. It carries no data and cannot identify FIN.
     internal bool IocpZeroByteReads { get; init; }
@@ -83,8 +95,25 @@ public sealed record Options
             throw new ArgumentException("Receive batching requires Balanced io_uring.");
         if (options.IocpZeroByteReads && !options.UseIocp)
             throw new ArgumentException("Zero-byte notifications require IOCP.");
-        if (options.UseIoUring && options.UseIocp)
+        if (options.PostOnlyIocp && (!options.UseIocp || options.IocpZeroByteReads))
+            throw new ArgumentException("Post-only mode requires buffered IOCP.");
+        if (options.UseRio && options.Policy != Scheduling.Balanced)
+            throw new ArgumentException("RIO request queues require an exclusive worker.");
+        if (options.UseRio && (options.UseIoUring || options.UseIocp) || options.UseIoUring && options.UseIocp)
             throw new ArgumentException("Select only one completion backend.");
+        if (!options.UseRio && (options.RioReceiveBytes != CompletionPool.InlineBytes || options.RioBulkSendBytes != 0 ||
+            options.RioWarmSends != 0))
+            throw new ArgumentException("Registered buffer sizes require RIO.");
+        if (options.RioReceiveBytes is < CompletionPool.InlineBytes or > 4096 || !int.IsPow2(options.RioReceiveBytes))
+            throw new ArgumentException("A RIO receive takes a power of two from 64 through 4096 bytes.");
+        if (options.RioBulkSendBytes != 0 && (options.RioBulkSendBytes is <= 4096 or > RioQueue.MaxBulkBytes ||
+            options.RioBulkSendBytes % 4096 != 0))
+            throw new ArgumentException("A RIO bulk send takes a multiple of 4096 bytes above one page, up to 1 MiB.");
+        if (options.RioWarmSends < 0 || options.RioWarmSends > options.MaxConnections)
+            throw new ArgumentException("Prewarmed RIO sends range from zero through the connection limit.");
+        if (options.UseRio && (!OperatingSystem.IsWindows() ||
+            System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture != System.Runtime.InteropServices.Architecture.X64))
+            throw new PlatformNotSupportedException("RIO requires Windows x64.");
         if ((options.UseIoUring && !OperatingSystem.IsLinux()) || (options.UseIocp && !OperatingSystem.IsWindows()))
             throw new PlatformNotSupportedException("The requested completion backend is unavailable on this OS.");
         if (options.Workers is < 1 or > WorkerCeiling || options.MaxConnections < 1 ||
@@ -134,7 +163,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
     readonly Slots live;
     readonly List<Shard> shards = [];
     readonly Thread listenerThread;
-    readonly Poller listenerPoll;
+    readonly Poller? listenerPoll;
 #if RILL_POLL_PAIR
     readonly PairedPoll? pair;
     readonly bool shortReads;
@@ -190,6 +219,10 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         }
     }
 
+    internal Poller WorkerPoller(int worker) => shards[worker].Poll;
+    // Diagnostic. Each worker updates its own total, so read it while idle.
+    long IServerControl.RioRegisteredBytes => shards.Sum(s => (s.Completion as RioPoll)?.Queue.RegisteredBytes ?? 0L);
+
     public Statistics Stats
     {
         get
@@ -218,7 +251,8 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         factory = createState;
         config = options ?? new();
         Options.Validate(config);
-        if (config.UseIoUring || config.UseIocp) completions = new(config.MaxConnections, config.IocpZeroByteReads);
+        if (config.UseIoUring || config.UseIocp || config.UseRio)
+            completions = new(config.MaxConnections, config.IocpZeroByteReads || config.UseRio, externalWrites: config.UseRio);
 #if RILL_POLL_PAIR
         string? trial = config.PollTrial ?? Environment.GetEnvironmentVariable("RILL_POLL_TRIAL");
         if (trial != null)
@@ -247,14 +281,17 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
 #else
         live = new Slots(config.MaxConnections);
 #endif
-        listener = Native.Listen(config.Port, config.ListenOnAllInterfaces, out int port);
+        listener = Native.Listen(config.Port, config.ListenOnAllInterfaces, out int port, config.UseRio);
         Port = port;
         try
         {
             // The acceptor is the only listener owner. Level readiness
             // survives a retryable accept error without an EPOLL_CTL_MOD.
-            listenerPoll = Poller.Create(EpollMode.Level);
-            listenerPoll.Arm(listener, false, true);
+            if (!config.UseRio)
+            {
+                listenerPoll = Poller.Create(EpollMode.Level);
+                listenerPoll.Arm(listener, false, true);
+            }
 #if RILL_POLL_PAIR
             if (trial?.StartsWith("pair-", StringComparison.Ordinal) == true)
                 pair = new(config.MaxConnections, config.BalancedPoll, config.PreciseTimers, shortReads);
@@ -287,7 +324,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
     void RequestStop()
     {
         stopping = true;
-        if (!OperatingSystem.IsLinux() && !config.UseIocp) return;
+        if (!OperatingSystem.IsLinux() && !config.UseIocp && !config.UseRio) return;
         // Failure and Dispose can race. Join every thread that can signal
         // before closing any poller, including on partial startup.
         if (listenerPoll != null) Signal(listenerPoll);
@@ -308,12 +345,13 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         int index = 0;
         try
         {
+            using var registered = config.UseRio ? new RioAccept(listener, () => stopping) : null;
             while (!stopping)
             {
-                if (listenerPoll.Wait(events, IdleWaitUs, scratch) == 0) continue;
+                if (listenerPoll != null && listenerPoll.Wait(events, IdleWaitUs, scratch) == 0) continue;
                 while (!stopping)
                 {
-                    nint fd = Native.Accept(listener);
+                    nint fd = registered == null ? Native.Accept(listener) : registered.Next();
                     if (fd == -1) break;
                     if (live.Count >= config.MaxConnections)
                     {
@@ -340,7 +378,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
                     if (Protocols || completions != null) home.Admit(key);
                     else home.Poll.Arm(fd, false, true, live.At(key).Tag(key));
                 }
-                if (!listenerPoll.Persistent) listenerPoll.Arm(listener, false, false);
+                if (listenerPoll is { Persistent: false }) listenerPoll.Arm(listener, false, false);
             }
         }
         catch (Exception ex) { Fail(ex); }
@@ -377,10 +415,15 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
             if (c.TimerHead != 0) home.Timers.CancelAll(ref c.TimerHead);
             if (c.Armed && !home.Poll.Persistent) home.Poll.Disarm(c.Fd, c.WatchingWrite);
         }
+        // RIO cancels outstanding operations by closing the socket. Never
+        // hand a potentially recycled SOCKET to OnClose after cancellation.
+        var rio = shards[c.Home].Completion as RioPoll;
+        if (rio != null && rio.WasClosed(key)) c.Fd = -1;
         var context = new ConnectionContext(ref c, key, shards[c.Home].Timers, config.MaxResponseBytes);
         try { TProtocol.OnClose(ref context, ref entry.ProtocolState); }
         catch (Exception ex) { RecordFault(FaultSource.Close, ex, c.Tag(key)); }
-        Native.Close(c.Fd);
+        if (rio != null) rio.Detach(key, c.Fd, stopping);
+        else Native.Close(c.Fd);
         c.Release();
         if ((Protocols || completions != null) && config.Policy == Scheduling.Steal) shards[c.Home].RemoveOwned(key);
         else live.Remove(key);
@@ -394,7 +437,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         RequestStop();
         listenerThread.Join();
         foreach (var shard in shards) shard.Thread.Join();
-        listenerPoll.Dispose();
+        listenerPoll?.Dispose();
         Native.Close(listener);
         try
         {
