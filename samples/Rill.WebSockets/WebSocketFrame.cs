@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics.Arm;
 using System.Text.Unicode;
 using static System.Buffers.Binary.BinaryPrimitives;
 
@@ -61,6 +62,12 @@ internal readonly record struct WebSocketFrame(Opcode Code, bool Final, bool Com
         return 0;
     }
 
+    [InlineArray(4)]
+    struct MaskBlock
+    {
+        Vector<uint> lane;
+    }
+
     // Rill supports little-endian targets. Rotate by the consumed bytes
     // before decoding the next piece of the same masked frame.
     internal static void Decode(ReadOnlySpan<byte> source, Span<byte> target, uint mask)
@@ -70,6 +77,26 @@ internal readonly record struct WebSocketFrame(Opcode Code, bool Final, bool Com
         if (Vector.IsHardwareAccelerated && source.Length >= Vector<byte>.Count)
         {
             var key = new Vector<uint>(mask);
+            // Arm64 has 128-bit lanes. Give the CPU four independent loads
+            // and XORs per branch. Each block ends on a mask boundary.
+            if (AdvSimd.IsSupported && source.Length >= 4 * Vector<byte>.Count)
+            {
+                var blocks = MemoryMarshal.Cast<byte, MaskBlock>(source);
+                var masked = MemoryMarshal.Cast<byte, MaskBlock>(target);
+                for (int j = 0; j < blocks.Length; j++)
+                {
+                    ref readonly var input = ref blocks[j];
+                    ref var result = ref masked[j];
+                    result[0] = input[0] ^ key;
+                    result[1] = input[1] ^ key;
+                    result[2] = input[2] ^ key;
+                    result[3] = input[3] ^ key;
+                }
+                int consumed = blocks.Length * (4 * Vector<byte>.Count);
+                if (consumed == source.Length) return;
+                source = source[consumed..];
+                target = target[consumed..];
+            }
             var src = MemoryMarshal.Cast<byte, Vector<uint>>(source);
             var dst = MemoryMarshal.Cast<byte, Vector<uint>>(target);
             for (int j = 0; j < src.Length; j++) dst[j] = src[j] ^ key;

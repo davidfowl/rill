@@ -3,7 +3,7 @@ name: WebSocket CPU, allocation and memory study
 on:
   push:
     branches: [perf/ws-compact-result]
-    paths: [scripts/compare-ws-cost.sh]
+    paths: [samples/Rill.WebSockets/WebSocketFrame.cs]
   workflow_dispatch:
 
 permissions:
@@ -25,7 +25,17 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check the protocol on the measured architecture
+        run: dotnet run --project tests/Rill.Tests -c Release
       - run: bash scripts/compare-ws-cost.sh
+      - name: Inspect the generated masking loop
+        run: |
+          for file in artifacts/ws-cost/{baseline,candidate}.aot.asm; do
+            awk '/^RillAot_/ {printing = /WebSocketFrame__Decode /} printing' "$file"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

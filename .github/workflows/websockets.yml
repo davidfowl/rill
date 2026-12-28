@@ -3,7 +3,7 @@ name: WebSocket conformance and sample performance
 on:
   push:
     branches: [perf/ws-compact-result]
-    paths: [scripts/autobahn.sh]
+    paths: [samples/Rill.WebSockets/WebSocketFrame.cs]
   workflow_dispatch:
 
 permissions:
