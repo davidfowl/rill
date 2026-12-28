@@ -101,6 +101,17 @@ jobs:
           key=$(dotnet run --file scripts/BlindOrder.cs)
           grep -qxE '[0-9a-f]{32}' <<< "$(head -1 <<< "$key")"
           test "$(tail -1 <<< "$key" | fold -w1 | sort | tr -d '\n')" = AAAABBBB
+      - name: Validate disjoint CPU measurements and input replay
+        run: |
+          git apply --check benchmarks/peers/BorrowInput.patch
+          dotnet build scripts/ReceiveStudy.cs -c Release
+          dotnet build scripts/ReceiveReport.cs -c Release -o artifacts/receive-report
+          report=artifacts/receive-report/ReceiveReport.dll
+          for host in local x64 arm64; do
+            dotnet "$report" "benchmarks/results/split-receive/$host"
+          done
+          dotnet "$report" --replay benchmarks/results/split-receive/replay
+          git diff --exit-code -- benchmarks/results/split-receive
       - name: Validate archived receive and CPU placement records
         run: |
           dir=benchmarks/results/receive

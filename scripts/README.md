@@ -7,6 +7,8 @@ Use C# file-based apps for new scripts. Run them from the repository root with t
 | [Placement.cs](Placement.cs) | Read the Linux CPU mask and verify live worker and sender placement | `dotnet run --file scripts/Placement.cs -- cpus 4` |
 | [BlindOrder.cs](BlindOrder.cs) | Draw a random salt and a balanced order for eight blind pairs | `dotnet run --file scripts/BlindOrder.cs` |
 | [WakeTrace.cs](WakeTrace.cs) | Join client timestamps with Linux scheduler events and check time accounting | `dotnet run --file scripts/WakeTrace.cs -- check` |
+| [ReceiveStudy.cs](ReceiveStudy.cs) | Compare worker-owned and connection-owned receive buffers with two CPUs per endpoint | [Build and run](../docs/receive-storage.md#reproduce) |
+| [ReceiveReport.cs](ReceiveReport.cs) | Verify the blind controls, workload records and input replay | `dotnet run --file scripts/ReceiveReport.cs -- benchmarks/results/split-receive/local` |
 | [Codegen.cs](Codegen.cs) | Inspect Native AOT and Rust binaries using GNU binutils | `dotnet run --file scripts/Codegen.cs -- tokio artifacts/tokio-cpu` |
 
 For a live sample, build once before launching either process. Run the DLL during warm-up. For example, the scheduling comparison uses the following commands with the client PID, four pinned CPUs, scheduling policy and workload set by the launcher.

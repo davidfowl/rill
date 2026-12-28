@@ -1,0 +1,32 @@
+revision=dba4485f8f39ccb71c0c78a575c6f6d73018d253 client=0,1 server=2,3
+gc=server aot=speed wheel=1 finish=1 reuse=1 policy=SCHED_OTHER warm=2 seconds=4 rounds=4
+assignment_sha256=265d9eb3dacfa846acedb5b0adacacf028b3c1cb71d55b5cd2c15ebed5ce46ca
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+Model name:                              AMD EPYC 9V45 96-Core Processor
+Thread(s) per core:                      2
+11.0.101
+1ca95bdb41caf657d0946abc4d298d78e144b82c2cca70542baeef2a57fe2449  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+c09c595f5add30642860d862b6f05119e05b6db2fd6e0c8d11c1559be1d5b0ab  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+49913ec11a48dc15b3f56989a4d33c3660f39586244c019ffa4fefd063540912  artifacts/peers/cpp-matched
+76f0a17dcf734d3f481462a18d66ff504633b2ed04b65d6b87f8931b867861b2  artifacts/peers/rust/release/tokio-matched
+6c23117dd8d879409457679e21f251795a5d17da18ad2e13da9659e8c683b59e  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+809fd6bd5479b0871f0718d93b565c644a3b47bde804137a4728c0027a608465  scripts/ReceiveStudy.cs
+def5bf5ede6c466feec1e0b9e04abc08000d4de5b02356bfb9050c80bca8d654  scripts/Placement.cs
+b525741755572ee8ee58e33cc1be723cb5e5cd7fef7c9f75e277ea1146380552  scripts/BlindOrder.cs
+140b7acd9ca42e609e534d158d13f4248eb5dfc1c73fee139547579a76d0711b  benchmarks/peers/BorrowInput.patch
+49a6255a405d2b1970f2cd58767f408faed913689c3f369d5b0d49436fb68377  control/artifacts/peers/aot-speed/RillAot
+ea042ef4951eb61a98d61f47c31820387a75dd2833df77b70420f761df1b35ae  borrow/artifacts/peers/aot-speed/RillAot
+bfeca28149f9817deafb16823ca51dfad24220fdd9f182b7cb50b0c12c893c38  blind pressure prefix
+951c77551f0ae48fea1d66c6754ef8699e0f296057f42a63d94ebb1f064f63d2  lanes.csv
+846f794c73d68342a8618efcd18add29065626f3f5c9e943df7a5aa1b89e0af3  network.csv
+f08d5b0b6a38c6715140fcb8e8fcf6838d9e43d15a2c1a34ca1ef8d0b340e056  placement.csv
+4f5fb4e4b6b30a7fe907655e90dbfda0bdcc4b293394de0f01e7273f0b676714  pressure.csv
+160feb5e626e8f74dec4c680ac0f3b3113a8034f6146a7ccccea962023165a47  resident.csv
+33539a6bb9191e158a6b24216f0f0ed024bea1fc9dd8bc93791bf10d27a939e4  tcp.csv

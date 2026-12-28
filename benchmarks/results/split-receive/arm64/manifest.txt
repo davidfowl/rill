@@ -1,0 +1,32 @@
+revision=dba4485f8f39ccb71c0c78a575c6f6d73018d253 client=0,1 server=2,3
+gc=server aot=speed wheel=1 finish=1 reuse=1 policy=SCHED_OTHER warm=2 seconds=4 rounds=4
+assignment_sha256=83f7911b3909b2fc21b486baab7502d1e42a7bf92bef35268950976b3949fc46
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+Model name:                              Neoverse-N2
+Thread(s) per core:                      1
+11.0.101
+1ca95bdb41caf657d0946abc4d298d78e144b82c2cca70542baeef2a57fe2449  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+c09c595f5add30642860d862b6f05119e05b6db2fd6e0c8d11c1559be1d5b0ab  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+3d239a47db1bc76c868588abd396b847d56bcf7f111220cec5f027f2b25f57b4  artifacts/peers/cpp-matched
+5b540fb992ad15c6e9e106befebfbfbc1ab3f55786656dec0da303ba452b4d81  artifacts/peers/rust/release/tokio-matched
+a46cdfbe4ef1e28a5a7737d117cff52379e83f44c522027d0d2c6949d263cdae  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+809fd6bd5479b0871f0718d93b565c644a3b47bde804137a4728c0027a608465  scripts/ReceiveStudy.cs
+def5bf5ede6c466feec1e0b9e04abc08000d4de5b02356bfb9050c80bca8d654  scripts/Placement.cs
+b525741755572ee8ee58e33cc1be723cb5e5cd7fef7c9f75e277ea1146380552  scripts/BlindOrder.cs
+140b7acd9ca42e609e534d158d13f4248eb5dfc1c73fee139547579a76d0711b  benchmarks/peers/BorrowInput.patch
+a29383fef3bd14bfbce552661d911e877bed3b74019f11664de146174d925834  control/artifacts/peers/aot-speed/RillAot
+004e118fd095ec2cd60938b56909f311446ba21a8afa5b15c72590b4f2e82dc1  borrow/artifacts/peers/aot-speed/RillAot
+9bca3c114ceb552f7965dc48658aa8b394c694b61aa87c849ce72eb435ee3cf6  blind pressure prefix
+579f8b9999c21beda8fad773bdab1d17f228254d5cc80054a4018a5b1db5bb54  lanes.csv
+3bc6c48d455fcc55467ca4c2207c775367177b7c48201719be1f75f71f104a89  network.csv
+f08d5b0b6a38c6715140fcb8e8fcf6838d9e43d15a2c1a34ca1ef8d0b340e056  placement.csv
+6c9b55dd430ffc35bf3236cbddf57f9ca64ed1f86c39e2342ef6a174f3ab44c6  pressure.csv
+b5fc122cbabafb5d465c27b463bca62e53c817e3453c3a5ba9b6f0bcd74b304b  resident.csv
+53e2a368f36877fc5789d77979c7c9b8aad10d2d82d402d5f08bcc2d5666fdd6  tcp.csv

@@ -1,0 +1,23 @@
+control 6a28197b3a56d41cdac23c471301ba6277b6f59167049034676a3b6ae0a25c4b
+Rill_Rill_Server_2_Shard<RillAot_MatchedProtocol__RillAot_MatchedState>__Loop 2338 bytes, 41 direct calls
+  +1783 RhpAssignRefESI
+  +2173 Rill_Rill_Connection__Tag
+Rill_Rill_Server_2_Shard<RillAot_MatchedProtocol__RillAot_MatchedState>__Service 2193 bytes, 25 direct calls
+  +974 Rill_Rill_Connection__Tail
+  +1898 RhpAssignRefESI
+Rill_Rill_Connection__Tail 502 bytes, 11 direct calls
+  +97 RhpCheckedAssignRefESI
+  +384 RhpCheckedAssignRefESI
+borrow d513833e91759df913051756852b10b05c74b247dc44e6d9387e7e4a3c864ef4
+Rill_Rill_Server_2_Shard<RillAot_MatchedProtocol__RillAot_MatchedState>__Loop 2159 bytes, 39 direct calls
+  +1719 Rill_Rill_Connection__FinishInput
+  +1994 Rill_Rill_Connection__Tag
+Rill_Rill_Server_2_Shard<RillAot_MatchedProtocol__RillAot_MatchedState>__Service 2263 bytes, 25 direct calls
+  +1039 Rill_Rill_Connection__Tail
+  +1968 RhpAssignRefESI
+Rill_Rill_Connection__FinishInput 155 bytes, 4 direct calls
+  +103 RhpCheckedAssignRefESI
+  +127 RhpCheckedAssignRefESI
+Rill_Rill_Connection__Tail 502 bytes, 11 direct calls
+  +97 RhpCheckedAssignRefESI
+  +384 RhpCheckedAssignRefESI

@@ -2,8 +2,6 @@ name: Receive storage with disjoint clients
 
 on:
   workflow_dispatch:
-  push:
-    branches: [perf/receive-borrow]
 
 permissions:
   contents: read
@@ -72,6 +70,8 @@ jobs:
           RILL_TEST_RING=1 dotnet run -c Release --project tests/Rill.Tests
       - name: Check blind variation and alternate the four servers
         run: dotnet artifacts/receive-study/tools/ReceiveStudy.dll artifacts/receive-study artifacts/split-receive
+      - name: Reconcile the trials and verify calibration
+        run: dotnet run --file scripts/ReceiveReport.cs -- artifacts/split-receive
       - name: Preserve source identities and process counters
         if: always()
         run: |

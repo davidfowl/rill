@@ -16,6 +16,10 @@ switch (args)
         Faults("before", before);
         Faults("after", after);
         break;
+    case ["receive", var stage]:
+        foreach (var label in new[] { "control", "borrow" })
+            Receive(label, Path.Combine(stage, label, "artifacts/peers/aot-speed/RillAot"));
+        break;
     case ["context", var stage]:
         foreach (var label in new[] { "baseline", "candidate" })
             Calls(Path.Combine(stage, label, "artifacts/peers/aot-speed/RillAot"), label);
@@ -45,7 +49,7 @@ switch (args)
         ]);
         break;
     default:
-        throw new ArgumentException("Expected websocket <binary> <output>, faults <before> <after>, context <stage>, input <binary> or tokio <out>");
+        throw new ArgumentException("Expected websocket <binary> <output>, faults <before> <after>, receive <stage>, context <stage>, input <binary> or tokio <out>");
 }
 
 static string[] Run(string tool, params string[] argv)
@@ -115,6 +119,35 @@ static void Calls(string binary, string? label)
     }
     if (label == null) throw new InvalidDataException("Missing input caller");
     Console.WriteLine($"{label} OnRead unavailable as a separate symbol");
+}
+
+// Count static direct calls, including both branches of each buffer path.
+// An inlined helper has no separate entry. A call site is not a dynamic count.
+static void Receive(string profile, string binary)
+{
+    using var file = File.OpenRead(binary);
+    Console.WriteLine($"{profile} {Convert.ToHexStringLower(SHA256.HashData(file))}");
+    var symbols = Symbols(binary);
+    const string Worker = "Rill_Rill_Server_2_Shard<RillAot_MatchedProtocol__RillAot_MatchedState>__";
+    const string Input = "Rill_Rill_Connection__";
+    foreach (string name in new[] { Worker + "Loop", Worker + "Service", Input + "ReceiveSpace",
+        Input + "FinishInput", Input + "Tail", Input + "Release" })
+    {
+        var method = symbols.Values.SingleOrDefault(f => f.Name == name);
+        if (method == null)
+        {
+            if (name.StartsWith(Worker)) throw new InvalidDataException(name);
+            continue;
+        }
+        var calls = Direct(Assembly(binary, method), method).ToArray();
+        Console.WriteLine($"{name} {method.Size} bytes, {calls.Length} direct calls");
+        foreach (var call in calls)
+        {
+            string target = symbols.GetValueOrDefault(Hex(call.Target))?.Name ?? "?";
+            if (target.StartsWith(Input) || target.Contains("AssignRef") || target.StartsWith("RhpByRef"))
+                Console.WriteLine($"  +{call.Offset} {target}");
+        }
+    }
 }
 
 static void Faults(string profile, string binary)

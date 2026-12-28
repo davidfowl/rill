@@ -4,6 +4,7 @@ Transport throughput runs use TCP loopback on Linux. The poller diagnostics also
 
 | Study | Data | How to repeat |
 |---|---|---|
+| Worker receive buffers and disjoint CPUs | [Local](split-receive/local/summary.md) · [x64](split-receive/x64/summary.md) · [Arm64](split-receive/arm64/summary.md) · [Replay](split-receive/replay/summary.md) | [Ownership and measurement](../../docs/receive-storage.md) |
 | Linux client and server scheduler policies | [Local](wake-policy/local/summary.md) · [x64](wake-policy/x64/summary.md) · [Arm64](wake-policy/arm64/summary.md) | [Paired endpoints](../../docs/wake-policy.md) |
 | Batch scheduling on network workers alone | [Local](worker-policy/local/summary.md) · [x64](worker-policy/x64/summary.md) · [Arm64](worker-policy/arm64/summary.md) | [Worker policy check](../../docs/wake-policy.md) |
 | Private epoll, stream reads and CPU profiles | [Local](edge-prefix/local/summary.md) · [x64](edge-prefix/x64/summary.md) · [Arm64](edge-prefix/arm64/summary.md) | [Trigger and drain controls](../../docs/edge-prefix.md) |

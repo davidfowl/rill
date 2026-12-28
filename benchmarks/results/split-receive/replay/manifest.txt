@@ -1,0 +1,11 @@
+base=dba4485f8f39ccb71c0c78a575c6f6d73018d253 cpu=0 slots=4096 passes=256 rounds=12 tiered=0 server_gc=1
+Linux 6.18.64 x86_64 GNU/Linux
+11.0.101
+11cc1911f2735e513847674f4f97dd2e7699e1800bcab0453b795cef19c27ce4  benchmarks/peers/InputReplay.cs
+140b7acd9ca42e609e534d158d13f4248eb5dfc1c73fee139547579a76d0711b  benchmarks/peers/BorrowInput.patch
+87822141cbbc9458bf0cbbbecfee226e70118ed1ac78a186200e3d5b4f94c067  replay-control/jit/Rill.dll
+9952e75b44722335ffa6615b04efba75c741661b982a96b13389b1193217694d  replay-control/aot/Rill
+3a54a772fcf4b5773fa70ecce4b44abb644f67acba95cce90662591694d4c079  replay-borrow/jit/Rill.dll
+cfacaa3cbfff45a60232bb03e6483a4fadf3563aeb9b6284ad9730d57ac3510b  replay-borrow/aot/Rill
+100f17b26bedc284613ace201059153201ee604edc809a94ca45f7c47a111f0a  input.csv
+53d0f43581edeaed11509b5a25bec547e9bcee1b0f6ed6dca7d4ba6955d1982b  code.txt

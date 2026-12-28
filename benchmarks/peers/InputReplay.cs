@@ -19,8 +19,13 @@ static class InputReplay
     [MethodImpl(MethodImplOptions.NoInlining)]
     static int Visit(ref Connection c, Mode mode, byte value)
     {
+#if REPLAY_BORROW
+        var tail = c.ReceiveSpace(Limit, ref spare);
+        if (tail.Length != Limit || spare == null) throw new InvalidOperationException();
+#else
         var tail = c.Tail(Limit, ref spare);
         if (tail.Length != Limit || spare != null) throw new InvalidOperationException();
+#endif
         // Leave seven bytes of a 22-byte frame on the first read. In the
         // compaction case it follows 505 bytes that have already been parsed.
         int start = mode == Mode.Compact ? Limit - 7 : 0;
@@ -31,15 +36,25 @@ static class InputReplay
         {
             c.Start = start;
             c.End = start + 7;
+#if REPLAY_BORROW
+            tail = c.ReceiveSpace(Limit, ref spare);
+#else
             tail = c.Tail(Limit, ref spare);
+#endif
             if (tail.Length != Limit - 7) throw new InvalidOperationException();
             tail[14] = value;
         }
         c.Start = c.End = 22;
+#if REPLAY_BORROW
+        var input = c.Input ?? spare!;
+        int sum = input[0] + input[21];
+        c.FinishInput(ref spare);
+#else
         int sum = c.Input![0] + c.Input[21];
         spare = c.Input;
         c.Input = null;
         c.Release();
+#endif
         return sum;
     }
 
