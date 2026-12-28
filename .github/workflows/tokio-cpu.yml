@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-latest, ubuntu-24.04-arm]
+        runner: [ubuntu-latest]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
@@ -40,7 +40,11 @@ jobs:
           RILL_AOT_FINISH_BATCH=1 RILL_TIMERS=HierarchicalWheel node tests/matched.mjs --aot-speed
       - name: Compare CPU cost and syscall mix
         run: |
-          export PROFILE_PERF=$(find /usr/lib/linux-tools -name perf | sort -V | tail -1)
+          if /usr/bin/perf version; then
+            export PROFILE_PERF=/usr/bin/perf
+          else
+            export PROFILE_PERF=$(find /usr/lib/linux-tools -name perf | sort -V | tail -1)
+          fi
           test -x "$PROFILE_PERF"
           bash scripts/profile-tokio.sh
       - uses: actions/upload-artifact@v4

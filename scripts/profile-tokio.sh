@@ -19,7 +19,7 @@ profiler=()
 if [[ -n ${PROFILE_PERF:-} ]]; then
   [[ -x $PROFILE_PERF ]]
   if [[ ${GITHUB_ACTIONS:-} == true ]]; then
-    [[ $PROFILE_PERF == /usr/lib/linux-tools/*/perf ]]
+    [[ $PROFILE_PERF == /usr/bin/perf || $PROFILE_PERF == /usr/lib/linux-tools/*/perf ]]
     profiler=(sudo -n)
   fi
   profiler+=("$PROFILE_PERF")
