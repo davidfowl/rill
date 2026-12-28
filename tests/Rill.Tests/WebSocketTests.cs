@@ -257,6 +257,81 @@ static class WebSocketTests
         Close(state.Parse(Frame(0x82, body)), 1008);
     }
 
+    static void CounterBatch()
+    {
+        static byte[] Update(long seq, long delta)
+        {
+            Span<byte> body = stackalloc byte[16];
+            WriteInt64BigEndian(body, seq);
+            WriteInt64BigEndian(body[8..], delta);
+            return Frame(0x82, body);
+        }
+        static void Verify(Reply reply, int first, int count)
+        {
+            Check(!reply.Close && reply.Consumed == 22 * count && reply.Output.Length == 18 * count, "batch range");
+            for (int i = 0; i < count; i++)
+            {
+                var frame = reply.Output.Span[(18 * i)..];
+                Check(ReadUInt16BigEndian(frame) == 0x8210 && ReadInt64BigEndian(frame[2..]) == first + i &&
+                    ReadInt64BigEndian(frame[10..]) == -3L * (first + i), "batch state");
+            }
+        }
+
+        byte[] requests = Enumerable.Range(1, 16).SelectMany(i => Update(i, -3)).ToArray();
+        for (int tail = 0; tail < 22; tail++)
+        {
+            var split = Open("/state");
+            Verify(split.Parse(requests.AsSpan(0, 44 + tail)), 1, 2);
+            split.Written();
+            Verify(split.Parse(requests.AsSpan(44, 22)), 3, 1);
+            split.Written();
+        }
+        var state = Open("/state");
+        Verify(state.Parse(requests), 1, 7);
+        state.Written();
+        Verify(state.Parse(requests.AsSpan(154)), 8, 7);
+        state.Written();
+        Verify(state.Parse(requests.AsSpan(308)), 15, 2);
+        state.Written();
+
+        // Deliver earlier replies before an intervening control or bad frame.
+        var ping = Frame(0x89, new byte[16]);
+        byte[] mixed = [.. Update(17, -3), .. ping, .. Update(18, -3), .. Update(18, -3)];
+        Verify(state.Parse(mixed), 17, 1);
+        state.Written();
+        var pong = state.Parse(mixed.AsSpan(22));
+        Check(pong.Consumed == 22 && pong.Output.Span[0] == 0x8a, "counter ping order");
+        state.Written();
+        Verify(state.Parse(mixed.AsSpan(44)), 18, 1);
+        state.Written();
+        Close(state.Parse(mixed.AsSpan(66)), 1008);
+        state.Written();
+        var overflow = Open("/state");
+        byte[] over = [.. Update(1, long.MaxValue), .. Update(2, 1)];
+        var prefix = overflow.Parse(over);
+        Check(!prefix.Close && prefix.Consumed == 22 && ReadInt64BigEndian(prefix.Output.Span[10..]) == long.MaxValue,
+            "overflow preserved valid prefix");
+        overflow.Written();
+        Close(overflow.Parse(over.AsSpan(22)), 1008);
+        overflow.Written();
+
+        using var server = new Server<WebSocketProtocol, RealtimeState>(new() {
+            Workers = 1, MaxInputBytes = 512, MaxResponseBytes = 129 });
+        using var peer = new Peer(server.Port);
+        peer.Upgrade();
+        peer.Send(requests);
+        peer.Send(Update(16, 1));
+        for (int seq = 1; seq <= 16; seq++)
+        {
+            byte[] reply = new byte[18];
+            peer.Read(reply);
+            Verify(new Reply(22, reply), seq, 1);
+        }
+        peer.Expect([0x88, 2, 3, 0xf0]);
+        Tests.Closed(peer);
+        Check(server.Stats.Faults == 0 && server.Failure == null, "batch close");
+    }
+
     static void ShortFrames()
     {
         var state = Open();
@@ -362,6 +437,7 @@ static class WebSocketTests
         CompressionLimit();
         SlowReader();
         Counter();
+        CounterBatch();
         Console.WriteLine("WebSocket streaming, backpressure, decoded limits, UTF-8, close codes and all counter split points passed");
     }
 }

@@ -6,6 +6,7 @@ using Rill;
 using Lab;
 
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+if (args is ["counter-burst", var depth, var burstRun]) { CounterBurst.Run(int.Parse(depth), int.Parse(burstRun)); return; }
 if (args is ["echo-cost", var echoWork, var echoRun]) { EchoLoad.Run(echoWork, int.Parse(echoRun)); return; }
 if (args is ["echo-lifetime", var lifeWork]) { EchoLoad.Run(lifeWork, 1, lifetime: true); return; }
 if (args is ["poller-study"]) { PollerStudy.Run(); return; }
