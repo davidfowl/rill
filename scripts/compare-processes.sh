@@ -68,7 +68,7 @@ trial() {
       args=("pressure$suffix" "$engine" 4096 4 2 "$r" 4 4 16 1 buffer 0) ;;
     http|redis)
       kind=network
-      args=("network$suffix" "$engine" "$mode" 4 2 "$r") ;;
+      args=("network$suffix" "$engine" "$mode" 4 4 2 "$r") ;;
     idle)
       kind=resident
       args=("runtime$suffix" "$engine" resident-timed 4 1 1 "$r") ;;

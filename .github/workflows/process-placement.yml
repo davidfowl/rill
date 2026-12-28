@@ -3,7 +3,7 @@ name: TCP process placement
 on:
   push:
     branches: [perf/process-placement]
-    paths: [.github/workflows/process-placement.yml]
+    paths: [.github/workflows/process-placement.yml, scripts/compare-processes.sh]
   workflow_dispatch:
 
 permissions:
