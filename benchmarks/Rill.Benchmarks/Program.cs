@@ -15,6 +15,7 @@ if (args is ["allocations", var allocRun]) { AllocationLab.Run(int.Parse(allocRu
 if (args is ["resident", "header"]) { Console.WriteLine(ResidentMemory.Header); return; }
 if (args is ["pressure" or "pressure-shards", ..]) { RefreshLab.Pressure(args); return; }
 if (args is ["rio"]) { WindowsRioLab.Run(); return; }
+if (args is ["threads", var threadCount]) { ThreadCensus.Run(int.Parse(threadCount)); return; }
 if (args is ["storm"]) { StormLab.Run(); return; }
 if (args is ["refresh", var target, var clients, var period, var preheat, var iteration])
 {
@@ -171,6 +172,7 @@ interface IEndpoint
 sealed class Remote : IDisposable, IEndpoint
 {
     readonly Process child;
+    internal int Pid => child.Id;
     public int Port { get; }
     public Remote(string name, string mode, string workers, int? quantum = null)
     {
