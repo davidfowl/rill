@@ -173,6 +173,7 @@ public sealed partial class Server<TProtocol, TState>
             bool finishBatch = config.FinishReadyBatch && config.Policy == Scheduling.Balanced &&
                 Poll.Persistent && !Poll.Edge;
             int interval = 8, turns = 0;
+            int maxWaitUs = canSteal ? 2_000 : config.UseIoUring ? 25_000 : IdleWaitUs;
 #if RILL_IDLE_PROBES
             int remaining = 0;
 #endif
@@ -199,7 +200,7 @@ public sealed partial class Server<TProtocol, TState>
                             empty = false;
                         }
 #endif
-                        int n = Poll.Wait(events, empty ? Timers.Timeout(canSteal ? 2000 : 25000) : 0);
+                        int n = Poll.Wait(events, empty ? Timers.Timeout(maxWaitUs) : 0);
                         Events += n;
                         turns = 0;
                         // Level-triggered readiness persists until the socket is

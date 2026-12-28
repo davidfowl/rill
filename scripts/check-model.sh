@@ -85,3 +85,15 @@ done
 grep -F 'Invariant LiveSlots is violated' "$out/negative/EarlyRelease.log"
 grep -F 'Deadlock reached' "$out/negative/LoseTail.log"
 echo "Negative controls detected early credit release and an unpublished tail"
+
+java -Xmx256m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup \
+  -metadir "$out/IdleWake" -config model/IdleWake.cfg model/IdleWake.tla | tee "$out/IdleWake.log"
+sed 's/ClearLate = FALSE/ClearLate = TRUE/' model/IdleWake.cfg > "$out/negative/IdleWake.cfg"
+if java -Xmx256m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup \
+    -metadir "$out/negative/idle" -config "$out/negative/IdleWake.cfg" model/IdleWake.tla \
+    > "$out/negative/idle.log" 2>&1; then
+  echo "Late wake reset passed unexpectedly" >&2
+  exit 1
+fi
+grep -F 'Invariant NoLostWake is violated' "$out/negative/idle.log"
+echo "Negative control detected a producer coalescing into a consumed wake"

@@ -236,6 +236,11 @@ sealed class RuntimePeer : IEndpoint, IDisposable
                 if (resident)
                     ResidentMemory.Print(name, run, workers, target, idleMs, peer.Pid, point.Rss);
                 else Console.WriteLine(string.Join(",", name, run, workers, target, point.Rss / MiB, (point.Rss - baseline) / MiB));
+                if (resident && target == 4096 && Environment.GetEnvironmentVariable("RILL_WS_IDLE_PROBE") == "1")
+                {
+                    Console.Error.WriteLine($"IDLE {peer.Pid}");
+                    Thread.Sleep(5000);
+                }
             }
             foreach (var client in clients) { client.Update(-1); client.Verify(); client.Goodbye(); }
         }

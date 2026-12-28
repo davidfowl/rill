@@ -29,7 +29,8 @@ function report(files) {
   const readwait = manifest.includes('study=readwait')
   const waitbatch = manifest.includes('study=waitbatch')
   const context = manifest.includes('study=context')
-  const offer = context ? 315000 : 300000
+  const pooled = context || manifest.includes('study=isolated315')
+  const offer = pooled ? 315000 : 300000
   const paired = refresh || turn || write || dequeue || readwait || waitbatch || context
   const currentOrArchived = manifest.includes('version=working') || (paired && manifest.includes('version=archived'))
   check(!optimized || (shared || paired) && currentOrArchived, 'optimized configuration')
@@ -78,10 +79,10 @@ function report(files) {
       if (ws) {
         check(t.clients===4096 && t.senders===workers && t.expired===4 && t.idle_ms===3000 &&
               t.least>0 && ops>=4092*t.least && ops<=4092*t.most && t.rss_after_MiB>0, id+' sessions')
-        check(t.ordering===(shared?'shuffle':'paired') && t.window===16 && t.refill===(context&&t.rate?16:1) &&
+        check(t.ordering===(shared?'shuffle':'paired') && t.window===16 && t.refill===(pooled&&t.rate?16:1) &&
               t.masks==='buffer' && t.completions==='fifo' && t.read_probes===0, id+' generator')
         if (t.rate===0) check(t.pacing==='unpaced',id+' saturation')
-        else check(t.rate===offer && t.pacing===(context?'pooled-batch':'fixed') && t.updates===4*offer &&
+        else check(t.rate===offer && t.pacing===(pooled?'pooled-batch':'fixed') && t.updates===4*offer &&
               t.verified_by_end>0 && t.dispatch_by_end<=ops && t.verified_by_end<=t.dispatch_by_end &&
               t.dispatch_by_end-t.verified_by_end<=workers*t.window && t.scheduled_p99_us>=Math.max(t.p99_us,t.dispatch_p99_us) &&
               t.scheduled_miss_500us>=t.dispatch_miss_500us && t.scheduled_miss_500us<=ops, id+' fixed arrivals')
@@ -107,6 +108,7 @@ function report(files) {
   if (readwait) out.push('The candidate skips publication when an owner has an unchanged read watch and no outstanding timer hint. Both builds use the same single lookup to dequeue a connection.','')
   if (waitbatch) out.push('Only the initialization of the Linux epoll event buffer changes. The candidate decodes the records written by the kernel without first clearing the full buffer.','')
   if (context) out.push('The candidate requests inline consumption, output range checks and common deadline conversions. Only IProtocol.cs differs between Rill builds. The scheduled test uses pooled groups of 16 with a paced primer. The saturation test refills one slot at a time.','')
+  if (isolated && pooled) out.push('The 315K/s test uses pooled groups of 16 after a paced primer. At saturation each reply opens one slot.','')
   if (turn) out.push('Rill before uses the previous scheduler in the same source tree. Both versions enable FinishReadyBatch. The candidate keeps a new batch in the poll buffer when the run queue is empty.','')
   if (refresh) out.push('Rill before uses the previous relative deadline conversion in the same source tree. The HTTP and Redis runs provide controls without per-request idle resets.','')
   const row = (...cells)=>out.push('| '+cells.join(' | ')+' |')

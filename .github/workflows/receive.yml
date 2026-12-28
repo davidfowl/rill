@@ -1,6 +1,9 @@
 name: Matched transport comparison
 
 on:
+  push:
+    branches: [perf/ws-tcp-locality]
+    paths: [scripts/receive-lab.sh]
   workflow_dispatch:
     inputs:
       runner:
@@ -13,7 +16,7 @@ on:
         default: openssl
       layout:
         type: choice
-        options: [paired, shared, isolated, refresh, turn, write, dequeue, readwait, waitbatch, context]
+        options: [paired, shared, isolated, isolated315, refresh, turn, write, dequeue, readwait, waitbatch, context]
         default: paired
 
 permissions:
@@ -21,11 +24,15 @@ permissions:
 
 jobs:
   matched:
-    runs-on: ${{ inputs.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
-      LAYOUT: ${{ inputs.layout }}
-      MATCH_HANDSHAKE: ${{ inputs.handshake }}
+      LAYOUT: ${{ inputs.layout || 'isolated315' }}
+      MATCH_HANDSHAKE: ${{ inputs.handshake || 'nettle' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,7 +52,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libboost-dev libfmt-dev libssl-dev libuv1-dev nettle-dev
-          if [[ $LAYOUT == shared || $LAYOUT == isolated ]]; then
+          if [[ $LAYOUT == shared || $LAYOUT == isolated || $LAYOUT == isolated315 ]]; then
             MATCH_SHARED=1 bash scripts/build-matched.sh
             node tests/matched.mjs --shared
           else
@@ -59,7 +66,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: receive
+          name: receive-${{ matrix.runner }}
           path: |
             artifacts/receive/*
             artifacts/write-range/*

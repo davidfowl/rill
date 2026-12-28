@@ -45,6 +45,8 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
     readonly Thread listenerThread;
     readonly Poller listenerPoll;
     readonly nint listener;
+    // Timers.Timeout assumes the maximum never exceeds one second.
+    static int IdleWaitUs => OperatingSystem.IsLinux() ? 1_000_000 : 25_000;
     volatile bool stopping;
     int disposed;
     long accepted, rejected, faults;
@@ -96,19 +98,37 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         }
         catch
         {
-            stopping = true;
-            foreach (var shard in shards)
-            {
-                if (shard.Thread.IsAlive) shard.Thread.Join();
-                shard.Poll.Dispose();
-            }
+            RequestStop();
+            foreach (var shard in shards) if (shard.Thread.IsAlive) shard.Thread.Join();
+            foreach (var shard in shards) shard.Poll.Dispose();
             listenerPoll?.Dispose();
             Native.Close(listener);
             throw;
         }
     }
 
-    void Fail(Exception ex) { Interlocked.CompareExchange(ref fatal, ex, null); stopping = true; }
+    void Fail(Exception ex)
+    {
+        Interlocked.CompareExchange(ref fatal, ex, null);
+        RequestStop();
+    }
+
+    void RequestStop()
+    {
+        stopping = true;
+        if (!OperatingSystem.IsLinux()) return;
+        // Failure and Dispose can race. Join every thread that can signal
+        // before closing any poller, including on partial startup.
+        if (listenerPoll != null) Signal(listenerPoll);
+        if (!config.UseIoUring)
+            foreach (var shard in shards) Signal(shard.Poll);
+
+        void Signal(Poller poll)
+        {
+            try { poll.Wake(); }
+            catch (Exception ex) { Interlocked.CompareExchange(ref fatal, ex, null); }
+        }
+    }
 
     void AcceptLoop()
     {
@@ -118,7 +138,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         {
             while (!stopping)
             {
-                if (listenerPoll.Wait(events, 25000) == 0) continue;
+                if (listenerPoll.Wait(events, IdleWaitUs) == 0) continue;
                 while (!stopping)
                 {
                     nint fd = Native.Accept(listener);
@@ -188,7 +208,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         if (Thread.CurrentThread == listenerThread || shards.Any(w => w.Thread == Thread.CurrentThread))
             throw new InvalidOperationException("Stop the server from outside its callbacks.");
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-        stopping = true;
+        RequestStop();
         listenerThread.Join();
         foreach (var shard in shards) shard.Thread.Join();
         listenerPoll.Dispose();

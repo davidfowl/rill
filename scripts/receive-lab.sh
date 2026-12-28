@@ -9,6 +9,7 @@ app=$root/$relative
 layout=${LAYOUT:-paired}
 study=$layout
 case $study in
+  isolated315) layout=isolated ;;
   refresh|turn|write|dequeue|readwait|waitbatch|context) layout=paired ;;
 esac
 case $layout in
@@ -22,7 +23,7 @@ case $layout in
     profiles=(candidate tokio cpp libuv netty kestrel)
     order=(0 1 5 2 4 3)
     rounds=3 stride=2 warm=4 policy=other ordering=shuffle ;;
-  *) echo "Expected LAYOUT=paired, shared, isolated, refresh, turn, write, dequeue, readwait, waitbatch or context" >&2; exit 1 ;;
+  *) echo "Expected LAYOUT=paired, shared, isolated, isolated315, refresh, turn, write, dequeue, readwait, waitbatch or context" >&2; exit 1 ;;
 esac
 out=$root/artifacts/receive
 if [[ -e $out ]]; then out=$(mktemp -d "$root/artifacts/receive.XXXXXXXX"); fi
@@ -146,6 +147,7 @@ elif [[ $layout == isolated ]]; then
   export RILL_SERVER_CPUS=$c,$d RILL_WS_SENDER_CPUS=$client
 fi
 unset RILL_WS_READ_PROBES RILL_WS_REPLICA_CPUS RILL_WS_PACED_WARMUP RILL_WS_LANES
+unset RILL_WS_TCPINFO RILL_WS_IDLE_PROBE
 {
   echo "baseline=$base candidate=$revision version=$version harness=$(git rev-parse HEAD) cpus=$cpus layout=$layout rounds=$rounds warm=$warm seconds=4 policy=SCHED_${policy^^}"
   echo "study=$study client=$client server=$RILL_SERVER_CPUS workers=$workers"
@@ -176,6 +178,8 @@ if [[ $study == context ]]; then
   bash scripts/compare-context.sh "$stage" "$out" "$rid" "${cpus%%,*}"
   node scripts/context-report.mjs "$out"
   cat "$out/context.md"
+fi
+if [[ $study == context || $study == isolated315 ]]; then
   export RILL_WS_PACED_WARMUP=1
 fi
 for kind in pressure network resident; do
@@ -203,7 +207,7 @@ for ((r=1;r<=rounds;r++)); do
           if [[ $mode == fixed ]]; then rate=300000; fi
           file=pressure
           args=(pressure "$engine" 4096 4 "$warm" "$r" "$workers" "$workers" 16 1 buffer "$rate")
-          if [[ $study == context && $mode == fixed ]]; then
+          if [[ ($study == context || $study == isolated315) && $mode == fixed ]]; then
             args=(pressure "$engine" 4096 4 "$warm" "$r" "$workers" "$workers" 16 16 buffer 315000 pooled-batch)
           fi ;;
         http|redis)
@@ -221,7 +225,7 @@ for ((r=1;r<=rounds;r++)); do
         exit 1
       fi
       if [[ $engine == match-kestrel ]]; then grep -q '^kestrel GC=server ' "$log"; fi
-      if [[ $study == context && $mode == fixed ]]; then grep -qx 'PRIMED,39375' "$log"; fi
+      if [[ ($study == context || $study == isolated315) && $mode == fixed ]]; then grep -qx 'PRIMED,39375' "$log"; fi
       if [[ $engine == match-aot-speed-wheel ]]; then
         grep -q '^RillAot GC=server ' "$log"
         if [[ $build == optimized ]]; then

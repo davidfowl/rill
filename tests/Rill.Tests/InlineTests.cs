@@ -144,10 +144,41 @@ static class InlineTests
         Require(server.Stats is { Accepted: 2, Faults: 3 } && server.Failure == null);
     }
 
+    static void CheckIdleWake(TimerIndex index)
+    {
+        using var ready = new CountdownEvent(2);
+        using var fired = new CountdownEvent(128);
+        var server = new Server<Probe, Data>(new Options { Workers = 2, ConnectionTimers = index });
+        try
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                server.ScheduleAt(System.Diagnostics.Stopwatch.GetTimestamp() + 60 * System.Diagnostics.Stopwatch.Frequency,
+                    () => throw new Exception("Unexpected late timer"), i);
+                server.ScheduleAt(0, () => ready.Signal(), i);
+            }
+            Require(ready.Wait(5000));
+            // Let both workers block on the far deadline. A missing eventfd
+            // wake would leave this batch waiting for the one-second cap.
+            Thread.Sleep(80);
+            Parallel.For(0, fired.InitialCount, i => server.ScheduleAt(0, () => fired.Signal(), i & 1));
+            Require(fired.Wait(750));
+            Thread.Sleep(80);
+        }
+        finally
+        {
+            var start = System.Diagnostics.Stopwatch.GetTimestamp();
+            server.Dispose();
+            Require(System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds < 750);
+        }
+        Require(server.Stats.Faults == 0 && server.Failure == null);
+    }
+
     public static void Run()
     {
         if (OperatingSystem.IsLinux())
         {
+            foreach (var index in Enum.GetValues<TimerIndex>()) CheckIdleWake(index);
             foreach (int code in new[] { 4, 11, 64, 71, 92, 95, 100, 101, 103, 104, 112, 113 })
                 Require(Native.RetryAccept(code));
             foreach (int code in new[] { 9, 12, 22, 23, 24, 88, 105 })
