@@ -1,0 +1,44 @@
+revision=72acc740faac5a014cbb765bc735949f00ce1b1c cpus=0,1,2,3 rounds=3 warm=2 seconds=4
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+study=worker-policy profiles=server-client paired=1 slack_ns=1 offers=150000,315000 loaded_ns=1000
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+15.2.0
+3.10.2
+99da0049a0a81dc947f97abeeea2aaa1775893befd641df0a72e3f0dde5de7c0  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+5afa71982dee70af9e7352aad64919470f013b2cc6d4826e43cc700d86c340cd  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+6c23117dd8d879409457679e21f251795a5d17da18ad2e13da9659e8c683b59e  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+7987a1e6933e1c3d90a98c909c6cbe0e945dafbd78021a2dd3a653eade70ec07  artifacts/peers/aot-speed/RillAot
+49913ec11a48dc15b3f56989a4d33c3660f39586244c019ffa4fefd063540912  artifacts/peers/cpp-matched
+76f0a17dcf734d3f481462a18d66ff504633b2ed04b65d6b87f8931b867861b2  artifacts/peers/rust/release/tokio-matched
+897612d9ddfb716ff4615d8e6385de7e38ab4793007662f8273a6c6b4c2c9fb0  scripts/compare-wake-policy.sh
+dc628d8a7937b7e6fe0c3d73e29b3870bf45a87454189aaa93aafa567b8aec8e  scripts/wake-placement.py
+bb9c52a8838fa764f78dd4b4667c2237cd57d17b4c5564364407ea45c73eaa34  scripts/trace-handoffs.sh
+d1726b94f4e822ead4abd40157b0c6ad7b5ce927da680a704eb728d02f8c589f  scripts/wake-trace.py
+f08b58534018cd872040cd012b9b43aec210f9236edd61992b3c622cce6b9f65  benchmarks/Rill.Benchmarks/RefreshLab.cs
+1e88437fe130f46ca6e09d7facf40176ae54785635ba042499118286ae62f339  benchmarks/Rill.Benchmarks/RuntimePeer.cs
+a592e7c80c9a28f416860655dd06567a18b7bb802a528bbe28f553fd2fb944bf  benchmarks/Rill.Benchmarks/ThreadPlacement.cs
+1c5a18ced2369bb2981f32d53982dca8672953ee1d73666fcb354931469a85e5  benchmarks/Rill.Benchmarks/HandoffTrace.cs

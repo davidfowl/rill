@@ -42,6 +42,8 @@ In the separate [Xeon](../benchmarks/results/edge-prefix/x64/cpu.csv) and [N2](.
 
 The [EPYC](../benchmarks/results/edge-prefix/local/poll.csv), [Xeon](../benchmarks/results/edge-prefix/x64/poll.csv) and [N2](../benchmarks/results/edge-prefix/arm64/poll.csv) counters covered 45,360,000 verified WebSocket updates. The strict edge profile recorded **one would-block per update**. The other three profiles recorded zero. All 36 intervals reported zero managed allocation, collections and pause ticks. Each positive control registered 4,120 bytes. This check covers steady-state WebSocket processing in the matched Native AOT server. It excludes startup, upgrades, native allocation and the other workloads.
 
+The [Linux scheduling follow-up](wake-policy.md) changes which endpoint receives the CPU after a wakeup and measures how often a sender is interrupted.
+
 ## Check the other workloads
 
 Medians of three runs for the level profile are below. The short-read prefix results are alongside them. Each host report includes all six profiles, latency, process CPU on both sides and proportional memory.

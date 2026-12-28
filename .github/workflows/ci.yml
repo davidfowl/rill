@@ -227,6 +227,8 @@ jobs:
             net11="benchmarks/results/net11/$host"
             node scripts/reply-stamps-report.mjs "benchmarks/results/reply-stamps/$host"
             node scripts/edge-prefix-report.mjs "benchmarks/results/edge-prefix/$host"
+            node scripts/wake-policy-report.mjs "benchmarks/results/wake-policy/$host"
+            node scripts/wake-policy-report.mjs "benchmarks/results/worker-policy/$host"
             node scripts/receive-report.mjs "benchmarks/results/socket-calls/$host"
             node scripts/socket-report.mjs "benchmarks/results/socket-calls/$host"
             node scripts/receive-report.mjs "$net11"
@@ -339,6 +341,10 @@ jobs:
           MATCH_SHARED=1 bash scripts/build-matched.sh
       - name: Build the Native AOT output reuse control
         run: dotnet publish benchmarks/peers/RillAot -c Release -r linux-x64 --artifacts-path "$PWD/artifacts/reuse-host" -p:DefineConstants=RILL_REUSE_OUTPUT -o artifacts/peers/aot-reuse
+      - name: Inspect WebSocket code in the Native AOT binary
+        run: |
+          dotnet run --file scripts/Codegen.cs -- websocket artifacts/peers/aot-reuse/RillAot artifacts/websocket.asm
+          grep -q '^RillAot_Rill_Samples_WebSocket' artifacts/websocket.asm
       - name: Check fragmentation, pipelining, overlapping replies, state, errors and expiry
         run: |
           node tests/matched.mjs --shared --aot-reuse

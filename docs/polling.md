@@ -6,6 +6,8 @@ See [Linux call costs and readiness batching](kernel.md) for a burst test and tw
 
 The [private epoll experiment](edge-prefix.md) gives level and edge triggering the same ready queue. It isolates the extra read needed to reach would-block and checks what happens when the last packet carries FIN.
 
+How many sockets are ready together also depends on when Linux runs the worker. The [wakeup experiment](wake-policy.md) varies the Linux scheduling policy while keeping Rill’s polling policy fixed.
+
 Each listener and worker [owns its event storage](wait-storage.md). A returned count bounds the records decoded on that wait. An earlier, larger batch can leave valid-looking cookies in the rest of the span.
 
 Every `stackalloc` has a compile-time length. A worker reserves 64 tags and passes only `tags[..config.PollBatch]` to the poller. A smaller batch reduces the kernel return limit while the stack reservation stays fixed. The listener asks for one event.

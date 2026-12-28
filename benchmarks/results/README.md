@@ -4,6 +4,8 @@ Transport throughput runs use TCP loopback on Linux. The poller diagnostics also
 
 | Study | Data | How to repeat |
 |---|---|---|
+| Linux client and server scheduler policies | [Local](wake-policy/local/summary.md) · [x64](wake-policy/x64/summary.md) · [Arm64](wake-policy/arm64/summary.md) | [Paired endpoints](../../docs/wake-policy.md) |
+| Batch scheduling on network workers alone | [Local](worker-policy/local/summary.md) · [x64](worker-policy/x64/summary.md) · [Arm64](worker-policy/arm64/summary.md) | [Worker policy check](../../docs/wake-policy.md) |
 | Private epoll, stream reads and CPU profiles | [Local](edge-prefix/local/summary.md) · [x64](edge-prefix/x64/summary.md) · [Arm64](edge-prefix/arm64/summary.md) | [Trigger and drain controls](../../docs/edge-prefix.md) |
 | Receive buffer reuse, partial frames and TCP | [EPYC](input/local/summary.md) · [Hosted x64](input/x64/summary.md) · [Arm64](input/arm64/summary.md) | [Input replay, assembly and controls](../../docs/input.md) |
 | Connected-socket completion smoke tests | [Windows IOCP](completions/iocp.csv) · [Linux io_uring](completions/io_uring.csv) | [Scope and settings](../../docs/completions.md) |

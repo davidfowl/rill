@@ -1,0 +1,20 @@
+source=ec581c26d1ef251c9def906fdd092a473017d945 harness=ec581c26d1ef251c9def906fdd092a473017d945 rid=linux-x64 pairs=8
+study=paired315 cpus=0,1,2,3 policy=SCHED_BATCH warm=2 seconds=4 slack_ns=1 completions=fifo
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+assignment_sha256=99acbb6607d40dd4f0eb0276c0a986d64d849eefe4f05fb1d4e1504b14340aa2
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Model name:                              AMD EPYC 7763 64-Core Processor
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+11.0.101
+Microsoft.NETCore.App 11.0.1
+15.2.0
+3.10.2
+e85b9558f6a7a279fcdb09ded5c69e0d3334180b5a61f9e3e30e7d48ac47b09d  lanes.csv
+4da442b5bca52189da29f1fcd766f917e6539123603c37d752de0ac148b62861  pressure.csv

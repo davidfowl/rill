@@ -1,5 +1,7 @@
 # Reproducing the TCP benchmarks
 
+The [Linux scheduling experiment](wake-policy.md) varies the sender and server scheduling policies independently, then changes only Rill’s network workers. It checks TCP progress, CPU costs and context switches across WebSockets, HTTP and Redis.
+
 The [private epoll experiment](edge-prefix.md) compares four choices of trigger, queue and TCP drain policy with Tokio and C++. It records how much work was still waiting to be sent at the cutoff, both processes' CPU profiles and separate worker and GC counters.
 
 The [Linux receive submission experiment](ring-submit.md) compares immediate and batched io_uring with epoll, Tokio and C++ using the same application protocol. A separate local trial checks CPU time slices on the client and server.

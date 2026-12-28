@@ -82,10 +82,9 @@ static string[] Assembly(string binary, Symbol method, bool intel = false)
         $"--stop-address={method.Address + method.Size}", binary]);
 }
 
-static IEnumerable<Call> Direct(string[] code, Symbol method, bool x64 = false)
+static IEnumerable<Call> Direct(string[] code, Symbol method)
 {
-    var pattern = new Regex(x64 ? @"^\s*([a-f0-9]+):\s+(callq?)\s+([a-f0-9]+)\b"
-        : @"^\s*([a-f0-9]+):\s+(callq?|bl)\s+([a-f0-9]+)\b");
+    var pattern = new Regex(@"^\s*([a-f0-9]+):\s+(callq?|bl)\s+([a-f0-9]+)\b");
     foreach (string row in code)
     {
         var m = pattern.Match(row);
@@ -128,7 +127,7 @@ static void Faults(string profile, string binary)
         if (suffix == "RecordFault" && profile == "before") continue;
         var method = symbols.Values.Single(f => f.Name.StartsWith("Rill_Rill_Server_2") &&
             f.Name.EndsWith("RillAot_MatchedState>__" + suffix));
-        var calls = Direct(Assembly(binary, method), method, x64: true).ToArray();
+        var calls = Direct(Assembly(binary, method), method).ToArray();
         Console.WriteLine($"{suffix} {method.Size} bytes, {calls.Length} direct calls");
         foreach (var call in calls)
         {

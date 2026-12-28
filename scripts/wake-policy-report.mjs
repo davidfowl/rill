@@ -125,6 +125,18 @@ for(const [i,engine] of peers.entries()) for(const profile of profiles) {
     median(r,t=>t.p99_us),med(r,balance,1))
 }
 
+out.push('','## Server resident memory','',
+  'Medians in MiB across three runs. WebSocket samples bracket the 315K/s workload with ordinary senders, '+
+  'from after warm-up through drain. HTTP and Redis show end-of-run RSS. '+
+  'These process snapshots exclude kernel socket buffers and do not measure allocations.','')
+const rss=table(out,'Stack','Policy','WebSocket start','WebSocket end','HTTP end','Redis end')
+for(const [i,engine] of peers.entries()) for(const profile of profiles) {
+  const a=trials.filter(t=>t.profile===profile && t.engine===engine && t.mode==='high')
+  assert.ok(a.every(t=>t.rss_before_MiB>0 && t.rss_after_MiB>0))
+  const end=w=>med(net.filter(t=>t.profile===profile && t.runtime===engine && t.work===w),t=>t.rss_end_MiB)
+  rss(names[i],code(profile),med(a,t=>t.rss_before_MiB),med(a,t=>t.rss_after_MiB),end('http'),end('redis'))
+}
+
 if(!workers) reportHandoffs()
 writeFileSync(join(dir,'summary.md'),out.join('\n')+'\n')
 console.log(out.join('\n'))
