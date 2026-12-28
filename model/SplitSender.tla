@@ -15,7 +15,7 @@ Tail == written = Total /\ published < written /\ ~LoseTail
 
 Init ==
     /\ cap \in 1..Sessions /\ group \in 1..cap
-    /\ written = 0 /\ published = 0 /\ verified = 0 /\ ~checking
+    /\ written = 0 /\ published = 0 /\ verified = 0 /\ checking = FALSE
     /\ ring = [s \in 0..(cap-1) |-> Total]
     /\ peer = [s \in 0..(Sessions-1) |-> Total]
 

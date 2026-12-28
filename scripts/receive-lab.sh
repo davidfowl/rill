@@ -51,7 +51,7 @@ elif [[ $study == readwait ]]; then
   version=archived
 elif [[ $study == waitbatch ]]; then
   base=16bed54c5deaec70d1626ff39d8faa8a59a2bcd7
-  version=working
+  version=archived
 elif [[ -z $version ]]; then
   if [[ $layout == paired ]]; then version=scratch; else version=working; fi
 fi
@@ -64,6 +64,7 @@ case $version in
       write) revision=bf6683c3f658d77adc56f6f4f36fc75f55159ae7 ;;
       dequeue) revision=283c91c0a6b219d2a6bc825befab6a6856549bda ;;
       readwait) revision=d98d7cfddca0d1cbb7ad80662b96e7a2626d034c ;;
+      waitbatch) revision=700164da1c9b146360a8a38562c6543e01500ece ;;
       *) exit 1 ;;
     esac ;;
   scratch) revision=3b25bd18c31e10526d4fc0677e27caa284812a1e ;;
@@ -163,7 +164,9 @@ unset RILL_WS_READ_PROBES RILL_WS_REPLICA_CPUS RILL_WS_PACED_WARMUP
   fi
 } | tee "$out/manifest.txt"
 if [[ $study == waitbatch ]]; then
-  bash scripts/compare-poll-batches.sh "$stage" "$out" "$rid" "${cpus%%,*}" "$root"
+  bash scripts/compare-poll-batches.sh "$stage" "$out" "$rid" "${cpus%%,*}" "$stage/candidate"
+  node scripts/poll-batch-report.mjs "$out"
+  cat "$out/wait.md"
 fi
 for kind in pressure network resident; do
   echo "profile,$(dotnet "$app" "$kind" header)" | tee "$out/$kind.csv"
