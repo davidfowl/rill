@@ -37,6 +37,7 @@ sha256sum scripts/{blind-baseline.sh,blind-baseline-report.mjs,repeatability.mjs
 app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 peers=artifacts/peers
 if [[ $* == --paired-built ]]; then
+  if [[ ${BLIND_NORMAL:-0} == 1 ]]; then policy=other; fi
   if [[ ${BLIND_RING:-0} == 1 ]]; then export RILL_AOT_IO=ring; fi
   if [[ ${BLIND_LEVEL:-0} == 1 ]]; then
     [[ -z ${RILL_AOT_IO:-} ]]
@@ -77,7 +78,7 @@ commitment=$(printf '%s\n' "$key" | sha256sum | cut -d' ' -f1)
 {
   echo "source=$revision harness=$harness rid=$rid pairs=8"
   if [[ $workers == 4 ]]; then
-    echo "study=paired315 cpus=$cpus policy=SCHED_BATCH warm=2 seconds=4 slack_ns=1 completions=$replies"
+    echo "study=paired315 cpus=$cpus policy=SCHED_${policy^^} warm=2 seconds=4 slack_ns=1 completions=$replies"
   else
     echo "study=isolated315 client=$a,$b server=$c,$d policy=SCHED_OTHER warm=4 seconds=4"
   fi

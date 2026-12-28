@@ -50,9 +50,31 @@ internal static class ThreadPlacement
             if (mask[i] != (i == cpu / 64 ? bit : 0)) throw new IOException("Unexpected CPU assignment");
     }
 
+    // On Linux the scheduler class is per thread. Change only the worker
+    // executing the startup callback, before it receives any traffic.
+    [DllImport("libc", SetLastError = true)]
+    static extern int sched_setscheduler(int pid, int policy, in int priority);
+    [DllImport("libc", SetLastError = true)]
+    static extern int sched_getscheduler(int pid);
+
+    static void SetBatch()
+    {
+        const int Batch = 3, Priority = 0; // Linux SCHED_BATCH requires zero static priority.
+        Check(sched_setscheduler(0, Batch, Priority));
+        int current = sched_getscheduler(0);
+        Check(current);
+        if (current != Batch) throw new IOException("Unexpected Linux worker scheduling class");
+    }
+
     internal static void Workers(Func<long, Action, int, TimerToken> schedule, int workers, string work)
     {
         var cpus = Read(work == "ws" ? "RILL_WS_WORKER_CPUS" : "RILL_NET_CPUS", workers);
+        bool batch = Environment.GetEnvironmentVariable("RILL_WORKER_SCHED") switch
+        {
+            null => false,
+            "batch" when cpus != null => true,
+            _ => throw new ArgumentException("RILL_WORKER_SCHED=batch needs pinned Linux workers")
+        };
         if (cpus == null) return;
         for (int index = 0; index < workers; index++)
         {
@@ -63,7 +85,11 @@ internal static class ThreadPlacement
             Exception? failure = null;
             schedule(0, () =>
             {
-                try { Pin(cpu); }
+                try
+                {
+                    Pin(cpu);
+                    if (batch) SetBatch();
+                }
                 catch (Exception ex) { failure = ex; }
                 Volatile.Write(ref ready, true);
             }, index);

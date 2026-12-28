@@ -12,7 +12,7 @@ export function reportControl(dir) {
   const manifest = lines(dir,'manifest.txt')
   const source = /^source=([0-9a-f]{40}) harness=([0-9a-f]{40}) rid=linux-(x64|arm64) pairs=8$/.exec(manifest[0])
   assert.ok(source)
-  const shared = /^study=paired315 cpus=(\d+),(\d+),(\d+),(\d+) policy=SCHED_BATCH warm=2 seconds=4 slack_ns=1 completions=(fifo|ready-all)$/.exec(manifest[1])
+  const shared = /^study=paired315 cpus=(\d+),(\d+),(\d+),(\d+) policy=SCHED_(?:BATCH|OTHER) warm=2 seconds=4 slack_ns=1 completions=(fifo|ready-all)$/.exec(manifest[1])
   const placement = shared ?? /^study=isolated315 client=(\d+),(\d+) server=(\d+),(\d+) policy=SCHED_OTHER warm=4 seconds=4$/.exec(manifest[1])
   assert.ok(placement && new Set(placement.slice(1,5).map(Number)).size===4)
   const workers=shared?4:2, replies=shared?.[5]??'fifo'

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [perf/wake-policy]
-    paths: [scripts/compare-wake-policy.sh]
+    paths: [benchmarks/Rill.Benchmarks/ThreadPlacement.cs]
 
 permissions:
   contents: read
@@ -40,21 +40,12 @@ jobs:
             -o artifacts/peers/aot-speed
           export RILL_AOT_FINISH_BATCH=1 RILL_TIMERS=HierarchicalWheel
           node tests/matched.mjs --aot-speed
-          dotnet build benchmarks/Rill.Benchmarks -c Release -m:1 -p:DefineConstants=RILL_HANDOFFS \
-            -p:UseSharedCompilation=false --artifacts-path "$PWD/artifacts/handoff-build"
-      - name: Calibrate, rotate Linux policies and trace schedule changes on one CPU
-        run: |
-          if /usr/bin/perf version; then
-            export PROFILE_PERF=/usr/bin/perf
-          else
-            export PROFILE_PERF=$(find /usr/lib/linux-tools -name perf | sort -V | tail -1)
-          fi
-          test -x "$PROFILE_PERF"
-          bash scripts/compare-wake-policy.sh
+      - name: Change the policy of the four network workers alone
+        run: bash scripts/compare-wake-policy.sh --workers
       - name: Preserve process and sender counters
         if: always()
         run: |
-          cd artifacts/wake-policy
+          cd artifacts/worker-policy
           for file in manifest.txt pressure.csv lanes.csv tcp.csv network.csv placement.csv \
             probe.csv handoff.csv \
             blind/{manifest.txt,pressure.csv,lanes.csv,key.txt,binaries.sha256,scripts.sha256}; do
@@ -67,10 +58,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: wake-policy-${{ matrix.runner }}
+          name: worker-policy-${{ matrix.runner }}
           path: |
-            artifacts/wake-policy/*.txt
-            artifacts/wake-policy/*.csv
-            artifacts/wake-policy/*.md
-            artifacts/wake-policy/blind/
+            artifacts/worker-policy/*.txt
+            artifacts/worker-policy/*.csv
+            artifacts/worker-policy/*.md
+            artifacts/worker-policy/blind/
           if-no-files-found: warn

@@ -3,12 +3,16 @@
 # across all policies. Keep the scheduler trace out of the timed rotation.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-out=$PWD/artifacts/wake-policy
+case ${1:-} in
+  '') study=wake-policy ;;
+  --workers) study=worker-policy ;;
+  *) exit 2 ;;
+esac
+out=$PWD/artifacts/$study
 mkdir "$out"
 app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 for name in "${!RILL_@}"; do unset "$name"; done
 unset DOTNET_PROCESSOR_COUNT DOTNET_gcServer COMPlus_gcServer WIRE_TIMESTAMPS DOTNET_TieredCompilation COMPlus_TieredCompilation
-rounds=3
 export RILL_GC=server RILL_GC_REPORT=1 RILL_AOT_FINISH_BATCH=1 RILL_GROUP_SLOTS=0
 export RILL_WS_IDLE_MS=3000 RILL_WS_PACED_WARMUP=1 RILL_WS_TCPINFO=1 RILL_WS_LANES=1
 export RILL_WS_ORDER=paired RILL_WS_COMPLETIONS=fifo
@@ -21,7 +25,7 @@ export RILL_WS_TIMER_SLACK_NS=1
 {
   echo "revision=$(git rev-parse HEAD) cpus=$cpus rounds=3 warm=2 seconds=4"
   echo 'gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle'
-  echo 'study=wake-policy profiles=server-client paired=1 slack_ns=1 offers=150000,315000 loaded_ns=1000'
+  echo "study=$study profiles=server-client paired=1 slack_ns=1 offers=150000,315000 loaded_ns=1000"
   uname -srmo
   LC_ALL=C lscpu | grep -E '^(Architecture|Vendor ID|Model name|Thread\(s\) per core|Hypervisor vendor|Virtualization type):'
   lscpu -e=CPU,CORE,SOCKET,CACHE
@@ -33,23 +37,30 @@ export RILL_WS_TIMER_SLACK_NS=1
   pkg-config --modversion nettle
   sha256sum "$app" "${app%/*}/Rill.dll" artifacts/peers/{librill_wire.so,http.bin,redis.bin,aot-speed/RillAot,cpp-matched,rust/release/tokio-matched} \
     scripts/{compare-wake-policy.sh,wake-placement.py,trace-handoffs.sh,wake-trace.py} \
-    benchmarks/Rill.Benchmarks/{RefreshLab,RuntimePeer,HandoffTrace}.cs
+    benchmarks/Rill.Benchmarks/{RefreshLab,RuntimePeer,ThreadPlacement,HandoffTrace}.cs
 } > "$out/manifest.txt"
 export RILL_SERVER_CPUS=$cpus RILL_WS_WORKER_CPUS=$cpus RILL_WS_SENDER_CPUS=$cpus RILL_NET_CPUS=$cpus
-BLIND_RING=0 BLIND_LEVEL=0 BLIND_OUTPUT="$out/blind" FOUR_CPUS="$cpus" bash scripts/blind-baseline.sh --paired-built
+normal=0
+if [[ $study == worker-policy ]]; then normal=1; fi
+BLIND_NORMAL=$normal BLIND_RING=0 BLIND_LEVEL=0 BLIND_OUTPUT="$out/blind" FOUR_CPUS="$cpus" bash scripts/blind-baseline.sh --paired-built
 sha256sum --check --status "$out/blind/binaries.sha256"
 echo "profile,mode,primer,$(dotnet "$app" pressure header)" > "$out/pressure.csv"
 keys=profile,mode,engine,run,window
 echo "$keys,lane,updates,dispatched,verified,cpu_ns,dispatch_p99_us,p99_us,scheduled_p99_us,dispatch_misses,scheduled_misses,max_dispatch_us,max_scheduled_us,prior_slack_ns,slack_ns,extra_ns,work_ns" > "$out/lanes.csv"
 echo "$keys,sockets,updates,sent,received,resent,requests,replies,segments_out,segments_in,retransmits,window_us,buffer_us" > "$out/tcp.csv"
 echo "profile,$(dotnet "$app" network header)" > "$out/network.csv"
-echo 'profile,mode,engine,run,server_policy,client_policy,workers,clients' > "$out/placement.csv"
+echo 'profile,mode,engine,run,server_policy,client_policy,workers,clients,main_policy' > "$out/placement.csv"
 
 trial() {
   local run=$1 mode=$2 profile=$3 engine=$4 rate=315000 log="$out/$1-$2-$3-$4"
   local server=${profile%-*} client=${profile#*-}
   local id=$profile,$mode,$engine,$run
-  export RILL_SERVER_SCHED=$server
+  unset RILL_WORKER_SCHED
+  if [[ $server == workers ]]; then
+    export RILL_SERVER_SCHED=other RILL_WORKER_SCHED=batch
+  else
+    export RILL_SERVER_SCHED=$server
+  fi
   unset RILL_WS_CLIENT_WORK_NS
   if [[ $mode == high-loaded ]]; then export RILL_WS_CLIENT_WORK_NS=1000; fi
   if [[ $mode == low ]]; then rate=150000; fi
@@ -63,7 +74,7 @@ trial() {
   sleep 1
   python3 scripts/wake-placement.py "$pid" "$cpus" "$profile" "$mode" > "$log.tasks" || sampled=$?
   if ! wait "$pid" || (( sampled )); then cat "$log.log" >&2; exit 1; fi
-  awk -v id="$id" '{print id "," $4 "," $5 "," $6 "," $7}' "$log.tasks" >> "$out/placement.csv"
+  awk -v id="$id" '{print id "," $4 "," $5 "," $6 "," $7 "," $8}' "$log.tasks" >> "$out/placement.csv"
   if [[ $engine == match-aot-speed-wheel ]]; then
     grep -qx "RillAot GC=server processors=4" "$log.log"
     grep -qx 'RillAot finish=True timers=HierarchicalWheel' "$log.log"
@@ -86,17 +97,21 @@ trial() {
 profiles=(batch-batch batch-other other-other other-batch)
 peers=(match-aot-speed-wheel match-tokio match-cpp)
 modes=(low high http high-loaded redis)
+if [[ $study == worker-policy ]]; then
+  profiles=(other-other workers-other batch-other)
+  peers=(match-aot-speed-wheel)
+fi
 for run in 1 2 3; do
   for i in "${!modes[@]}"; do
     j=$(((i+2*run-2)%5))
     for k in "${!peers[@]}"; do
-      p=$(((k+j+run-1)%3))
+      p=$(((k+j+run-1)%${#peers[@]}))
       for l in "${!profiles[@]}"; do
-        q=$(((l+p+j+run-1)%4))
+        q=$(((l+p+j+run-1)%${#profiles[@]}))
         trial "$run" "${modes[j]}" "${profiles[q]}" "${peers[p]}"
       done
     done
   done
 done
 sha256sum --check --status "$out/blind/binaries.sha256"
-bash scripts/trace-handoffs.sh "$out" "$cpus"
+if [[ $study == wake-policy ]]; then bash scripts/trace-handoffs.sh "$out" "$cpus"; fi

@@ -40,7 +40,7 @@ def pinned(pid, policy, count):
 
 parent = int(sys.argv[1])
 cpus = list(map(int, sys.argv[2].split(',')))
-classes = {'other': os.SCHED_OTHER, 'batch': os.SCHED_BATCH}
+classes = {'other': os.SCHED_OTHER, 'batch': os.SCHED_BATCH, 'workers': os.SCHED_BATCH}
 server, client = (classes[x] for x in sys.argv[3].split('-'))
 count = {'http': 2, 'redis': 6}.get(sys.argv[4], 1)
 assert len(cpus) == len(set(cpus)) == 4
@@ -51,7 +51,20 @@ while time.monotonic() < stop:
         workers = pinned(child, server, 1)
         senders = pinned(parent, client, count)
         if workers and senders:
-            print(child, workers[0][0], senders[0][0], server, client, 4, 4 * count)
+            # Whole-process BATCH must also apply to the helpers. The
+            # worker-only variant must leave all those tasks on OTHER.
+            main = os.SCHED_OTHER if sys.argv[3].startswith('workers-') else server
+            net = {tid for group in workers for tid in group}
+            for task in Path(f'/proc/{child}/task').iterdir():
+                tid = int(task.name)
+                if tid in net:
+                    continue
+                try:
+                    if os.sched_getscheduler(tid) != main:
+                        raise ValueError('Unexpected scheduling class on server helper')
+                except ProcessLookupError:
+                    continue
+            print(child, workers[0][0], senders[0][0], server, client, 4, 4 * count, main)
             break
     time.sleep(.05)
 else:
