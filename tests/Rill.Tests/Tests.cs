@@ -66,6 +66,7 @@ static class Tests
         TestReadiness();
         TestSenderOrder();
         TestArrivalBatch();
+        TestRefillTrace();
         if (OperatingSystem.IsLinux()) TestShortReply();
         if (OperatingSystem.IsLinux()) TestPlacementList();
         if (OperatingSystem.IsLinux()) TestReadyBurst();
@@ -318,6 +319,26 @@ static class Tests
             Wait(() => p.VerifyHead(data, ref n, probe));
             Require(n == 0, "Partial head was not cleared");
         }
+    }
+
+    static void TestRefillTrace()
+    {
+        // Each deadline is 500 ticks after its arrival. The first group
+        // has one late reply. A silent group must not erase its timestamps.
+        RefillTrace t = default;
+        t.Observe(100, 650, 1050, 500);
+        t.EndGroup();
+        t.EndGroup();
+        t.Observe(150, 1100, 1200, 500); // late at previous first dispatch
+        t.Observe(550, 1110, 1210, 500); // previous last verification
+        t.Observe(600, 1115, 1220, 500); // current first dispatch
+        t.Observe(620, 1120, 1230, 500); // own dispatch
+        t.Observe(630, 1121, 1240, 500); // own verification
+        t.Observe(800, 1122, 1250, 500); // on time
+        t.EndGroup();
+        Require(t.Replies == 7 && t.Groups == 2 && t.BusyTicks == 550, "Refill group duration");
+        Require(t.BeforePrevious == 1 && t.DuringPrevious == 1 && t.Between == 2 &&
+            t.Sending == 1 && t.Verifying == 1, "Each missed deadline must be counted exactly once");
     }
 
     static void TestArrivalBatch()

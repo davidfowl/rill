@@ -5,7 +5,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 out=$root/artifacts/blind
-revision=e57dc0eccb7b4e1129d8a9f3bea563e2973faf65
+harness=$(git rev-parse HEAD)
+case $* in
+  '') revision=e57dc0eccb7b4e1129d8a9f3bea563e2973faf65 ;;
+  --current) revision=$harness; out=$root/artifacts/blind-current ;;
+  *) echo 'usage: bash scripts/blind-baseline.sh [--current]' >&2; exit 1 ;;
+esac
 case $(uname -sm) in
   "Linux x86_64") rid=linux-x64 ;;
   "Linux aarch64") rid=linux-arm64 ;;
@@ -21,7 +26,6 @@ mkdir "$out" # refuse to mix results from two experiments
 stage=$(mktemp -d "$root/artifacts/blind-build.XXXXXXXX")
 git archive "$revision" global.json Directory.Build.props src samples scripts/build-wire.sh \
   benchmarks/Rill.Benchmarks benchmarks/peers/{RillAot,matched} | tar -x -C "$stage"
-harness=$(git rev-parse HEAD)
 sha256sum scripts/{blind-baseline.sh,blind-baseline-report.mjs,repeatability.mjs} > "$out/scripts.sha256"
 cd "$stage"
 app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
@@ -65,21 +69,47 @@ export RILL_GC=server RILL_GC_REPORT=1 RILL_GROUP_SLOTS=0 RILL_AOT_FINISH_BATCH=
 export RILL_WS_IDLE_MS=3000 RILL_WS_ORDER=shuffle RILL_WS_COMPLETIONS=fifo RILL_WS_PACED_WARMUP=1
 export RILL_WS_SENDER_CPUS=$a,$b RILL_SERVER_CPUS=$c,$d
 dotnet "$app" pressure header > "$out/pressure.csv"
-for run in {1..16}; do
-  echo "Trial $run of 16"
+trial() {
+  local driver=$1 run=$2 rate=$3 csv=$4
   sha256sum --check --status "$out/binaries.sha256"
   log=$stage/$run.log
-  if ! chrt --other 0 taskset -c "$a,$b" dotnet "$app" pressure match-aot-speed-wheel \
-      4096 4 4 "$run" 2 2 16 16 buffer 315000 pooled-batch >> "$out/pressure.csv" 2>"$log"; then
+  if ! chrt --other 0 taskset -c "$a,$b" dotnet "$driver" pressure match-aot-speed-wheel \
+      4096 4 4 "$run" 2 2 16 16 buffer "$rate" pooled-batch >> "$csv" 2>"$log"; then
     cat "$log" >&2
     exit 1
   fi
-  grep -qx 'PRIMED,39375' "$log"
+  grep -qx "PRIMED,$((rate / 8))" "$log"
   grep -qx 'RillAot GC=server processors=2' "$log"
   grep -qx 'RillAot finish=True timers=HierarchicalWheel' "$log"
   if grep -q '^READY,' "$log"; then exit 1; fi
+}
+for run in {1..16}; do
+  echo "Trial $run of 16"
+  trial "$app" "$run" 315000 "$out/pressure.csv"
 done
 sha256sum --check --status "$out/binaries.sha256"
 (cd "$out" && sha256sum pressure.csv) | tee -a "$out/manifest.txt"
 printf '%s\n' "$key" > "$out/key.txt"
 node "$root/scripts/blind-baseline-report.mjs" "$out"
+
+if [[ $revision == "$harness" ]]; then
+  # Keep the blind control free of probe code. Rebuild just the client
+  # separately, after freezing the control records and revealing the key.
+  dotnet build benchmarks/Rill.Benchmarks -c Release -m:1 -p:UseSharedCompilation=false \
+    -p:DefineConstants=RILL_REFILL_TRACE --artifacts-path "$stage/probe"
+  probe=probe/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
+  sha256sum "$probe" "${probe%/*}/Rill.dll" > "$out/probe.sha256"
+  export RILL_WS_LANES=1
+  dotnet "$probe" pressure header > "$out/diagnostic.csv"
+  echo run,lane,updates,groups,busy_ns,prior_start,prior_finish,between,sending,verifying > "$out/refills.csv"
+  run=0
+  for rate in 150000 315000 315000 150000 150000 315000; do
+    echo "Diagnostic $((++run)) at $rate/s"
+    sha256sum --check --status "$out/probe.sha256"
+    trial "$probe" "$run" "$rate" "$out/diagnostic.csv"
+    sed -n "s/^REFILL,/$run,/p" "$log" >> "$out/refills.csv"
+  done
+  sha256sum --check --status "$out/binaries.sha256"
+  (cd "$out" && sha256sum diagnostic.csv refills.csv) >> "$out/probe.sha256"
+  node "$root/scripts/refill-report.mjs" "$out"
+fi

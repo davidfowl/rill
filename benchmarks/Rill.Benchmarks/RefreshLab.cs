@@ -226,6 +226,11 @@ static class RefreshLab
             throw new ArgumentException("The arrival timeline needs a paced run and a nanosecond clock");
 #endif
         string driver = details ? Environment.GetEnvironmentVariable("RILL_WS_DRIVER") ?? "direct" : "direct";
+#if RILL_REFILL_TRACE
+        if (driver != "direct" || completions != "fifo" || window != refill ||
+            pacing is not ("pooled-batch" or "pooled-sleep") || Frequency != 1_000_000_000)
+            throw new ArgumentException("Refill tracing requires full direct FIFO groups and nanosecond ticks");
+#endif
         if (tailFirst && (driver != "direct" || refill != window || probes != 0 ||
             (rate > 0 && pacing is not ("pooled-sleep" or "pooled-batch" or "pooled-due"))))
             throw new ArgumentException("Tail-first verification requires full direct groups and no read retries");
@@ -356,6 +361,9 @@ static class RefreshLab
                         var reply = elastic ? new byte[18] : null;
                         int received = 0;
                         SenderTrace trace = default;
+#if RILL_REFILL_TRACE
+                        RefillTrace refills = default;
+#endif
 #if RILL_REPLY_WAITS
                         ReplyWaits replyWaits = default;
 #endif
@@ -512,6 +520,9 @@ static class RefreshLab
                                     }
                                 }
                                 else Drain(Math.Min(refill, pending));
+#if RILL_REFILL_TRACE
+                                if (paced) refills.EndGroup();
+#endif
                             }
                             Drain(pending);
 
@@ -595,6 +606,9 @@ static class RefreshLab
 #endif
                                                 if (now < stop) completionsInWindow++;
                                                 long elapsedTicks = now - targets[slot];
+#if RILL_REFILL_TRACE
+                                                refills.Observe(targets[slot], timestamps[slot], now, halfMillisecond);
+#endif
 #if RILL_ARRIVALS
                                                 long arrived = records.Read(originalId![id], peers[id].ExpectedSequence);
                                                 stages.Observe(targets[slot], timestamps[slot], arrived, now);
@@ -651,6 +665,9 @@ static class RefreshLab
                         replyWaits = default;
 #endif
                         workCpu = 0;
+#if RILL_REFILL_TRACE
+                        refills = default;
+#endif
                         io?.Reset();
                         if (lanes) _ = SenderCpu.Now();
                         ready.Signal();
@@ -670,6 +687,9 @@ static class RefreshLab
                         {
                             io?.Report(lane, h.Count);
                             trace.Report(lane);
+#if RILL_REFILL_TRACE
+                            refills.Report(lane, h.Count, h.Count - lag!.Bins.Take(500).Sum(), late);
+#endif
 #if RILL_REPLY_WAITS
                             replyWaits.Report(lane, h.Count);
 #endif

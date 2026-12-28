@@ -9,7 +9,8 @@ import {lines, median, near, read, table} from './trial-tables.mjs'
 const dir = process.argv[2] ?? 'artifacts/blind'
 const sha = file=>createHash('sha256').update(readFileSync(join(dir,file))).digest('hex')
 const manifest = lines(dir,'manifest.txt')
-assert.match(manifest[0],/^source=e57dc0eccb7b4e1129d8a9f3bea563e2973faf65 harness=[0-9a-f]{40} rid=linux-(x64|arm64) pairs=8$/)
+const source = /^source=([0-9a-f]{40}) harness=([0-9a-f]{40}) rid=linux-(x64|arm64) pairs=8$/.exec(manifest[0])
+assert.ok(source && (source[1]===source[2] || source[1]==='e57dc0eccb7b4e1129d8a9f3bea563e2973faf65'))
 const placement = /^study=isolated315 client=(\d+),(\d+) server=(\d+),(\d+) policy=SCHED_OTHER warm=4 seconds=4$/.exec(manifest[1])
 assert.ok(placement && new Set(placement.slice(1).map(Number)).size===4)
 assert.equal(manifest[2],'gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle')
@@ -73,8 +74,11 @@ for (const [i,d] of deltas.entries()) delta(i+1,...show(d),within(d)?'yes':'no')
 delta('Median',...fields.map(k=>median(deltas,d=>d[k]).toFixed(3)),'—')
 delta('Maximum',...fields.map(k=>Math.max(...deltas.map(d=>d[k])).toFixed(3)),deltas.filter(within).length+'/8')
 out.push('',deltas.every(within)?'Every pair met the repeatability budgets.':'At least one identical-binary pair exceeded a repeatability budget.')
+const sustained = trials.filter(t=>t.verified_by_end>=.99*t.updates).length
+if (source[1]===source[2]) out.push('',
+  sustained+'/16 trials verified at least 99% of offered work by cutoff. A repeatable overload cannot qualify a baseline.')
 writeFileSync(join(dir,'summary.md'),out.join('\n')+'\n')
-if (process.argv.includes('--require-repeatable') && !deltas.every(within)) {
-  console.error('Identical binaries exceeded the calibration limits. Do not accept a performance win from this comparison.')
+if (process.argv.includes('--require-repeatable') && (!deltas.every(within) || sustained!==trials.length)) {
+  console.error('Identical binaries exceeded a variation budget or missed the delivery floor. Do not accept a performance win from this comparison.')
   process.exitCode=1
 }
