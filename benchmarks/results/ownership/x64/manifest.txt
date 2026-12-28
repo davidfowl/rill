@@ -1,0 +1,30 @@
+revision=f71afa43660a823e60ff9755a5b6f6ee88466252 client=0,1,2,3 server=0,1,2,3 workers=4 rounds=3 warm=2 seconds=4
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V45 96-Core Processor
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+10.0.405
+3.10.2
+rustc 1.100.1 (20ddd0171 2026-11-25)
+15.2.0
+openjdk version "21.0.13.1" 2026-11-17 LTS
+OpenJDK Runtime Environment Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS)
+OpenJDK 64-Bit Server VM Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS, mixed mode, sharing)
+71c5540a3e1b89e9ece371d3f2c2bb691a453f929504f492fd58b9e6cf0fa90b  benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+6c23117dd8d879409457679e21f251795a5d17da18ad2e13da9659e8c683b59e  artifacts/peers/librill_wire.so
+83373d892e424c64694f05e12416c0b37aaad05120c9c08feaf36450e4a54cc6  artifacts/peers/aot-speed/RillAot
+49913ec11a48dc15b3f56989a4d33c3660f39586244c019ffa4fefd063540912  artifacts/peers/cpp-matched
+76f0a17dcf734d3f481462a18d66ff504633b2ed04b65d6b87f8931b867861b2  artifacts/peers/rust/release/tokio-matched
+9438795c5adf737d4923886bedcea50d1f531a07b314d9924d9e097ea168334d  artifacts/peers/uv-matched
+6199d181461040b0c5cb20329eb0869fe70f842600e284e1e69b9bf085d55145  artifacts/peers/libnetty_wire.so
+137032dfe9dbbe78f60d56e7df5797992a49b5eaaa8d2e9640d5b687ccdb8457  artifacts/peers/netty/MatchedPeer$1.class
+4ae3292784157d148c00517e283a96e7d676617f3ed7e0cb333c2b83819bed0b  artifacts/peers/netty/MatchedPeer.class
+fb7f11e7e2eacfdd828d2f6dc8fa355dd51d1c37e1035e8c7d9a478638ead414  benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll

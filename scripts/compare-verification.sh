@@ -100,7 +100,5 @@ for run in 1 2 3; do
     done
   done
 done
-if [[ $study == verification ]]; then
-  node scripts/verification-report.mjs "$out"
-  cat "$out/summary.md"
-fi
+node scripts/verification-report.mjs "$out"
+cat "$out/summary.md"

@@ -4,6 +4,7 @@ Transport throughput runs use TCP loopback on Linux. The poller diagnostics also
 
 | Study | Data | How to repeat |
 |---|---|---|
+| WebSocket session placement | [EPYC](ownership/epyc/summary.md) · [Hosted x64](ownership/x64/summary.md) · [Arm64](ownership/arm64/summary.md) | [Matched worker and sender placement](../../docs/ownership.md) |
 | WebSocket dispatch and verification | [EPYC](verification/epyc/summary.md) · [Hosted x64](verification/x64/summary.md) · [Arm64](verification/arm64/summary.md) | [Client capacity and delay](../../docs/verification.md) |
 | Linux epoll output initialization | [x64 waits](waitbatch/x64/wait.md) · [Arm64 waits](waitbatch/arm64/wait.md) · [x64 workloads](waitbatch/x64/summary.md) · [Arm64 workloads](waitbatch/arm64/summary.md) | [Native AOT and network costs](../../docs/waitbatch.md) |
 | C# WebSocket sample | [Autobahn](websocket/cases.csv) · [x64](websocket/x64/summary.md) · [Arm64](websocket/arm64/summary.md) · [Worker allocations](websocket/workloads-x64/allocations.csv) | [Protocol and results](../../docs/websocket.md) |
