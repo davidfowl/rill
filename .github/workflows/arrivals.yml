@@ -1,6 +1,9 @@
 name: WebSocket arrival schedules
 
 on:
+  push:
+    branches: [perf/net11-capacity]
+    paths: [.github/workflows/arrivals.yml]
   workflow_dispatch:
     inputs:
       study:
@@ -17,10 +20,14 @@ permissions:
 
 jobs:
   compare:
-    runs-on: ${{ inputs.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest","ubuntu-24.04-arm"]' || format('["{0}"]', inputs.runner)) }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     env:
-      LAB: ${{ inputs.study }}
+      LAB: ${{ inputs.study || 'capacity' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,7 +74,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ env.LAB }}
+          name: ${{ env.LAB }}-${{ matrix.runner }}
           path: |
             artifacts/${{ env.LAB }}/manifest.txt
             artifacts/${{ env.LAB }}/*.csv

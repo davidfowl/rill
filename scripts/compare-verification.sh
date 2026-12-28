@@ -32,7 +32,7 @@ readelf -d artifacts/peers/librill_wire.so | grep 'NEEDED.*libnettle\.' >/dev/nu
   echo "revision=$(git rev-parse HEAD) client=$client server=$RILL_SERVER_CPUS workers=$workers rounds=3 warm=2 seconds=4"
   if [[ $study == reserve || $study == capacity ]]; then
     echo "study=$study paired=$cpus disjoint_client=$a,$b disjoint_server=$c,$d policy=batch window=16 refill=16"
-    if [[ $study == capacity ]]; then echo 'loaded_ns=1000 rate=315000'; fi
+    if [[ $study == capacity ]]; then echo 'loaded_ns=1000 rate=315000 lost_claim=reserve'; fi
   fi
   uname -srmo
   LC_ALL=C lscpu | grep -E '^(Architecture|Vendor ID|Model name|Thread\(s\) per core|Hypervisor vendor|Virtualization type):'

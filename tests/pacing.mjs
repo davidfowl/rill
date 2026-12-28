@@ -82,6 +82,12 @@ for (const pacing of ['batch','sleep','pooled-batch','pooled-sleep','pooled-due'
   assert.equal(b.refill,refill)
   assert.equal(+b.expired,1)
   assert.equal(+b.updates,80012)
+  if (pacing==='pooled-due') {
+    // All three senders must progress, even with ten earlier replies in
+    // flight. The long gaps between deadlines exercise losing wake races.
+    assert.ok(+b.fallbacks>0 && +b.fallbacks<+b.updates)
+    assert.ok(+b.least*10>=+b.most)
+  }
   assert.ok(+b.least>0 && +b.least*1023<=+b.updates && +b.most*1023>=+b.updates)
   if (!pacing.startsWith('pooled-')) assert.ok(+b.most- +b.least<=2)
   assert.ok(+b.dispatch_by_end>=+b.verified_by_end && +b.dispatch_by_end- +b.verified_by_end<=3*17)

@@ -11,11 +11,12 @@ assert.ok(config)
 const [client,server]=config.slice(1,3).map(list=>list.split(',').map(Number))
 const workers=Number(config[3]), ownership=workers===4
 const capacity=study.startsWith('study=capacity ')
+const bounded=capacity && read('manifest.txt').split('\n')[2].endsWith(' lost_claim=reserve')
 const reserve=capacity||study.startsWith('study=reserve ')
 if(reserve){
   assert.ok(ownership)
   assert.equal(study,`study=${capacity?'capacity':'reserve'} paired=${client} disjoint_client=${client.slice(0,2)} disjoint_server=${client.slice(2)} policy=batch window=16 refill=16`)
-  if(capacity)assert.equal(read('manifest.txt').split('\n')[2],'loaded_ns=1000 rate=315000')
+  if(capacity)assert.equal(read('manifest.txt').split('\n')[2],'loaded_ns=1000 rate=315000'+(bounded?' lost_claim=reserve':''))
 }
 assert.equal(client.length,workers)
 assert.equal(server.length,workers)
@@ -104,6 +105,8 @@ for(const t of pressure){
     assert.equal(t.most,Math.ceil(Math.max(...a.map(l=>l.updates))*threads/4092))
     t.senderSeconds=sum('cpu_ns')/1e9
     if(capacity){
+      assert.ok(Number.isSafeInteger(t.fallbacks) && t.fallbacks>=0 &&
+        (bounded && pacing==='pooled-due' ? t.fallbacks<=Math.ceil(t.updates/15)+threads : t.fallbacks===0))
       const costs=work.filter(w=>same(w,t))
       t.extraNs=0
       assert.equal(costs.length,t.scenario.includes('Loaded')?threads:0)
@@ -157,12 +160,12 @@ writeFileSync(join(dir,'summary.md'),rows.join('\n')+'\n')
 
 function clientWork(){
   rows.push('# How much extra work can the client absorb?','',
-    'Each row is the median of three trials at 315K arrivals/s. Park claims a group before sleeping. Due claims it only after the last arrival is due. Loaded trials add at least 1 µs of measured client thread CPU per active update before dispatch. The work column includes clock overhead and overshoot.','',
+    'Each row is the median of three trials at 315K arrivals/s. Park claims a group before sleeping. Due races for a group once its last arrival is due. '+(bounded?'After losing, it reserves the next group and waits for its deadline. Reservations count these fallbacks per trial.':'After losing, it competes again. This experimental version can starve a sender.')+' Loaded trials add at least 1 µs of measured client thread CPU per active update before dispatch. The work column includes clock overhead and overshoot.','',
     'Rates count replies verified by four seconds. Times are µs per update through drain. A pass requires over 300K/s, server CPU below 4.5 µs and scheduled p99 below 500 µs together. Progress compares the least and most updated active sessions.','')
   for(const separate of [false,true]){
     if(separate)rows.push('')
     rows.push(separate?'## Two senders and two workers on disjoint CPU pairs':'## Four pinned sender and worker pairs','')
-    table(['Mode','Server','Verified k/s','Work','Client CPU','Server CPU','Dispatch p99','Send p99','Scheduled p99','Worst lane p99','Progress','Passes'])
+    table(['Mode','Server','Verified k/s','Work','Client CPU','Server CPU','Dispatch p99','Send p99','Scheduled p99','Worst lane p99','Reservations','Progress','Passes'])
     for(const [scenario,[count]] of Object.entries(scenarios)){
       if(scenario.startsWith('separate')!==separate)continue
       for(let i=0;i<count;i++){
@@ -170,7 +173,7 @@ function clientWork(){
         row(scenario,names[i],median(a,t=>t.verified_by_end/4000,3),median(a,t=>t.extraNs/t.updates/1000,3),
           median(a,t=>t.client_us_update),median(a,t=>t.cpu_us_update),median(a,t=>t.dispatch_p99_us,0),
           median(a,t=>t.p99_us,0),median(a,t=>t.scheduled_p99_us,0),median(a,t=>t.worstLane,0),
-          median(a,t=>100*t.least/t.most,1)+'%',a.filter(pass).length+'/3')
+          median(a,t=>t.fallbacks,0),median(a,t=>100*t.least/t.most,1)+'%',a.filter(pass).length+'/3')
       }
     }
   }

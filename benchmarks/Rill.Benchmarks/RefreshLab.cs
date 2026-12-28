@@ -347,7 +347,7 @@ static class RefreshLab
                                         trace.Enter(Phase.Pace, GetTimestamp());
                                         if (claimDue)
                                         {
-                                            ordinal = ArrivalBatch.ClaimDue(ref nextArrival, size, limit, origin, rate);
+                                            ordinal = ArrivalBatch.ClaimDue(ref nextArrival, size, limit, origin, rate, ref waits);
                                         }
                                         else
                                         {

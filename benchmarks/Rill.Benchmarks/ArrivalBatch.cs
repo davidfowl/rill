@@ -24,21 +24,25 @@ internal static class ArrivalBatch
         Interlocked.Add(ref lastClaimed, size) - size + 1;
 
     // Leave future work unclaimed while asleep. A different sender can
-    // acquire this range if it wakes first. On losing the race, recompute
-    // the deadline from the new cursor and this sender's number of active
-    // slots. Two senders may have different numbers of silent sockets.
-    internal static long ClaimDue(ref long lastClaimed, int size, long limit, long origin, int rate)
+    // acquire this range if it wakes first. On losing the race, reserve
+    // once instead of contending again. A sender that keeps waking last
+    // would otherwise starve its active connections until their timers fire.
+    internal static long ClaimDue(ref long lastClaimed, int size, long limit, long origin, int rate, ref long reservations)
     {
-        while (true)
-        {
-            long previous = Volatile.Read(ref lastClaimed);
-            long first = previous + 1;
-            if (first >= limit) return limit;
-            long last = Last(first, limit, 1, size);
-            Wait(origin + (long)(((Int128)last * Frequency) / rate), true);
-            if (Interlocked.CompareExchange(ref lastClaimed, last, previous) == previous)
-                return first;
-        }
+        long previous = Volatile.Read(ref lastClaimed);
+        long first = previous + 1;
+        if (first >= limit) return limit;
+        long last = Last(first, limit, 1, size);
+        Wait(origin + (long)(((Int128)last * Frequency) / rate), true);
+        if (Interlocked.CompareExchange(ref lastClaimed, last, previous) == previous)
+            return first;
+
+        first = Claim(ref lastClaimed, size);
+        if (first >= limit) return limit;
+        reservations++;
+        last = Last(first, limit, 1, size);
+        Wait(origin + (long)(((Int128)last * Frequency) / rate), true);
+        return first;
     }
 
     [StructLayout(LayoutKind.Sequential)]
