@@ -400,7 +400,7 @@ static class Tests
     // acknowledges one byte per connection before and after the burst.
     static void TestReadyBurst()
     {
-        foreach (var (batch, finish, defer) in new[] { (64, false, false), (8, false, false), (64, true, false), (64, true, true) })
+        foreach (var (batch, finish, defer) in new[] { (64, false, false), (8, false, false), (1, true, false), (64, true, false), (64, true, true) })
         {
             using var waiting = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
@@ -454,6 +454,7 @@ static class Tests
                 release.Set();
                 foreach (var client in clients) client.Expect([1]);
                 Require(Volatile.Read(ref observed) == 1, "Worker timer was delayed by a readiness batch");
+                Require(firstBatch > 0 && firstBatch <= batch, "Poll exceeded configured batch");
                 if (defer)
                 {
                     Require(firstBatch > 1 && Volatile.Read(ref beforeExpiry) >= firstBatch,
@@ -485,6 +486,10 @@ static class Tests
         {
             using var peer = new Peer(server.Port);
             using var poll = Poller.Create(mode);
+            int recordBytes = OperatingSystem.IsWindows() ? 0 : OperatingSystem.IsMacOS() ? Poller.MaxEventBytes :
+                Poller.PackedEpoll ? Poller.PackedEventBytes : Poller.PaddedEventBytes;
+            Require(poll.ScratchBytes(Options.MaxEventsPerPoll) == Options.MaxEventsPerPoll * recordBytes,
+                "Native event layout no longer matches the fixed worker buffer");
             int capacity = poll.ScratchBytes(events.Length);
             var scratch = new byte[capacity + 32];
             Array.Fill(scratch, (byte)0xa5);

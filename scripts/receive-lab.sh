@@ -10,7 +10,7 @@ layout=${LAYOUT:-paired}
 study=$layout
 reserve=0
 case $study in
-  prefix) layout=paired; reserve=1 ;;
+  prefix|constants) layout=paired; reserve=1 ;;
   shared315) layout=shared; reserve=1 ;;
   isolated315|isolated-overlap) layout=isolated ;;
   refresh|turn|write|dequeue|readwait|waitbatch|context|scratch) layout=paired ;;
@@ -26,7 +26,7 @@ case $layout in
     profiles=(candidate tokio cpp libuv netty kestrel)
     order=(0 1 5 2 4 3)
     rounds=3 stride=2 warm=4 policy=other ordering=shuffle ;;
-  *) echo "Expected LAYOUT=paired, shared, shared315, isolated, isolated315, isolated-overlap, refresh, turn, write, dequeue, readwait, waitbatch, context, prefix or scratch" >&2; exit 1 ;;
+  *) echo "Expected LAYOUT=paired, shared, shared315, isolated, isolated315, isolated-overlap, refresh, turn, write, dequeue, readwait, waitbatch, context, prefix, constants or scratch" >&2; exit 1 ;;
 esac
 out=$root/artifacts/receive
 if [[ -e $out ]]; then out=$(mktemp -d "$root/artifacts/receive.XXXXXXXX"); fi
@@ -62,6 +62,12 @@ elif [[ $study == context ]]; then
 elif [[ $study == scratch ]]; then
   base=178e12b8ef8758a33ced38c0eb619f138e5354bc
   version=archived
+elif [[ $study == prefix ]]; then
+  base=1e6267720d03abde138b8839920233f3ded2fb91
+  version=archived
+elif [[ $study == constants ]]; then
+  base=167411f3e79ccc1e4cdabe7ada330017ff521561
+  version=working
 elif ((reserve)); then
   base=1e6267720d03abde138b8839920233f3ded2fb91
   version=working
@@ -79,6 +85,7 @@ case $version in
       readwait) revision=d98d7cfddca0d1cbb7ad80662b96e7a2626d034c ;;
       waitbatch) revision=700164da1c9b146360a8a38562c6543e01500ece ;;
       context) revision=c0c42c3b8a8534d24a86bcf551d52c1670ac9c97 ;;
+      prefix) revision=167411f3e79ccc1e4cdabe7ada330017ff521561 ;;
       scratch) revision=bfff8846036f5526ff39a40273ec5fae7e1a66d9 ;;
       *) exit 1 ;;
     esac ;;
@@ -111,8 +118,8 @@ if [[ $version != working ]]; then
 fi
 if [[ $layout == paired ]]; then
   mkdir "$stage/baseline"
-  if [[ $study == scratch ]]; then
-    # The poller signature also changes in its callers and wait probe.
+  if [[ $study == scratch || $study == constants ]]; then
+    # The poller and all callers must agree on the buffer contract.
     git archive "$base" Directory.Build.props global.json src samples benchmarks/Rill.Benchmarks \
       benchmarks/peers | tar -x -C "$stage/baseline"
   elif [[ $study != paired ]]; then
@@ -171,7 +178,10 @@ unset RILL_WS_ISOLATED_CPU RILL_WS_VERIFIER_CPUS RILL_LEAF_US
   echo "build=$build rid=$rid provider=$provider $(pkg-config --modversion "$provider")"
   if ((reserve)); then
     echo "sessions=4096 rate=315000 window=16 refill=16 slack_ns=1 added_ns=1000 tcp_info=1"
-    sha256sum src/Rill/Scheduler.cs scripts/receive-lab.sh
+    sourceDir=$root
+    if [[ $version != working ]]; then sourceDir=$stage/candidate; fi
+    (cd "$sourceDir" && sha256sum src/Rill/{Scheduler,Server,Poller}.cs)
+    sha256sum scripts/receive-lab.sh
     if [[ $study == prefix ]]; then (cd "$stage" && sha256sum baseline/src/Rill/Scheduler.cs); fi
   fi
   uname -srmo
@@ -203,6 +213,20 @@ unset RILL_WS_ISOLATED_CPU RILL_WS_VERIFIER_CPUS RILL_LEAF_US
       benchmarks/peers/Kestrel/bin/Release/net11.0/Rill.KestrelPeer.dll
   fi
 } | tee "$out/manifest.txt"
+if [[ $study == constants ]]; then
+  # Capture loop entry through the first stack reservations outside timed runs.
+  for name in baseline candidate; do
+    host=$stage/$name/artifacts/peers/aot-speed/RillAot
+    for method in Loop AcceptLoop; do
+      symbol=$(nm -S "$host.dbg" | awk -v m="$method" '$3=="t" && $4~/^Rill_Rill_Server_2(_Shard)?<RillAot_MatchedProtocol__RillAot_MatchedState>__/ && $4~("__"m"$") {print $1,$2}')
+      read -r address size <<< "$symbol"
+      [[ $address =~ ^[a-f0-9]+$ && $size =~ ^[a-f0-9]+$ ]]
+      echo "$name $method $((16#$size)) bytes"
+      objdump -d --no-show-raw-insn --start-address="0x$address" --stop-address="$((16#$address+320))" "$host" |
+        awk '/^ *[0-9a-f]+:/ {sub(/^ +/,""); sub(/ *<.*/,""); gsub(/[[:space:]]+/," "); sub(/ $/,""); print}'
+    done
+  done > "$out/stack-code.txt"
+fi
 if [[ $study == waitbatch || $study == scratch ]]; then
   bash scripts/compare-poll-batches.sh "$stage" "$out" "$rid" "${cpus%%,*}" "$stage/candidate"
   node scripts/poll-batch-report.mjs "$out"

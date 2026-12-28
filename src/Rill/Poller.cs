@@ -9,6 +9,12 @@ internal enum EpollMode { Level, OneShot, Edge }
 // negative one is reserved for cross-thread wakeups.
 internal abstract class Poller : IDisposable
 {
+    // Native record sizes, independent of the configured number of events.
+    // Linux packs epoll_event on x64 and pads before the cookie on arm64.
+    // The largest supported record is Darwin's 64-bit struct kevent.
+    internal const int PackedEventBytes = 12, PaddedEventBytes = 16, MaxEventBytes = 32;
+    internal static bool PackedEpoll => RuntimeInformation.ProcessArchitecture == Architecture.X64;
+
     internal abstract void Arm(nint fd, bool write, bool first = false, long key = 0);
     // Each wait loop owns a native event buffer for its entire lifetime.
     // The decoded cookies stay separate so wake records and padding never
@@ -62,10 +68,7 @@ internal abstract class Poller : IDisposable
         const int CloseOnExec = 0x80000, Add = 1, Delete = 2, Modify = 3;
         const uint Readable = 1, Writable = 4;
         readonly int ep = Check(epoll_create1(CloseOnExec));
-        // Linux packs epoll_event on x64. Other supported layouts pad before
-        // the 64-bit cookie. Allocate and decode at the same native stride.
-        const int PackedEventBytes = 12, PaddedEventBytes = 16;
-        readonly int stride = RuntimeInformation.ProcessArchitecture == Architecture.X64 ? PackedEventBytes : PaddedEventBytes;
+        readonly int stride = PackedEpoll ? PackedEventBytes : PaddedEventBytes;
         readonly int signal = -1;
         internal override bool Persistent { get; }
 

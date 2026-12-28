@@ -11,6 +11,7 @@ case $(uname -m) in
   *) exit 1 ;;
 esac
 base=1e6267720d03abde138b8839920233f3ded2fb91
+revision=167411f3e79ccc1e4cdabe7ada330017ff521561
 mkdir -p artifacts
 out=$(mktemp -d "$PWD/artifacts/replay.XXXXXXXX")
 echo "Data in $out"
@@ -28,7 +29,7 @@ for name in linked prefix; do
   mkdir "$src"
   git archive "$base" Directory.Build.props global.json src | tar -x -C "$src"
   file=src/Rill/Scheduler.cs
-  if [[ $name == prefix ]]; then cp "$file" "$src/$file"; fi
+  if [[ $name == prefix ]]; then git show "$revision:$file" > "$src/$file"; fi
   (cd "$out" && sha256sum "$name/$file") >> "$out/replay.txt"
   cp benchmarks/peers/DispatchReplay.cs "$src/src/Rill/"
   sed -i 's/status = Service(ref c, ref entry.ProtocolState, id, home);/status = ReplayTurn(ref c, id);/' "$src/$file"

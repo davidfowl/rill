@@ -12,13 +12,14 @@ static partial class PollerStudy
         using var pairs = new Pairs(64);
         using var poll = Poller.Create(EpollMode.Level);
         for (int i = 0; i < 64; i++) poll.Arm(pairs.Servers[i], false, true, Key(i));
-        Span<long> events = stackalloc long[128];
-        Span<byte> scratch = stackalloc byte[poll.ScratchBytes(events.Length)];
+        const int Capacity = 128;
+        Span<long> events = stackalloc long[Capacity];
+        Span<byte> scratch = stackalloc byte[Capacity * Poller.PaddedEventBytes];
         int ready = 0;
         foreach (int active in new[] { 0, 1, 8, 64 })
         {
             while (ready < active) Check(Native.Write(pairs.Clients[ready++], [1]) == 1);
-            foreach (int length in new[] { 8, 64, 128 })
+            foreach (int length in new[] { 8, 64, Capacity })
             {
                 if (active > length) continue;
                 var output = events[..length];

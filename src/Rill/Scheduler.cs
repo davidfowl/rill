@@ -245,8 +245,15 @@ public sealed partial class Server<TProtocol, TState>
 
         void Loop()
         {
-            Span<long> events = stackalloc long[config.PollBatch];
-            Span<byte> scratch = stackalloc byte[Poll.ScratchBytes(events.Length)];
+            // Reserve once at a compile-time bound. Only the active slice sets
+            // the kernel return limit and the size of the ready prefix.
+            const int Capacity = Options.MaxEventsPerPoll;
+            Span<long> tags = stackalloc long[Capacity];
+            var events = tags[..config.PollBatch];
+            Span<byte> scratch = OperatingSystem.IsWindows() || config.UseIoUring ? [] :
+                OperatingSystem.IsMacOS() ? stackalloc byte[Capacity * Poller.MaxEventBytes] :
+                Poller.PackedEpoll ? stackalloc byte[Capacity * Poller.PackedEventBytes] :
+                stackalloc byte[Capacity * Poller.PaddedEventBytes];
             bool finishBatch = config.FinishReadyBatch && config.Policy == Scheduling.Balanced &&
                 Poll.Persistent && !Poll.Edge;
             bool usePrefix = Protocols && finishBatch;

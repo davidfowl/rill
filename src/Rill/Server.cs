@@ -18,7 +18,7 @@ public sealed record Options
 
     // Each worker reserves its tags and native event records on the stack
     // once. This bounds their size regardless of MaxConnections.
-    const int MaxEventsPerPoll = 64;
+    internal const int MaxEventsPerPoll = 64;
     internal EpollMode BalancedPoll { get; init; } = EpollMode.Level;
     internal int PollBatch { get; init; } = MaxEventsPerPoll;
 #if RILL_POLL_PAIR
@@ -204,8 +204,9 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
 
     void AcceptLoop()
     {
-        Span<long> events = stackalloc long[1];
-        Span<byte> scratch = stackalloc byte[listenerPoll.ScratchBytes(events.Length)];
+        const int ListenerEvents = 1;
+        Span<long> events = stackalloc long[ListenerEvents];
+        Span<byte> scratch = OperatingSystem.IsWindows() ? [] : stackalloc byte[ListenerEvents * Poller.MaxEventBytes];
         int index = 0;
         try
         {

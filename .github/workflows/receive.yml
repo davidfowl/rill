@@ -3,7 +3,7 @@ name: Matched transport comparison
 on:
   push:
     branches: [perf/ready-prefix]
-    paths: [scripts/compare-dispatch-replay.sh]
+    paths: [src/Rill/Scheduler.cs]
   workflow_dispatch:
     inputs:
       runner:
@@ -16,7 +16,7 @@ on:
         default: openssl
       layout:
         type: choice
-        options: [paired, shared, isolated, isolated315, isolated-overlap, refresh, turn, write, dequeue, readwait, waitbatch, context, scratch, scratch-both, prefix, shared315, prefix-both]
+        options: [paired, shared, isolated, isolated315, isolated-overlap, refresh, turn, write, dequeue, readwait, waitbatch, context, scratch, scratch-both, prefix, shared315, prefix-both, constants]
         default: paired
 
 permissions:
@@ -31,7 +31,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     env:
-      LAYOUT: ${{ github.event_name == 'push' && 'prefix' || inputs.layout == 'scratch-both' && 'scratch' || inputs.layout == 'prefix-both' && 'prefix' || inputs.layout }}
+      LAYOUT: ${{ github.event_name == 'push' && 'constants' || inputs.layout == 'scratch-both' && 'scratch' || inputs.layout == 'prefix-both' && 'prefix' || inputs.layout }}
       MATCH_HANDSHAKE: ${{ inputs.handshake || 'nettle' }}
     steps:
       - uses: actions/checkout@v4
@@ -52,7 +52,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libboost-dev libfmt-dev libssl-dev libuv1-dev nettle-dev
-          if [[ $LAYOUT == shared* || $LAYOUT == isolated* || $LAYOUT == scratch || $LAYOUT == prefix ]]; then
+          if [[ $LAYOUT == shared* || $LAYOUT == isolated* || $LAYOUT == scratch || $LAYOUT == prefix || $LAYOUT == constants ]]; then
             MATCH_SHARED=1 bash scripts/build-matched.sh
             node tests/matched.mjs --shared
           else
@@ -72,7 +72,7 @@ jobs:
           mv artifacts/receive artifacts/scratch
           LAYOUT=isolated-overlap bash scripts/receive-lab.sh
       - name: Compare all six servers on a shared CPU set
-        if: github.event_name == 'push' || inputs.layout == 'prefix-both'
+        if: inputs.layout == 'prefix-both'
         run: |
           mv artifacts/receive artifacts/prefix
           LAYOUT=shared315 bash scripts/receive-lab.sh
@@ -80,7 +80,7 @@ jobs:
         if: always()
         run: |
           for dir in artifacts/scratch artifacts/prefix artifacts/receive; do
-            for file in manifest.txt pressure.csv loaded.csv lanes.csv tcp.csv network.csv resident.csv lifetime.csv allocations.csv intervals.txt wait.csv wait-code.txt; do
+            for file in manifest.txt pressure.csv loaded.csv lanes.csv tcp.csv network.csv resident.csv lifetime.csv allocations.csv intervals.txt wait.csv wait-code.txt stack-code.txt; do
               if [[ -s $dir/$file ]]; then
                 echo "BEGIN $dir/$file"
                 cat "$dir/$file"

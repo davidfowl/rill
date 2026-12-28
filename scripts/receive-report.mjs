@@ -34,10 +34,11 @@ function report(files) {
   const overlap = manifest.includes('study=isolated-overlap ')
   const prefix = manifest.includes('study=prefix ')
   const shared315 = manifest.includes('study=shared315 ')
-  const reserve = prefix || shared315
+  const constants = manifest.includes('study=constants ')
+  const reserve = prefix || constants || shared315
   const pooled = calls || context || scratch || overlap || reserve || manifest.includes('study=isolated315')
   const offer = pooled ? 315000 : 300000
-  const paired = refresh || turn || write || dequeue || readwait || waitbatch || context || calls || scratch || prefix
+  const paired = refresh || turn || write || dequeue || readwait || waitbatch || context || calls || scratch || prefix || constants
   const currentOrArchived = manifest.includes('version=working') || (paired && manifest.includes('version=archived'))
   check(!optimized || (shared || paired) && currentOrArchived, 'optimized configuration')
   if (paired) check(optimized && !shared && rounds===(calls?5:4) && warm===2, 'paired comparison')
@@ -140,6 +141,7 @@ function report(files) {
   if (isolated && pooled) out.push('The 315K/s test uses pooled groups of 16 after a paced primer. At saturation each reply opens one slot.','')
   if (overlap) out.push('After the initial 24 slots, refill 16 while eight positions remain outstanding. The senders sleep until the last arrival in each refill is due, with 1 ns timer slack. Each request keeps its own deadline.','')
   if (scratch) out.push('Rill before reserves native events on the stack per wait. The candidate keeps one native buffer on the stack per event loop. At 315K/s each sender sleeps until its group of 16 is due, with 1 ns timer slack. Each reply frees one slot at saturation.','')
+  if (constants) out.push('Both Rill builds keep the ready prefix. The baseline sizes its stack buffers at runtime. The candidate reserves constant capacities and slices the tags to the configured poll limit.','')
   if (prefix) out.push('Rill before links all ready slots. The candidate keeps the front of an otherwise empty FIFO directly in the poll buffer. Only Scheduler.cs differs between the two servers.','')
   if (reserve) out.push('Each of four senders verifies a whole FIFO of 16 positions before sending again at 315K/s. Each sender sleeps until the last arrival in its group is due with 1 ns timer slack. Saturation refills one position at a time.','')
   if (calls) out.push('Rill uses normal P/Invoke binding. Direct links recv and send to libc. Bridge links two native wrappers that capture errno on failure. At 315K/s senders reserve groups of 16, sleep until due and verify the entire group before refilling. At saturation each reply frees one slot.','')

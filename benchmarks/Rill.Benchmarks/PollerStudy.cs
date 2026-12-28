@@ -6,6 +6,7 @@ using static System.Diagnostics.Stopwatch;
 // Measure scheduler wakes separately from socket readiness and idle scans.
 static partial class PollerStudy
 {
+    const int StudyCapacity = Options.MaxEventsPerPoll;
     const int Samples = 128;
     const int Warm = 16;
     static long Key(int i) => (1L << 32) | (uint)(i + 1);
@@ -81,8 +82,8 @@ static partial class PollerStudy
         using var pairs = new Pairs(size);
         using var poller = Poller.Create(EpollMode.Level);
         for (int i = 0; i < size; i++) poller.Arm(pairs.Servers[i], false, true, Key(i));
-        Span<long> events = stackalloc long[64];
-        Span<byte> scratch = stackalloc byte[poller.ScratchBytes(events.Length)];
+        Span<long> events = stackalloc long[StudyCapacity];
+        Span<byte> scratch = stackalloc byte[StudyCapacity * Poller.MaxEventBytes];
         long[] ticks = new long[Samples];
         const int ops = 32;
         for (int i = -Warm; i < Samples; i++)
@@ -128,8 +129,8 @@ static partial class PollerStudy
         int early = 0;
         try
         {
-            Span<long> events = stackalloc long[64];
-            Span<byte> scratch = stackalloc byte[poller.ScratchBytes(events.Length)];
+            Span<long> events = stackalloc long[StudyCapacity];
+            Span<byte> scratch = stackalloc byte[StudyCapacity * Poller.MaxEventBytes];
             Span<byte> data = stackalloc byte[1];
             for (int i = -Warm; i < Samples; i++)
             {
