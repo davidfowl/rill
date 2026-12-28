@@ -322,6 +322,21 @@ static class Tests
 
     static void TestArrivalBatch()
     {
+        // Includes a silent position (1024), lane wrap and a partial final
+        // group. Reordering must preserve every socket's two timestamps.
+        const int first = 1011, endExclusive = 1035;
+        for (int size = 1; size <= endExclusive - first; size++)
+        for (int head = first; head < endExclusive; head++)
+        {
+            int Wrap(int offset) => first + (head - first + offset) % (endExclusive - first);
+            for (int i = 0; i < size; i++)
+            {
+                var pair = ArrivalBatch.TailFirst(first, endExclusive, Wrap(size), size, i);
+                int expected = (size - 1 + i) % size;
+                Require(pair == (Wrap(expected), expected), "Tail-first verification lost its timestamp or socket");
+            }
+        }
+
         const int limit = 80012;
         var sent = new int[limit];
         long lastClaimed = -1;

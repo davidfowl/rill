@@ -13,17 +13,6 @@ using Microsoft.Win32.SafeHandles;
 internal sealed class SenderGaps : IDisposable
 {
     [StructLayout(LayoutKind.Sequential)]
-    unsafe struct Usage
-    {
-        public long UserSeconds, UserMicros, SystemSeconds, SystemMicros;
-        public fixed long Other[12];
-        public long Voluntary, Involuntary;
-    }
-
-    [DllImport("libc", SetLastError = true)]
-    static extern int getrusage(int who, out Usage usage);
-
-    [StructLayout(LayoutKind.Sequential)]
     struct Timespec
     {
         public long Seconds, Nanoseconds;
@@ -63,8 +52,7 @@ internal sealed class SenderGaps : IDisposable
         if (offset == 0 || !Utf8Parser.TryParse(data[offset..n], out long wait, out int used) ||
             offset + used >= n || data[offset + used] != ' ')
             throw new IOException("Expected Linux per-thread run queue time");
-        if (getrusage(1, out Usage u) != 0) // RUSAGE_THREAD
-            throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
+        var u = ThreadSwitches.Read();
         // getrusage can charge a whole accounting tick at once. Read the
         // thread clock for elapsed CPU and use rusage only for switches.
         if (clock_gettime(3, out Timespec time) != 0) // CLOCK_THREAD_CPUTIME_ID

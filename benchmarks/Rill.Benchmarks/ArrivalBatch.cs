@@ -5,6 +5,17 @@ using static System.Diagnostics.Stopwatch;
 // is due. Every update keeps its individual target and cost.
 internal static class ArrivalBatch
 {
+    // The direct client drains the entire group before refilling. Move
+    // just the last position to the front. The socket and both clocks
+    // travel together, including in a short final group or at lane wrap.
+    internal static (int Socket, int Slot) TailFirst(int start, int end, int next, int count, int index)
+    {
+        int slot = index == 0 ? count - 1 : index - 1;
+        int socket = next - count + slot;
+        if (socket < start) socket += end - start;
+        return (socket, slot);
+    }
+
     internal static int ActiveSlots(int start, int end, int offset, int window)
     {
         // Every 1024th socket is silent. The window spans at most one wrap.

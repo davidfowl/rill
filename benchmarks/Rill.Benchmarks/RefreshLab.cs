@@ -184,7 +184,8 @@ static class RefreshLab
         string ordering = details ? Environment.GetEnvironmentVariable("RILL_WS_ORDER") ?? "linear" : "linear";
         if (idleMs is not (0 or 3000) || ordering is not ("linear" or "shuffle" or "paired")) throw new ArgumentException();
         string completions = details ? Environment.GetEnvironmentVariable("RILL_WS_COMPLETIONS") ?? "fifo" : "fifo";
-        if (completions is not ("fifo" or "ready")) throw new ArgumentException(nameof(completions));
+        if (completions is not ("fifo" or "ready" or "tail")) throw new ArgumentException(nameof(completions));
+        bool tailFirst = completions == "tail";
         bool readyFirst = completions == "ready";
         if (readyFirst && !OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
         int probes = details ? int.Parse(Environment.GetEnvironmentVariable("RILL_WS_READ_PROBES") ?? "0") : 0;
@@ -225,6 +226,13 @@ static class RefreshLab
             throw new ArgumentException("The arrival timeline needs a paced run and a nanosecond clock");
 #endif
         string driver = details ? Environment.GetEnvironmentVariable("RILL_WS_DRIVER") ?? "direct" : "direct";
+        if (tailFirst && (driver != "direct" || refill != window || probes != 0 ||
+            (rate > 0 && pacing is not ("pooled-sleep" or "pooled-batch" or "pooled-due"))))
+            throw new ArgumentException("Tail-first verification requires full direct groups and no read retries");
+#if RILL_REPLY_WAITS
+        if (driver != "direct" || readyFirst || probes != 0 || eager || elastic || pacing == "split")
+            throw new ArgumentException("Reply switch counters require direct blocking verification");
+#endif
         if (driver != "direct" && (driver is not ("staged" or "send" or "duplex") ||
             !OperatingSystem.IsLinux() || !Environment.Is64BitProcess || shards || readyFirst || probes != 0 ||
             window > 32 || refill != window || masks != "buffer" ||
@@ -347,6 +355,9 @@ static class RefreshLab
                         var reply = elastic ? new byte[18] : null;
                         int received = 0;
                         SenderTrace trace = default;
+#if RILL_REPLY_WAITS
+                        ReplyWaits replyWaits = default;
+#endif
 #if RILL_ARRIVALS
                         var stages = new ArrivalStages();
 #endif
@@ -504,6 +515,9 @@ static class RefreshLab
 
                             bool Drain(int n, bool probe = false)
                             {
+#if RILL_REPLY_WAITS
+                                bool first = true;
+#endif
                                 for (int j = 0; j < n; j++)
                                 {
                                     int id, slot;
@@ -524,6 +538,12 @@ static class RefreshLab
                                         id = checked((int)events![head++]);
                                         slot = id - start;
                                         if (timestamps[slot] == 0) throw new IOException("Unsolicited WebSocket response");
+                                    }
+                                    else if (tailFirst)
+                                    {
+                                        // A full drain starts at slot zero. The final
+                                        // group may be short. Skip silent slots below.
+                                        (id, slot) = ArrivalBatch.TailFirst(start, end, offset, n, j);
                                     }
                                     else
                                     {
@@ -546,7 +566,15 @@ static class RefreshLab
                                         }
                                         else if (io != null) io.Verify(peers[id]);
                                         else if (received != 0) peers[id].VerifyHead(reply, ref received, false);
-                                        else if (probes == 0) peers[id].Verify();
+                                        else if (probes == 0)
+                                        {
+#if RILL_REPLY_WAITS
+                                            replyWaits.Verify(peers[id], first);
+                                            first = false;
+#else
+                                            peers[id].Verify();
+#endif
+                                        }
                                         else
                                         {
                                             int failed = peers[id].ProbeAndVerify(probes);
@@ -617,6 +645,9 @@ static class RefreshLab
                         }
                         trace.Prepare();
                         polls = misses = waits = 0;
+#if RILL_REPLY_WAITS
+                        replyWaits = default;
+#endif
                         workCpu = 0;
                         io?.Reset();
                         if (lanes) _ = SenderCpu.Now();
@@ -637,6 +668,9 @@ static class RefreshLab
                         {
                             io?.Report(lane, h.Count);
                             trace.Report(lane);
+#if RILL_REPLY_WAITS
+                            replyWaits.Report(lane, h.Count);
+#endif
 #if RILL_ARRIVALS
                             arrivals.Merge(stages);
 #endif
