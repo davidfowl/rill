@@ -39,6 +39,10 @@ public sealed record Options
     internal bool BatchRingReceives { get; init; }
     /// <summary>Use a Windows I/O completion port per worker for connected sockets.</summary>
     public bool UseIocp { get; init; }
+    /// <summary>Experimental Windows x64 registered I/O. Requires Balanced scheduling.</summary>
+    public bool UseRio { get; init; }
+    // Matched experiment. Avoid the usual synchronous write on IOCP.
+    internal bool PostOnlyIocp { get; init; }
     // Windows benchmark control. A zero-length receive signals that a
     // normal recv should run. It carries no data and cannot identify FIN.
     internal bool IocpZeroByteReads { get; init; }
@@ -83,8 +87,15 @@ public sealed record Options
             throw new ArgumentException("Receive batching requires Balanced io_uring.");
         if (options.IocpZeroByteReads && !options.UseIocp)
             throw new ArgumentException("Zero-byte notifications require IOCP.");
-        if (options.UseIoUring && options.UseIocp)
+        if (options.PostOnlyIocp && (!options.UseIocp || options.IocpZeroByteReads))
+            throw new ArgumentException("Post-only mode requires buffered IOCP.");
+        if (options.UseRio && options.Policy != Scheduling.Balanced)
+            throw new ArgumentException("RIO request queues require an exclusive worker.");
+        if (options.UseRio && (options.UseIoUring || options.UseIocp) || options.UseIoUring && options.UseIocp)
             throw new ArgumentException("Select only one completion backend.");
+        if (options.UseRio && (!OperatingSystem.IsWindows() ||
+            System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture != System.Runtime.InteropServices.Architecture.X64))
+            throw new PlatformNotSupportedException("RIO requires Windows x64.");
         if ((options.UseIoUring && !OperatingSystem.IsLinux()) || (options.UseIocp && !OperatingSystem.IsWindows()))
             throw new PlatformNotSupportedException("The requested completion backend is unavailable on this OS.");
         if (options.Workers is < 1 or > WorkerCeiling || options.MaxConnections < 1 ||
@@ -190,6 +201,8 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         }
     }
 
+    internal Poller WorkerPoller(int worker) => shards[worker].Poll;
+
     public Statistics Stats
     {
         get
@@ -218,7 +231,8 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         factory = createState;
         config = options ?? new();
         Options.Validate(config);
-        if (config.UseIoUring || config.UseIocp) completions = new(config.MaxConnections, config.IocpZeroByteReads);
+        if (config.UseIoUring || config.UseIocp || config.UseRio)
+            completions = new(config.MaxConnections, config.IocpZeroByteReads);
 #if RILL_POLL_PAIR
         string? trial = config.PollTrial ?? Environment.GetEnvironmentVariable("RILL_POLL_TRIAL");
         if (trial != null)
@@ -247,7 +261,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
 #else
         live = new Slots(config.MaxConnections);
 #endif
-        listener = Native.Listen(config.Port, config.ListenOnAllInterfaces, out int port);
+        listener = Native.Listen(config.Port, config.ListenOnAllInterfaces, out int port, config.UseRio);
         Port = port;
         try
         {
@@ -287,7 +301,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
     void RequestStop()
     {
         stopping = true;
-        if (!OperatingSystem.IsLinux() && !config.UseIocp) return;
+        if (!OperatingSystem.IsLinux() && !config.UseIocp && !config.UseRio) return;
         // Failure and Dispose can race. Join every thread that can signal
         // before closing any poller, including on partial startup.
         if (listenerPoll != null) Signal(listenerPoll);
@@ -380,7 +394,8 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         var context = new ConnectionContext(ref c, key, shards[c.Home].Timers, config.MaxResponseBytes);
         try { TProtocol.OnClose(ref context, ref entry.ProtocolState); }
         catch (Exception ex) { RecordFault(FaultSource.Close, ex, c.Tag(key)); }
-        Native.Close(c.Fd);
+        if (shards[c.Home].Completion is RioPoll rio) rio.Detach(key, c.Fd, stopping);
+        else Native.Close(c.Fd);
         c.Release();
         if ((Protocols || completions != null) && config.Policy == Scheduling.Steal) shards[c.Home].RemoveOwned(key);
         else live.Remove(key);

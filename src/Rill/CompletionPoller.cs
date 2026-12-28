@@ -100,7 +100,7 @@ internal sealed class CompletionPool(int capacity, bool zeroByteReads = false) :
 // One specific operation owns an inline range until its target packet.
 // A timer may run with a pending receive. An independent write can make
 // progress without canceling that receive or disturbing its sequence.
-internal abstract class CompletionPoller(CompletionPool pool) : Poller
+internal abstract class CompletionPoller(CompletionPool pool, bool postOnly = false) : Poller
 {
     const int Idle = 0, Posted = 1, Canceling = 2, Ready = 3;
     const uint WriteBit = 1u << 31;
@@ -207,13 +207,13 @@ internal abstract class CompletionPoller(CompletionPool pool) : Poller
     internal int Read(int id, nint fd, Span<byte> destination)
     {
         int n = Transfer(id, false, destination);
-        return n == Retry ? Native.Read(fd, destination) : n;
+        return n == Retry ? postOnly ? Waiting : Native.Read(fd, destination) : n;
     }
 
     internal int Write(int id, ref Connection c, int size)
     {
         int n = Transfer(id, true);
-        return n == Retry ? c.Pending.Send(c.Fd, size) : n;
+        return n == Retry ? postOnly ? Waiting : c.Pending.Send(c.Fd, size) : n;
     }
 
     // Cancel only on final close. A successful cancel request is never

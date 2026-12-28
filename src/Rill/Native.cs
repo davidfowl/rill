@@ -115,10 +115,11 @@ internal static class Native
         else if (armMac) Check(DarwinIoctl((int)fd, BsdFionbio, 0, 0, 0, 0, 0, 0, ref mode));
         else Check(ioctl((int)fd, Mac ? BsdFionbio : LinuxFionbio, ref mode));
     }
-    internal static nint Listen(int port, bool any, out int actual)
+    internal static nint Listen(int port, bool any, out int actual, bool registered = false)
     {
         var addr = new Address(port, any);
-        nint fd = Handle(socket(AddressFamilyInet, OperatingSystem.IsLinux() ? StreamSocket | LinuxFlags : StreamSocket, Tcp));
+        nint fd = registered ? RioQueue.Socket() :
+            Handle(socket(AddressFamilyInet, OperatingSystem.IsLinux() ? StreamSocket | LinuxFlags : StreamSocket, Tcp));
         if (fd == -1) throw new Win32Exception(Error);
         try
         {

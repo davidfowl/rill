@@ -41,7 +41,7 @@ internal sealed class IocpPoll : CompletionPoller
     nint port;
     int wakePosted;
 
-    internal IocpPoll(CompletionPool pool) : base(pool)
+    internal IocpPoll(CompletionPool pool, bool postOnly = false) : base(pool, postOnly)
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
             throw new PlatformNotSupportedException();

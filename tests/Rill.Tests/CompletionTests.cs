@@ -22,6 +22,17 @@ internal static class CompletionTests
         }
         catch (ArgumentException) { }
         bool windows = OperatingSystem.IsWindows();
+        if (windows && RuntimeInformation.ProcessArchitecture == Architecture.X64)
+        {
+            foreach (var backend in new[] { new Options { UseRio = true }, new Options { UseIocp = true, PostOnlyIocp = true } })
+            {
+                var options = backend with { Workers = 2, PollBatch = 1, ConnectionTimers = TimerIndex.HierarchicalWheel };
+                Reuse(options);
+                Backpressure(options);
+                Burst(options with { Workers = 1, PollBatch = 8 });
+                Console.WriteLine($"Post-only {(backend.UseRio ? "RIO" : "IOCP")} passed fragmentation, timers, reuse, backpressure and shutdown");
+            }
+        }
         if (!windows && !(OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("RILL_TEST_RING") == "1"))
             return;
 
