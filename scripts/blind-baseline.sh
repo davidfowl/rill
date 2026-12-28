@@ -24,8 +24,11 @@ case $(uname -sm) in
   "Linux aarch64") rid=linux-arm64 ;;
   *) exit 1 ;;
 esac
-cpus=$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:4])))')
-if [[ $* == --paired-built ]]; then cpus=${FOUR_CPUS:-$cpus}; fi
+if [[ $* == --paired-built && -n ${FOUR_CPUS:-} ]]; then
+  cpus=$FOUR_CPUS
+else
+  cpus=$(dotnet run --file scripts/Placement.cs -- cpus 4)
+fi
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]] || { echo 'Need four logical CPUs' >&2; exit 1; }
 IFS=, read -r a b c d <<< "$cpus"
 for name in "${!RILL_@}"; do unset "$name"; done
@@ -33,7 +36,7 @@ unset DOTNET_PROCESSOR_COUNT DOTNET_gcServer COMPlus_gcServer WIRE_TIMESTAMPS
 mkdir -p artifacts
 mkdir "$out" # refuse to mix results from two experiments
 stage=$(mktemp -d "$root/artifacts/blind-build.XXXXXXXX")
-sha256sum scripts/{blind-baseline.sh,blind-baseline-report.mjs,repeatability.mjs} > "$out/scripts.sha256"
+sha256sum scripts/{blind-baseline.sh,blind-baseline-report.mjs,repeatability.mjs,BlindOrder.cs,Placement.cs} > "$out/scripts.sha256"
 app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 peers=artifacts/peers
 if [[ $* == --paired-built ]]; then
@@ -66,14 +69,7 @@ sha256sum "$app" "${app%/*}/Rill.dll" "$peers"/{librill_wire.so,http.bin,redis.b
 
 # Commit to four AB and four BA assignments before timing. Salt prevents
 # enumeration of the 70 schedules. Neither child receives the assignment.
-key=$(python3 - <<'PY'
-import secrets
-first = list("AAAABBBB")
-secrets.SystemRandom().shuffle(first)
-print(secrets.token_hex(16))
-print("".join(first))
-PY
-)
+key=$(dotnet run --file "$root/scripts/BlindOrder.cs")
 commitment=$(printf '%s\n' "$key" | sha256sum | cut -d' ' -f1)
 {
   echo "source=$revision harness=$harness rid=$rid pairs=8"

@@ -14,7 +14,7 @@ esac
 baseline=7df80dabf65ad2e0a3a84b9e9b7fb16cf845e892
 revision=$(git rev-parse HEAD)
 app=benchmarks/Rill.Benchmarks
-cpu=$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')
+cpu=$(dotnet run --file scripts/Placement.cs -- cpus 1)
 stage=$(mktemp -d "$PWD/artifacts/refresh-build.XXXXXXXX")
 for version in before after; do
   dir=$stage/$version

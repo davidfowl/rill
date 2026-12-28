@@ -3,7 +3,7 @@
 # come from these two private executables.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cpu=${1:-$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')}
+cpu=${1:-$(dotnet run --file scripts/Placement.cs -- cpus 1)}
 [[ $cpu =~ ^[0-9]+$ ]]
 case $(uname -m) in
   x86_64) rid=linux-x64 ;;

@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 app=$root/benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
-cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:4])))')}
+cpus=${FOUR_CPUS:-$(dotnet run --file scripts/Placement.cs -- cpus 4)}
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]]
 [[ $(tr ',' '\n' <<< "$cpus" | sort -nu | wc -l) == 4 ]]
 cpu=${cpus%%,*}

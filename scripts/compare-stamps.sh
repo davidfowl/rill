@@ -26,7 +26,7 @@ if [[ ${1:-} == check ]]; then
   grep -q '^ARRIVAL,80012,' "$out/check.log"
   exit
 fi
-cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str,sorted(os.sched_getaffinity(0))[:4])))')}
+cpus=${FOUR_CPUS:-$(dotnet run --file scripts/Placement.cs -- cpus 4)}
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]]
 export RILL_WS_WORKER_CPUS=$cpus RILL_WS_SENDER_CPUS=$cpus RILL_SERVER_CPUS=$cpus
 case $(uname -m) in

@@ -2,9 +2,13 @@ name: Linux wakeup policies and FIFO timing
 
 on:
   workflow_dispatch:
-  push:
-    branches: [perf/wake-policy]
-    paths: [benchmarks/Rill.Benchmarks/ThreadPlacement.cs]
+    inputs:
+      study:
+        type: choice
+        description: Which Linux scheduling comparison to run
+        required: true
+        default: wake-policy
+        options: [wake-policy, worker-policy]
 
 permissions:
   contents: read
@@ -17,6 +21,8 @@ jobs:
         runner: [ubuntu-24.04-arm, ubuntu-latest]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 55
+    env:
+      STUDY: ${{ inputs.study }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,12 +46,27 @@ jobs:
             -o artifacts/peers/aot-speed
           export RILL_AOT_FINISH_BATCH=1 RILL_TIMERS=HierarchicalWheel
           node tests/matched.mjs --aot-speed
+          dotnet build benchmarks/Rill.Benchmarks -c Release -m:1 -p:DefineConstants=RILL_HANDOFFS \
+            -p:UseSharedCompilation=false --artifacts-path "$PWD/artifacts/handoff-build"
       - name: Change the policy of the four network workers alone
+        if: inputs.study == 'worker-policy'
         run: bash scripts/compare-wake-policy.sh --workers
+      - name: Calibrate, rotate Linux policies and trace schedule changes on one CPU
+        if: inputs.study == 'wake-policy'
+        run: |
+          if /usr/bin/perf version; then
+            export PROFILE_PERF=/usr/bin/perf
+          else
+            export PROFILE_PERF=$(find /usr/lib/linux-tools -name perf | sort -V | tail -1)
+          fi
+          test -x "$PROFILE_PERF"
+          bash scripts/compare-wake-policy.sh
+      - name: Check workload and scheduler accounting
+        run: node scripts/wake-policy-report.mjs "artifacts/$STUDY"
       - name: Preserve process and sender counters
         if: always()
         run: |
-          cd artifacts/worker-policy
+          cd "artifacts/$STUDY"
           for file in manifest.txt pressure.csv lanes.csv tcp.csv network.csv placement.csv \
             probe.csv handoff.csv \
             blind/{manifest.txt,pressure.csv,lanes.csv,key.txt,binaries.sha256,scripts.sha256}; do
@@ -58,10 +79,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: worker-policy-${{ matrix.runner }}
+          name: ${{ inputs.study }}-${{ matrix.runner }}
           path: |
-            artifacts/worker-policy/*.txt
-            artifacts/worker-policy/*.csv
-            artifacts/worker-policy/*.md
-            artifacts/worker-policy/blind/
+            artifacts/${{ inputs.study }}/*.txt
+            artifacts/${{ inputs.study }}/*.csv
+            artifacts/${{ inputs.study }}/*.md
+            artifacts/${{ inputs.study }}/blind/
           if-no-files-found: warn

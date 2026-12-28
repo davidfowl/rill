@@ -94,7 +94,7 @@ bash scripts/profile-tokio.sh
 node scripts/tokio-cpu-report.mjs artifacts/tokio-cpu
 bash scripts/profile-tokio.sh windows
 PROFILE_PERF=/usr/bin/perf bash scripts/profile-tokio.sh counters
-python3 scripts/tokio-codegen.py artifacts/tokio-cpu
+dotnet run --file scripts/Codegen.cs -- tokio artifacts/tokio-cpu
 bash scripts/trace-websockets.sh --all
 ```
 

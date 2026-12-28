@@ -156,7 +156,7 @@ for name in "${builds[@]}"; do
 done
 
 # Select explicitly allowed CPUs. Do not report a four-pair run with fewer.
-cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:4])))')}
+cpus=${FOUR_CPUS:-$(dotnet run --file scripts/Placement.cs -- cpus 4)}
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]] || { echo "Need four allowed logical CPUs" >&2; exit 1; }
 workers=4
 client=$cpus

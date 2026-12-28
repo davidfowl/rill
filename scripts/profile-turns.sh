@@ -23,7 +23,7 @@ dotnet publish benchmarks/peers/RillAot -c Release -r "$rid" -m:1 \
   -p:CppCompilerAndLinker=gcc -p:UseSharedCompilation=false -p:OptimizationPreference=Speed \
   -p:DefineConstants=RILL_REUSE_OUTPUT -p:StripSymbols=false \
   --artifacts-path "$stage/build" -o "$dir/aot-speed"
-cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:4])))')}
+cpus=${FOUR_CPUS:-$(dotnet run --file scripts/Placement.cs -- cpus 4)}
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]] || exit 1
 [[ $(tr ',' '\n' <<< "$cpus" | sort -u | wc -l) == 4 ]] || exit 1
 export RILL_GC=server RILL_GC_REPORT=1 RILL_AOT_FINISH_BATCH=1

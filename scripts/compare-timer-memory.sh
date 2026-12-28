@@ -12,7 +12,7 @@ wire=$PWD/artifacts/peers/librill_wire.so
 readelf -d "$wire" | grep 'NEEDED.*libnettle\.' >/dev/null
 rid=linux-x64
 if [[ $(uname -m) == aarch64 ]]; then rid=linux-arm64; fi
-cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:4])))')}
+cpus=${FOUR_CPUS:-$(dotnet run --file scripts/Placement.cs -- cpus 4)}
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ && $(tr , '\n' <<< "$cpus" | sort -nu | wc -l) == 4 ]]
 profiles=(stock explicit)
 for profile in "${profiles[@]}"; do

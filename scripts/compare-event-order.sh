@@ -20,7 +20,7 @@ out=$root/artifacts/$study
 if [[ -e $out ]]; then out=$(mktemp -d "$out.XXXXXXXX"); fi
 mkdir -p "$out"
 echo "Data in $out"
-cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str,sorted(os.sched_getaffinity(0))[:4])))')}
+cpus=${FOUR_CPUS:-$(dotnet run --file scripts/Placement.cs -- cpus 4)}
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]]
 IFS=, read -r a b c d <<< "$cpus"
 [[ $(printf '%d\n' "$a" "$b" "$c" "$d" | sort -nu | wc -l) == 4 ]]

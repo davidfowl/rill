@@ -18,7 +18,7 @@ mkdir -p "$out"
 echo "Results in $out"
 stage=$(mktemp -d "$PWD/artifacts/ws-cost-build.XXXXXXXX")
 echo "Server builds in $stage"
-cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:4])))')}
+cpus=${FOUR_CPUS:-$(dotnet run --file scripts/Placement.cs -- cpus 4)}
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]]
 IFS=, read -r a b c d <<< "$cpus"
 [[ $(printf '%d\n' "$a" "$b" "$c" "$d" | sort -u | wc -l) == 4 ]]
@@ -58,7 +58,7 @@ echo 'mode,profile,run,work,rounds,frequency,ticks,ns_message,allocated_B' | tee
 (
   export DOTNET_TieredCompilation=0 RILL_API=inline-timed RILL_IDLE_MS=3000 DOTNET_gcServer=1 DOTNET_PROCESSOR_COUNT=4
   for name in baseline candidate; do
-    python3 scripts/ws-assembly.py "$stage/$name/artifacts/peers/aot/RillAot" "$out/$name.aot.asm" | tee "$out/$name.calls"
+    dotnet run --file scripts/Codegen.cs -- websocket "$stage/$name/artifacts/peers/aot/RillAot" "$out/$name.aot.asm" | tee "$out/$name.calls"
     for kind in state echo; do
       args=()
       if [[ $kind == echo ]]; then args=(echo); fi

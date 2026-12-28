@@ -3,7 +3,7 @@
 # privately, then capture assembly in a separate process from the timing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cpu=${1:-$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')}
+cpu=${1:-$(dotnet run --file scripts/Placement.cs -- cpus 1)}
 [[ $cpu =~ ^[0-9]+$ ]]
 out=$PWD/artifacts/span-calls
 if [[ -e $out ]]; then out=$(mktemp -d "$out.XXXXXXXX"); fi

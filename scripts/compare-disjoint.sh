@@ -13,8 +13,9 @@ esac
 out=artifacts/split
 if [[ -e $out ]]; then out=$(mktemp -d artifacts/split.XXXXXXXX); fi
 mkdir -p "$out"
+dotnet build scripts/Placement.cs -c Release -o "$out/tools" -v:q
 echo "Data in $out"
-cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:4])))')}
+cpus=${FOUR_CPUS:-$(dotnet "$out/tools/Placement.dll" cpus 4)}
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]] || { echo "Need four allowed logical CPUs" >&2; exit 1; }
 IFS=, read -r a b c d <<< "$cpus"
 export DOTNET_PROCESSOR_COUNT=4 RILL_GC=server RILL_GC_REPORT=1 RILL_GROUP_SLOTS=0 RILL_AOT_FINISH_BATCH=1
@@ -71,32 +72,7 @@ for run in 1 2; do
       if [[ ! $child =~ ^[0-9]+$ ]]; then cat "$path.log" >&2; wait "$parent"; exit 1; fi
       # Check live masks on the actual event loop and sender threads. The
       # server starts inside the client mask before taskset replaces it.
-      python3 - "$parent" "$client" "$child" "$server" "$senders" "$workers" <<'PY'
-import os, sys
-def verify(pid, mask, prefix, count, variable):
-    pins = os.getenv(variable)
-    cpus = list(map(int, mask.split(',')))
-    wanted = set(cpus)
-    names = {prefix + str(i): i for i in range(count)}
-    if pins:
-        assert pins == mask and count == len(cpus)
-    assert os.sched_getaffinity(int(pid)) == wanted
-    directory = '/proc/' + pid + '/task/'
-    found = set()
-    for tid in os.listdir(directory):
-        try:
-            with open(directory + tid + '/comm') as f:
-                name = f.read().strip()
-            if name in names:
-                expected = {cpus[names[name]]} if pins else wanted
-                assert os.sched_getaffinity(int(tid)) == expected, name
-                found.add(name)
-        except FileNotFoundError:
-            pass
-    assert len(found) == count, found
-verify(sys.argv[1], sys.argv[2], 'Generator ', int(sys.argv[5]), 'RILL_WS_SENDER_CPUS')
-verify(sys.argv[3], sys.argv[4], 'Rill ', int(sys.argv[6]), 'RILL_WS_WORKER_CPUS')
-PY
+      dotnet "$out/tools/Placement.dll" disjoint "$parent" "$client" "$child" "$server" "$senders" "$workers"
       node scripts/kernel-sample.mjs "$parent" "$child" "$path" 2
       if ! wait "$parent"; then cat "$path.log" >&2; exit 1; fi
       grep -q '^RillAot GC=server processors=4' "$path.log"

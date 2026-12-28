@@ -27,7 +27,7 @@ Use Node 24 to regenerate the historical report. Add `--require-repeatable` for 
 node scripts/repeatability.mjs benchmarks/results/net11/arm64
 ```
 
-Run the control from a fresh checkout with the source history, four available logical CPUs on Linux x64 or Arm64, .NET 11, Node 24, Python 3, GCC, pkg-config and Nettle development headers.
+Run the control from a fresh checkout with the source history, four available logical CPUs on Linux x64 or Arm64, .NET 11, Node 24, GCC, pkg-config and Nettle development headers.
 
 ```sh
 bash scripts/blind-baseline.sh

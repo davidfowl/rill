@@ -65,7 +65,7 @@ All three retain the runtime's GC transitions around blocking-capable OS calls, 
 
 ## Reproduce
 
-Use Linux x64 or Arm64 with at least four allowed logical CPUs, the .NET 11 SDK and Native AOT prerequisites, Node.js 24, Python 3, Rust with Cargo, Git, GCC with C++20, GNU binutils, patch, pkg-config and the Boost, fmt and Nettle development headers. Start from a clean checkout. The staged builds extract the runtime from HEAD. Alternatively, run the [manual workflow](../.github/workflows/socket-calls.yml).
+Use Linux x64 or Arm64 with at least four allowed logical CPUs, the .NET 11 SDK and Native AOT prerequisites, Node.js 24, Rust with Cargo, Git, GCC with C++20, GNU binutils, patch, pkg-config and the Boost, fmt and Nettle development headers. Start from a clean checkout. The staged builds extract the runtime from HEAD. Alternatively, run the [manual workflow](../.github/workflows/socket-calls.yml).
 
 ```sh
 MATCH_HANDSHAKE=nettle bash scripts/build-matched.sh

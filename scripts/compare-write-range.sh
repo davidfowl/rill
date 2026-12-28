@@ -12,7 +12,7 @@ case $(uname -m) in
   *) exit 1 ;;
 esac
 app=benchmarks/Rill.Benchmarks
-cpu=$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')
+cpu=$(dotnet run --file scripts/Placement.cs -- cpus 1)
 stage=$(mktemp -d "$PWD/artifacts/write-build.XXXXXXXX")
 revision=$(git rev-parse HEAD)
 git archive "$revision" Directory.Build.props global.json src samples \

@@ -24,7 +24,7 @@ fi
 export DOTNET_gcServer=1 RILL_GC=server RILL_GC_REPORT=1
 unset DOTNET_TieredCompilation DOTNET_PROCESSOR_COUNT RILL_ALLOCATION_PROBES RILL_WS_ISOLATED_CPU
 unset RILL_WS_DRIVER RILL_WS_WORKER_CPUS RILL_WS_READ_PROBES RILL_WS_LANES RILL_NET_CPUS
-cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:4])))')}
+cpus=${FOUR_CPUS:-$(dotnet run --file scripts/Placement.cs -- cpus 4)}
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]]
 IFS=, read -r a b c d <<< "$cpus"
 [[ $(printf '%d\n' "$a" "$b" "$c" "$d" | sort -u | wc -l) == 4 ]]

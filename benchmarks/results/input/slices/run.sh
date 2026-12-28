@@ -5,6 +5,7 @@ set -euo pipefail
 host=$(realpath "$1")
 out=$(realpath -m "$2")
 mkdir "$out"
+dotnet build scripts/Placement.cs -c Release -o "$out/tools" -v:q
 driver=benchmarks/Rill.Benchmarks/bin/Release/net11.0
 app=$PWD/$driver/Rill.Benchmarks.dll
 for name in "${!RILL_@}"; do unset "$name"; done
@@ -36,31 +37,7 @@ for pair in 1 2 3 4; do
     client=$!
     # Snapshot this launch's threads before measurement. Require a verified
     # policy and affinity on each worker and sender, including inherited slices.
-    if ! python3 - "$client" "$log" "$run" "$ns" >> "$out/threads.csv" <<'PY'
-import pathlib,re,subprocess,sys,time
-client=pathlib.Path('/proc',sys.argv[1],'task')
-log=pathlib.Path(sys.argv[2])
-for attempt in range(200):
-    if log.is_file() and log.read_text().count('SLACK,')==4: break
-    time.sleep(0.025)
-else: raise RuntimeError('warm-up did not start')
-server,=subprocess.check_output(['pgrep','-P',sys.argv[1],'-x','RillAot'],text=True).splitlines()
-for root,name in [(client,'Generator'),(pathlib.Path('/proc',server,'task'),'Rill')]:
-    seen=set()
-    for task in root.iterdir():
-        thread=(task/'comm').read_text().strip()
-        if not re.fullmatch(name+' [0-3]',thread): continue
-        sched=(task/'sched').read_text()
-        cpu=re.search(r'Cpus_allowed_list:\s+(\S+)',(task/'status').read_text())[1]
-        policy=re.search(r'^policy\s+:\s+(\d+)',sched,re.M)[1]
-        duration=re.search(r'^se\.slice\s+:\s+(\d+)',sched,re.M)[1]
-        if cpu!=thread[-1] or policy!='3' or sys.argv[4] not in ['0',duration]:
-            raise RuntimeError((thread,cpu,policy,duration))
-        print(sys.argv[3],thread,cpu,policy,duration,sep=',')
-        seen.add(cpu)
-    if seen!=set('0123'): raise RuntimeError((name,seen))
-if 'MEASURE ' in log.read_text(): raise RuntimeError('observation overlapped measurement')
-PY
+    if ! dotnet "$out/tools/Placement.dll" slices "$client" "$log" "$run" "$ns" >> "$out/threads.csv"
     then
       wait "$client"
       exit 1

@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 plain=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 timed=artifacts/timeline/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
 layout=${1:-rates}
-cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str,sorted(os.sched_getaffinity(0))[:4])))')}
+cpus=${FOUR_CPUS:-$(dotnet run --file scripts/Placement.cs -- cpus 4)}
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]]
 IFS=, read -r a b c d <<< "$cpus"
 [[ $(printf '%d\n' "$a" "$b" "$c" "$d" | sort -u | wc -l) == 4 ]]

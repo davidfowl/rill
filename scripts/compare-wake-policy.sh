@@ -10,13 +10,14 @@ case ${1:-} in
 esac
 out=$PWD/artifacts/$study
 mkdir "$out"
+dotnet build scripts/Placement.cs -c Release -o "$out/tools" -v:q
 app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 for name in "${!RILL_@}"; do unset "$name"; done
 unset DOTNET_PROCESSOR_COUNT DOTNET_gcServer COMPlus_gcServer WIRE_TIMESTAMPS DOTNET_TieredCompilation COMPlus_TieredCompilation
 export RILL_GC=server RILL_GC_REPORT=1 RILL_AOT_FINISH_BATCH=1 RILL_GROUP_SLOTS=0
 export RILL_WS_IDLE_MS=3000 RILL_WS_PACED_WARMUP=1 RILL_WS_TCPINFO=1 RILL_WS_LANES=1
 export RILL_WS_ORDER=paired RILL_WS_COMPLETIONS=fifo
-cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str,sorted(os.sched_getaffinity(0))[:4])))')}
+cpus=${FOUR_CPUS:-$(dotnet "$out/tools/Placement.dll" cpus 4)}
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]]
 IFS=, read -r a b c d <<< "$cpus"
 [[ $(printf '%d\n' "$a" "$b" "$c" "$d" | sort -nu | wc -l) == 4 ]]
@@ -36,7 +37,7 @@ export RILL_WS_TIMER_SLACK_NS=1
   g++ -dumpfullversion
   pkg-config --modversion nettle
   sha256sum "$app" "${app%/*}/Rill.dll" artifacts/peers/{librill_wire.so,http.bin,redis.bin,aot-speed/RillAot,cpp-matched,rust/release/tokio-matched} \
-    scripts/{compare-wake-policy.sh,wake-placement.py,trace-handoffs.sh,wake-trace.py} \
+    scripts/{compare-wake-policy.sh,Placement.cs,trace-handoffs.sh,WakeTrace.cs} \
     benchmarks/Rill.Benchmarks/{RefreshLab,RuntimePeer,ThreadPlacement,HandoffTrace}.cs
 } > "$out/manifest.txt"
 export RILL_SERVER_CPUS=$cpus RILL_WS_WORKER_CPUS=$cpus RILL_WS_SENDER_CPUS=$cpus RILL_NET_CPUS=$cpus
@@ -72,7 +73,7 @@ trial() {
   chrt "--$client" 0 taskset -c "$cpus" dotnet "$app" "${args[@]}" > "$log.row" 2> "$log.log" &
   local pid=$! sampled=0
   sleep 1
-  python3 scripts/wake-placement.py "$pid" "$cpus" "$profile" "$mode" > "$log.tasks" || sampled=$?
+  dotnet "$out/tools/Placement.dll" check "$pid" "$cpus" "$profile" "$mode" > "$log.tasks" || sampled=$?
   if ! wait "$pid" || (( sampled )); then cat "$log.log" >&2; exit 1; fi
   awk -v id="$id" '{print id "," $4 "," $5 "," $6 "," $7 "," $8}' "$log.tasks" >> "$out/placement.csv"
   if [[ $engine == match-aot-speed-wheel ]]; then

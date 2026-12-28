@@ -17,7 +17,7 @@ dotnet publish benchmarks/peers/RillAot -c Release -r linux-x64 -m:1 \
   -p:DefineConstants=RILL_SLOT_STUDY%3BRILL_REUSE_OUTPUT%3BRILL_HTTP_LAYOUT \
   --artifacts-path "$stage/temp" -o "$dir/aot-speed"
 ln -s "$PWD"/artifacts/peers/{librill_wire.so,http.bin,redis.bin} "$dir/"
-export RILL_NET_CPUS=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:4])))')}
+export RILL_NET_CPUS=${FOUR_CPUS:-$(dotnet run --file scripts/Placement.cs -- cpus 4)}
 export RILL_GC=server RILL_GC_REPORT=1 RILL_GROUP_SLOTS=0 RILL_AOT_FINISH_BATCH=1
 export RILL_SERVER_CPUS=$RILL_NET_CPUS
 unset RILL_WS_WORKER_CPUS RILL_WS_REPLICA_CPUS RILL_WS_SENDER_CPUS RILL_HTTP_OFFSET

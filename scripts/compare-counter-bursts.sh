@@ -14,7 +14,7 @@ esac
 mkdir -p artifacts
 out=$(mktemp -d "$root/artifacts/counter-burst.XXXXXXXX")
 echo "$out"
-cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str,sorted(os.sched_getaffinity(0))[:4])))')}
+cpus=${FOUR_CPUS:-$(dotnet run --file scripts/Placement.cs -- cpus 4)}
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]]
 IFS=, read -r a b c d <<< "$cpus"
 [[ $(printf '%s\n' "$a" "$b" "$c" "$d" | sort -u | wc -l) == 4 ]]

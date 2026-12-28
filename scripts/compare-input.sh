@@ -26,25 +26,7 @@ echo 'runtime,profile,run,mode,turns,ns,allocated_B,checksum' > "$out/input.csv"
 for name in baseline candidate; do
   for binary in "$stage/$name/artifacts/peers/aot-speed/RillAot" "$stage/input-$name/aot/Rill"; do
     echo "$name ${binary##*/}"
-    python3 - "$binary" <<'PY'
-import re,subprocess,sys
-binary=sys.argv[1]
-symbols=subprocess.check_output(['nm','-S',binary+'.dbg'],text=True)
-functions={}
-for address,size,symbol in re.findall(r'^([a-f0-9]+) ([a-f0-9]+) [tT] (\S+)$',symbols,re.M):
-    functions[int(address,16)]=(symbol,int(size,16))
-for start,(name,size) in functions.items():
-    if not name.endswith(('RillAot_MatchedState>__Service','_InputReplay__Visit')): continue
-    print(name,size,'bytes')
-    asm=subprocess.check_output(['objdump','-d','--no-show-raw-insn','--start-address='+str(start),
-        '--stop-address='+str(start+size),binary],text=True)
-    for offset,target in re.findall(r'^\s*([a-f0-9]+):\s+(?:callq?|bl)\s+([a-f0-9]+)\b',asm,re.M):
-        method,extent=functions.get(int(target,16),('',0))
-        if method.startswith('Rill_Rill_Connection__'):
-            print('+%d %s %d bytes'%(int(offset,16)-start,method,extent))
-    break
-else: raise RuntimeError('missing caller')
-PY
+    dotnet run --file scripts/Codegen.cs -- input "$binary"
   done
 done > "$out/input-code.txt"
 for runtime in jit aot; do

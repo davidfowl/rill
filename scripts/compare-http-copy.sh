@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 root=$PWD
 app=$root/benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 stage=$root/artifacts/http-copy-host
-cpus=${FOUR_CPUS:-$(python3 -c 'import os;print(",".join(map(str, sorted(os.sched_getaffinity(0))[:4])))')}
+cpus=${FOUR_CPUS:-$(dotnet run --file scripts/Placement.cs -- cpus 4)}
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ && $(getconf PAGESIZE) == 4096 ]]
 [[ $(tr ',' '\n' <<< "$cpus" | sort -nu | wc -l) == 4 ]]
 out=$root/artifacts/http-copy

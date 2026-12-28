@@ -17,7 +17,7 @@ dotnet publish benchmarks/peers/RillAot -c Release -r "$rid" -m:1 \
   -p:DefineConstants=RILL_SLOT_STUDY%3BRILL_REUSE_OUTPUT \
   --artifacts-path "$stage/build" -o "$stage/aot-speed"
 export RILL_GC=server RILL_GC_REPORT=1 RILL_AOT_FINISH_BATCH=1 RILL_GROUP_SLOTS=0
-export RILL_SERVER_CPUS=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:4])))')}
+export RILL_SERVER_CPUS=${FOUR_CPUS:-$(dotnet run --file scripts/Placement.cs -- cpus 4)}
 [[ $RILL_SERVER_CPUS =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]] || { echo "Need four logical CPUs" >&2; exit 1; }
 unset RILL_WS_WORKER_CPUS RILL_NET_CPUS RILL_WS_REPLICA_CPUS RILL_WS_SENDER_CPUS
 providers=(openssl nettle)

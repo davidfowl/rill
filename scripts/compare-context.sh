@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Use the exact two source trees from the matched TCP comparison.
 set -euo pipefail
+inspector=$PWD/scripts/Codegen.cs
 stage=$1 out=$2 rid=$3 cpu=$4
 for name in baseline candidate; do
   src=$stage/$name
@@ -17,26 +18,7 @@ done
     {aot-baseline,aot-candidate}/Rill.Benchmarks
   # The benchmark server and the callback probe use different parsers.
   # List static direct calls in the actual matched server on each architecture.
-  python3 - <<'PY'
-import re,subprocess
-for name in ['baseline','candidate']:
-    exe=name+'/artifacts/peers/aot-speed/RillAot'
-    symbols=subprocess.check_output(['nm','-S',exe+'.dbg'],text=True)
-    functions={}
-    for line in symbols.splitlines():
-        m=re.fullmatch(r'([0-9a-f]+) ([0-9a-f]+) [tT] (.*)',line)
-        if m:
-            functions[int(m[1],16)]=(m[3],int(m[2],16))
-    for start,(method,size) in functions.items():
-        if method!='RillAot_MatchedProtocol__OnRead': continue
-        print(name,method,size,'bytes')
-        asm=subprocess.check_output(['objdump','-d','--no-show-raw-insn','--start-address='+str(start),
-            '--stop-address='+str(start+size),exe],text=True)
-        for offset,op,target in re.findall(r'^\s*([a-f0-9]+):\s+(callq?|bl)\s+([0-9a-f]+)\b',asm,re.M):
-            print('+%d %s %s'%(int(offset,16)-start,op,functions.get(int(target,16),(target,))[0]))
-        break
-    else: print(name,'OnRead unavailable as a separate symbol')
-PY
+  dotnet run --file "$inspector" -- context "$stage"
 ) | tee "$out/calls.txt"
 
 export DOTNET_TieredCompilation=0 RILL_API=inline-timed RILL_IDLE_MS=3000 DOTNET_gcServer=1

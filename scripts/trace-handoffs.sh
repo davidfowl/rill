@@ -7,6 +7,7 @@ out=${1:?output directory}
 cpus=${2:?CPU list}
 app=artifacts/handoff-build/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
 test -f "$app"
+dotnet build scripts/WakeTrace.cs -c Release -o "$out/tools" -v:q
 sha256sum "$app" >> "$out/manifest.txt"
 unset RILL_WS_CLIENT_WORK_NS
 profiler=()
@@ -18,7 +19,7 @@ if [[ -n ${PROFILE_PERF:-} ]]; then
   profiler+=("$PROFILE_PERF")
   "${profiler[@]}" version >> "$out/manifest.txt"
 fi
-python3 scripts/wake-trace.py header > "$out/handoff.csv"
+dotnet "$out/tools/WakeTrace.dll" header > "$out/handoff.csv"
 echo "profile,$(dotnet "$app" pressure header)" > "$out/probe.csv"
 for profile in batch-batch other-batch other-other batch-other; do
   echo "Diagnostic $profile"
@@ -28,7 +29,7 @@ for profile in batch-batch other-batch other-other batch-other; do
     4096 4 2 1 4 4 16 16 buffer 315000 pooled-sleep > "$log.row" 2> "$log.log" &
   parent=$!
   sleep 1
-  python3 scripts/wake-placement.py "$parent" "$cpus" "$profile" high > "$log.tasks"
+  dotnet "$out/tools/Placement.dll" check "$parent" "$cpus" "$profile" high > "$log.tasks"
   read -r child worker sender _ < "$log.tasks"
   for _ in {1..250}; do
     if grep -q "^MEASURE $child " "$log.log"; then break; fi
@@ -61,7 +62,7 @@ for profile in batch-batch other-batch other-other batch-other; do
   grep -qx 'RillAot GC=server processors=4' "$log.log"
   grep -qx 'RillAot finish=True timers=HierarchicalWheel' "$log.log"
   echo "trace $profile $status" >> "$out/manifest.txt"
-  python3 scripts/wake-trace.py "$profile" "$log.log" "$sender" "$worker" "${trace[@]}" | tee -a "$out/handoff.csv"
+  dotnet "$out/tools/WakeTrace.dll" "$profile" "$log.log" "$sender" "$worker" "${trace[@]}" | tee -a "$out/handoff.csv"
   sed "s/^/$profile,/" "$log.row" >> "$out/probe.csv"
 done
 sha256sum --check --status "$out/blind/binaries.sha256"

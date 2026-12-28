@@ -7,7 +7,7 @@ import {join} from 'node:path'
 export const lines = (dir,file) => readFileSync(join(dir,file),'utf8').trim().split(/\r?\n/)
 const tags = new Set(['profile','index','mode','engine','runtime','masks','ordering','completions','pacing',
   'side','layout','work','policy','process','domain','category','symbol'])
-export function read(dir,file) {
+export function read(dir,file,textFields=[]) {
   const [header,...data]=lines(dir,file+'.csv')
   const names=header.split(',')
   assert.equal(new Set(names).size,names.length)
@@ -17,7 +17,7 @@ export function read(dir,file) {
     const row={}
     for (const [j,k] of names.entries()) {
       const value=fields[j]
-      if (tags.has(k)) row[k]=value
+      if (tags.has(k) || textFields.includes(k)) row[k]=value
       else if (value!=='') {
         assert.ok(Number.isFinite(+value) && +value>=0,file+' '+k+' row '+(i+1))
         row[k]=+value

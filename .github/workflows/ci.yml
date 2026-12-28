@@ -92,6 +92,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Check C# file-based benchmark tools
+        run: |
+          dotnet build scripts/Codegen.cs -c Release
+          dotnet run --file scripts/WakeTrace.cs -- check
+          cpu=$(awk '/^Cpus_allowed_list:/ {split($2, a, /[,-]/); print a[1]}' /proc/self/status)
+          test "$(taskset -c "$cpu" dotnet run --file scripts/Placement.cs -- cpus 4)" = "$cpu"
+          key=$(dotnet run --file scripts/BlindOrder.cs)
+          grep -qxE '[0-9a-f]{32}' <<< "$(head -1 <<< "$key")"
+          test "$(tail -1 <<< "$key" | fold -w1 | sort | tr -d '\n')" = AAAABBBB
       - name: Validate archived receive and CPU placement records
         run: |
           dir=benchmarks/results/receive
@@ -143,6 +152,8 @@ jobs:
           bash -n scripts/inspect-worker.sh
           bash -n scripts/compare-ring-submit.sh
           bash -n scripts/profile-prefix.sh
+          bash -n scripts/compare-wake-policy.sh
+          bash -n scripts/trace-handoffs.sh
           bash -n scripts/compare-slices.sh
           node scripts/slices-report.mjs benchmarks/results/slices
           bash -n scripts/compare-reply-stamps.sh

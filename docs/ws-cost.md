@@ -133,7 +133,7 @@ Code size is a tradeoff. The local NativeAOT `Update` went from 278 to 181 bytes
 
 ## How to reproduce it
 
-On Linux use a full clone, .NET 11 with NativeAOT prerequisites, binutils, Python 3, Node 24, four CPUs and a file descriptor limit of at least 8,400. Use the [manual workflow](../.github/workflows/ws-cost.yml) on both architectures or run locally.
+On Linux use a full clone, .NET 11 with NativeAOT prerequisites, binutils, Node 24, four CPUs and a file descriptor limit of at least 8,400. Use the [manual workflow](../.github/workflows/ws-cost.yml) on both architectures or run locally.
 
 ```sh
 # Run the archived candidate with all counter, callback, echo and churn trials

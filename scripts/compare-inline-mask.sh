@@ -36,7 +36,7 @@ for name in baseline candidate; do
     RILL_API=inline-timed RILL_IDLE_MS=3000 DOTNET_JitDisasm='Rill.Samples.WebSocketFrame:Decode' \
     DOTNET_JitStdOutFile="$dir/jit.txt" dotnet "$dir/jit/Rill.Benchmarks.dll" echo > "$dir/echo.csv"
   sed -e 's/[[:space:]]*$//' -e '/^$/d' "$dir/jit.txt" > "$out/$name.jit.asm"
-  python3 scripts/ws-assembly.py "$dir/aot/RillAot" "$dir/native.txt" > "$dir/symbols.txt"
+  dotnet run --file scripts/Codegen.cs -- websocket "$dir/aot/RillAot" "$dir/native.txt" > "$dir/symbols.txt"
   awk '/^RillAot_/ {keep=/WebSocketFrame__Decode /} keep && NF {sub(/[[:space:]]+$/,"");print}' \
     "$dir/native.txt" | sed "s|$dir/aot/RillAot|RillAot|" > "$out/$name.aot.asm"
   grep '^; Total bytes' "$out/$name.jit.asm"

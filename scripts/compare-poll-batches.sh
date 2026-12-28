@@ -4,7 +4,7 @@
 set -euo pipefail
 if [[ $1 == jit ]]; then
   cd "$(dirname "$0")/.."
-  cpu=${2:-$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')}
+  cpu=${2:-$(dotnet run --file scripts/Placement.cs -- cpus 1)}
   [[ $cpu =~ ^[0-9]+$ ]]
   mkdir -p artifacts
   out=$(mktemp -d "$PWD/artifacts/poll-jit.XXXXXXXX")

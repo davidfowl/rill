@@ -35,7 +35,8 @@ export function reportControl(dir) {
   }
   const binary = identities('binaries.sha256',[driver+'Rill.Benchmarks.dll',driver+'Rill.dll',
     peers+'librill_wire.so',peers+'http.bin',peers+'redis.bin',peers+'aot-speed/RillAot'])
-  identities('scripts.sha256',['scripts/blind-baseline.sh','scripts/blind-baseline-report.mjs','scripts/repeatability.mjs'])
+  const helpers=lines(dir,'scripts.sha256').length===3?[]:['scripts/BlindOrder.cs','scripts/Placement.cs']
+  identities('scripts.sha256',['scripts/blind-baseline.sh','scripts/blind-baseline-report.mjs','scripts/repeatability.mjs',...helpers])
   const trials = read(dir,'pressure')
   assert.equal(trials.length,16)
   for (const [i,t] of trials.entries()) {

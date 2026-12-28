@@ -5,6 +5,19 @@ import {read,lines,table,median,sum,near} from './trial-tables.mjs'
 import {checkPaired,rill,target,kernel,rate} from './reply-checks.mjs'
 import {reportControl} from './blind-baseline-report.mjs'
 
+export function checkNetwork(network) {
+  for(const t of network) {
+    const http=t.work==='http', ops=t.operations
+    assert.ok(t.workers===4 && t.clients===(http?8:24) && t.warm_s===2 && t.seconds>=4 && t.layout==='paired')
+    assert.ok(t.slowest_client_ops>0 && t.slowest_client_ops*t.clients<=ops && t.fastest_client_ops*t.clients>=ops &&
+      ops%(http?1:16)===0 && t.rss_end_MiB>0 && t.p99_us>0 && t.p99_us<=t.p999_us && t.cpu_s>0 && t.client_cpu_s>0)
+    near(t.ops_s,ops/t.seconds)
+    near(t.body_gbps,t.ops_s*(http?1048576:64)*8e-9)
+    near(t.cpu_us_op,t.cpu_s*1e6/ops)
+    near(t.client_us_op,t.client_cpu_s*1e6/ops)
+  }
+}
+
 export function compareLinux(dir,study) {
   assert.ok(['ring-submit','edge-prefix'].includes(study))
   const blind=join(dir,'blind'), edge=study==='edge-prefix'
@@ -48,16 +61,7 @@ export function compareLinux(dir,study) {
   for(const [i,t] of trials.entries()) {
     checkPaired(t,lanes.filter(l=>key(l)===ws[i]),tcp[i])
   }
-  for(const t of network) {
-    const http=t.work==='http', ops=t.operations
-    assert.ok(t.workers===4 && t.clients===(http?8:24) && t.warm_s===2 && t.seconds>=4 && t.layout==='paired')
-    assert.ok(t.slowest_client_ops>0 && t.slowest_client_ops*t.clients<=ops && t.fastest_client_ops*t.clients>=ops &&
-      ops%(http?1:16)===0 && t.rss_end_MiB>0 && t.p99_us>0 && t.p99_us<=t.p999_us && t.cpu_s>0 && t.client_cpu_s>0)
-    near(t.ops_s,ops/t.seconds)
-    near(t.body_gbps,t.ops_s*(http?1048576:64)*8e-9)
-    near(t.cpu_us_op,t.cpu_s*1e6/ops)
-    near(t.client_us_op,t.client_cpu_s*1e6/ops)
-  }
+  checkNetwork(network)
   for(const t of idle) assert.ok(t.workers===4 && t.idle_ms===300000 && t.rss_KiB>=t.pss_KiB && t.pss_KiB>=t.private_KiB && t.private_KiB>0)
   const out=[edge?'# Private epoll and short TCP reads':'# How often does a worker enter the ring?','',
     'Source `'+sha+'`. The [blind '+(edge?'level':'immediate')+' control](blind/summary.md) met all variation limits in '+baseline.pairs+
