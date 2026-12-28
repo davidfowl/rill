@@ -38,7 +38,7 @@ The clients verify every reply in all modes. The two traces ran on different hos
 
 **Registering buffers triggered a full collection.** The startup gen 2 collections had reason 4, the large and pinned object allocation budget. They paused 1.0 to 1.6 ms on a nearly empty heap and pinned 264 and 400 objects. Under induced collections and churn, RIO ran four more of them per mode. A pool that grows during traffic would do the same, and a full blocking collection in a server with a large heap costs far more than it did here.
 
-**Three small buffers never left gen 0.** The 56-byte arrays are each worker's notification OVERLAPPED and the 120-byte array is the acceptor's AcceptEx buffer. They were ordinary arrays pinned by a handle. A pinned young object is not promoted with its neighbours, so these three were reported pinned in every young collection for the life of the server.
+**Three small buffers never left gen 0.** The 56-byte arrays are each worker's notification OVERLAPPED and the 120-byte array is the acceptor's AcceptEx buffer. They were ordinary arrays pinned by a handle. The collector can leave a pinned young object in gen 0 instead of promoting it. These three were reported pinned in every collection of every generation for the whole run.
 
 **Each registered page cost twice its size.** An array needs padding to guarantee one aligned page inside it, so a 4,096-byte registration committed 8,191 bytes. The POH held 2,153,608 bytes for 1,064,960 registered on Redis, and 3,311,352 for 1,572,864 on WebSocket. Every gen 2 collection also visited a pinned handle per page, 258 to 381 of them here, growing with the number of sockets.
 

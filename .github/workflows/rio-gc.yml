@@ -1,4 +1,4 @@
-name: Windows RIO garbage collection
+name: Garbage collection by I/O backend
 on:
   workflow_dispatch:
   push:
@@ -6,6 +6,7 @@ on:
     paths:
       - 'benchmarks/Rill.Benchmarks/GcStudy.cs'
       - 'src/Rill/Rio*.cs'
+      - 'src/Rill/Poller.cs'
       - '.github/workflows/rio-gc.yml'
       - 'scripts/RioGcReport.cs'
 permissions:
@@ -83,6 +84,74 @@ jobs:
         if: always()
         with:
           name: rio-gc
+          path: |
+            records/
+            traces/
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      DOTNET_TieredCompilation: 0
+      APP: benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+      RILL_API: inline-timed
+      RILL_TIMERS: HierarchicalWheel
+      RILL_GC: server
+      RILL_GC_REPORT: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: Build the driver and the core
+        run: |
+          dotnet build benchmarks/Rill.Benchmarks -c Release
+          mkdir records traces
+          {
+            echo "source=$GITHUB_SHA server_gc=1 tiered=0 epoll=Level"
+            LC_ALL=C lscpu | grep -E '^(Architecture|Model name):'
+            uname -srmo
+            echo "cpus=$(nproc)"
+            dotnet --version
+            sha256sum "$APP" "$(dirname "$APP")/Rill.dll"
+          } > records/manifest.txt
+      - name: Record collections with no pressure, induced collections and allocation churn
+        run: |
+          for round in 1 2; do
+            engines='epoll ring'
+            if [[ $round == 2 ]]; then engines='ring epoll'; fi
+            for mode in quiet induced churn; do
+              for engine in $engines; do
+                trace=
+                if [[ $round == 1 ]]; then trace=traces/$mode-$engine; fi
+                name=records/gc-$round-$mode-$engine
+                if ! RILL_RING=$([[ $engine == ring ]] && echo 1 || echo 0) RILL_GC_STUDY=$mode RILL_GC_TRACE=$trace \
+                    dotnet "$APP" bench 1 3 4 2 all Balanced > "$name.csv" 2> "$name.log"; then
+                  cat "$name.log"
+                  exit 1
+                fi
+              done
+            done
+          done
+      - name: Preserve measurements
+        if: always()
+        run: |
+          for file in records/*; do
+            echo "BEGIN $(basename "$file")"
+            cat "$file"
+            echo "END $(basename "$file")"
+          done
+          ls -l traces
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gc-${{ matrix.runner }}
           path: |
             records/
             traces/
