@@ -42,6 +42,7 @@ static class Tests
 
     public static void Run()
     {
+        TestOptionBounds();
         // Check the built library and native load generator. The optional
         // Kestrel reference server is a separate assembly with its own stack.
         foreach (var assembly in new[] { typeof(Server).Assembly, typeof(Peer).Assembly })
@@ -180,6 +181,36 @@ static class Tests
         Console.WriteLine("Admission limit and shutdown passed");
         TestSteals();
     }
+    static void TestOptionBounds()
+    {
+        // Validate the public bounds without starting 128 threads, allocating
+        // the largest input buffer or binding a potentially occupied port.
+        var defaults = new Options();
+        Require(defaults.Workers == Math.Clamp(Environment.ProcessorCount, 1, 8), "Automatic worker count");
+        Require(defaults.MaxConnections == 8192 && defaults.MaxInputBytes == 65536 &&
+            defaults.MaxResponseBytes == 4 * 1024 * 1024 && defaults.Quantum == 65536, "Capacity defaults");
+        Options.Validate(defaults with { Workers = 1, MaxConnections = 1, MaxInputBytes = 1,
+            MaxResponseBytes = 1, Quantum = 1024, PollBatch = 1, Port = 0 });
+        Options.Validate(defaults with { Workers = 128, MaxConnections = 8193, MaxInputBytes = 64 * 1024 * 1024,
+            MaxResponseBytes = int.MaxValue, Quantum = 16 * 1024 * 1024, PollBatch = 64, Port = 65535 });
+        foreach (var invalid in new[]
+        {
+            defaults with { Workers = 0 }, defaults with { Workers = 129 },
+            defaults with { MaxConnections = 0 }, defaults with { MaxResponseBytes = 0 },
+            defaults with { MaxInputBytes = 0 }, defaults with { MaxInputBytes = 64 * 1024 * 1024 + 1 },
+            defaults with { Quantum = 1023 }, defaults with { Quantum = 16 * 1024 * 1024 + 1 },
+            defaults with { PollBatch = 0 }, defaults with { PollBatch = 65 },
+            defaults with { Port = -1 }, defaults with { Port = 65536 },
+            defaults with { Policy = (Scheduling)(-1) }, defaults with { ConnectionTimers = (TimerIndex)(-1) }
+        })
+        {
+            try { Options.Validate(invalid); }
+            catch (ArgumentOutOfRangeException) { continue; }
+            throw new Exception($"Expected invalid options to be rejected: {invalid}");
+        }
+        Console.WriteLine("Option defaults and inclusive bounds passed");
+    }
+
     static void TestSlots()
     {
 #if RILL_SLOT_STUDY

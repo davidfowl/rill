@@ -9,6 +9,20 @@ public sealed partial class Server<TProtocol, TState>
 {
     sealed partial class Shard
     {
+        // Per-connection scheduling policy. A tiny frame can use little byte
+        // budget but still require a callback. Bound both kinds of work.
+        const int TimerCallbacksBeforeIo = 8;
+        // Charge one unit for OnRead progress or a write chained from
+        // OnWritable. A protocol can consume many messages per callback.
+        const int FramesPerTurn = 64;
+        const int DrainSendChunkBytes = 256 * 1024; // Per syscall, not per response.
+
+        // Depth counts other runnable connections on this worker. Give a
+        // sparse queue more bytes per turn and a deep queue shorter turns.
+        const int LightQueueDepth = 8;
+        const int BusyQueueDepth = 32;
+        const int MaxQuantumMultiplier = 4;
+
         // Opening a socket and expiring a deadline are cold relative to
         // request processing. Keep their code out of the I/O loop.
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -24,7 +38,7 @@ public sealed partial class Server<TProtocol, TState>
             }
             // The ready bit keeps a timer refresh on the normal read path from
             // needing a second timer lock. Limit callbacks before trying I/O.
-            for (int i = 0; i < 8 && c.TimerReady && !c.Closing && !c.Yielding; i++)
+            for (int i = 0; i < TimerCallbacksBeforeIo && c.TimerReady && !c.Closing && !c.Yielding; i++)
             {
                 if (c.TimerHead == 0 || !home.Timers.TryClaim(ref c.TimerHead, out int timerId))
                 {
@@ -59,23 +73,23 @@ public sealed partial class Server<TProtocol, TState>
             int depth = Volatile.Read(ref count);
             int budget = adaptive ? depth switch
             {
-                0 => config.Quantum * 4,
-                < 8 => config.Quantum,
-                < 32 => config.Quantum / 2,
+                0 => config.Quantum * MaxQuantumMultiplier,
+                < LightQueueDepth => config.Quantum,
+                < BusyQueueDepth => config.Quantum / 2,
                 _ => config.Quantum / 4
             } : config.Quantum;
-            if (balanced && depth < 8) budget = config.Quantum * 4;
-            int frames = 64;
+            if (balanced && depth < LightQueueDepth) budget = config.Quantum * MaxQuantumMultiplier;
+            int frames = FramesPerTurn;
             while (!server.stopping)
             {
                 if (c.Yielding) return Outcome.Runnable;
                 if (!drain && (budget <= 0 || frames <= 0)) return Outcome.Runnable;
                 // A continuously readable stream must still yield to expiring deadlines.
-                if (drain && frames < 64 && Timers.Next != long.MaxValue && Timers.Next <= Stopwatch.GetTimestamp())
+                if (drain && frames < FramesPerTurn && Timers.Next != long.MaxValue && Timers.Next <= Stopwatch.GetTimestamp())
                     return Outcome.Runnable;
                 if (!c.Pending.IsEmpty)
                 {
-                    int size = Math.Min(c.Pending.Length, drain ? 262144 : budget);
+                    int size = Math.Min(c.Pending.Length, drain ? DrainSendChunkBytes : budget);
                     int n = c.Pending.Send(c.Fd, size);
                     if (n < 0 && Native.Again(Native.Error)) { Blocks++; return Outcome.Write; }
                     if (n <= 0) return Outcome.Closed;

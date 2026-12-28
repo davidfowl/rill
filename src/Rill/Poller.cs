@@ -48,7 +48,10 @@ internal abstract unsafe class Poller : IDisposable
         bool highResolution;
         int pendingWake;
         readonly int ep = Check(epoll_create1(0x80000));
-        readonly int stride = RuntimeInformation.ProcessArchitecture == Architecture.X64 ? 12 : 16;
+        // Linux packs epoll_event on x64. Other supported layouts pad before
+        // the 64-bit cookie. Reserve the larger size, decode at native stride.
+        const int PackedEventBytes = 12, PaddedEventBytes = 16;
+        readonly int stride = RuntimeInformation.ProcessArchitecture == Architecture.X64 ? PackedEventBytes : PaddedEventBytes;
         readonly int signal = -1;
         internal override bool Persistent { get; }
 
@@ -79,8 +82,8 @@ internal abstract unsafe class Poller : IDisposable
         }
         internal override void Arm(nint fd, bool write, bool first, long key)
         {
-            byte* e = stackalloc byte[16];
-            new Span<byte>(e, 16).Clear();
+            byte* e = stackalloc byte[PaddedEventBytes];
+            new Span<byte>(e, PaddedEventBytes).Clear();
             const uint oneShot = 1u << 30, edge = 1u << 31;
             // eventfd is always level-triggered. EPOLLOUT is requested only after backpressure.
             uint flags = key == -1 ? 0 : Edge ? edge : Persistent ? 0 : oneShot;
@@ -88,7 +91,7 @@ internal abstract unsafe class Poller : IDisposable
             if (ShortReads && key != -1 && !write) flags |= ReadHangup | Priority;
 #endif
             *(uint*)e = (write ? 4u : 1u) | flags;
-            Unsafe.WriteUnaligned(e + stride - 8, key);
+            Unsafe.WriteUnaligned(e + stride - sizeof(long), key);
             if (epoll_ctl(ep, first ? 1 : 3, (int)fd, e) < 0) Check(-1);
         }
         internal override void Disarm(nint fd, bool write) => Check(epoll_ctl(ep, 2, (int)fd, null));
@@ -113,7 +116,7 @@ internal abstract unsafe class Poller : IDisposable
         [SkipLocalsInit]
         internal override int Wait(Span<long> output, int timeoutUs)
         {
-            byte* batch = stackalloc byte[16 * output.Length];
+            byte* batch = stackalloc byte[PaddedEventBytes * output.Length];
 #if RILL_TIMING
             var stamp = CallTiming.Begin();
 #endif
@@ -123,7 +126,7 @@ internal abstract unsafe class Poller : IDisposable
 #endif
             for (int i = 0; i < n; i++)
             {
-                long id = Unsafe.ReadUnaligned<long>(batch + (i + 1) * stride - 8);
+                long id = Unsafe.ReadUnaligned<long>(batch + (i + 1) * stride - sizeof(long));
 #if RILL_POLL_PAIR
                 if (ShortReads && id != -1 &&
                     (Unsafe.ReadUnaligned<uint>(batch + i * stride) & (ReadHangup | Priority | ErrorOrHangup)) != 0)
@@ -187,7 +190,9 @@ internal abstract unsafe class Poller : IDisposable
         struct Slot { public nint Fd; public short Events, Result; }
         [DllImport("ws2_32", SetLastError = true)] static extern int WSAPoll(Slot* slots, uint count, int timeout);
         readonly Dictionary<nint, (short Events, long Id)> armed = new();
-        Slot[] snapshot = new Slot[64];
+        // Initial storage only. WSAPoll needs a snapshot of every armed socket.
+        const int InitialSnapshotSlots = 64;
+        Slot[] snapshot = new Slot[InitialSnapshotSlots];
         bool signalled;
         int cursor;
         internal override void Wake()

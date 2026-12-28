@@ -88,6 +88,18 @@ See the [worker handoff diagram](architecture.md#a-timer-fires-during-a-stolen-t
 
 ## Lifecycle and transport limits
 
+[Options](../src/Rill/Server.cs) sets the per-server policy. The constructor validates it before starting workers. A connection can stream more than either buffer limit by consuming input incrementally and chaining writes from `OnWritable`.
+
+| Setting | Default | What it controls |
+|---|---|---|
+| `Workers` | Processor count capped at 8 | 1–128 worker threads, plus a separate acceptor |
+| `MaxConnections` | 8,192 | Live sessions across workers. At capacity, new sockets are closed and counted in `Rejected`. |
+| `MaxInputBytes` | 64 KiB | Unconsumed bytes per connection, 1 byte to 64 MiB |
+| `MaxResponseBytes` | 4 MiB | Bytes per write, any positive `int` |
+| `Quantum` | 64 KiB | Base read and write budget per turn, 1 KiB to 16 MiB. Balanced and Adaptive scale it with queue depth. Drain ignores this byte budget. |
+
+Several independent constants happen to be 64. [Admissions per pass](../src/Rill/Scheduler.cs) bound how long new connections can delay established ones. [Events per poll](../src/Rill/Server.cs) bound stack space. [Slots per page](../src/Rill/Connections.cs) and [buckets per wheel level](../src/Rill/TimingWheel.cs) each correspond to the bits of a separate 64-bit bitmap. Changing one does not require changing the others.
+
 Dispose the server from a control thread. Shutdown stops admission, joins the workers, discards pending output and timers and closes all remaining sessions. Cleanup may run on the disposing thread after workers stop. A connection admitted just before shutdown can receive cleanup before its first worker turn. Do not assume an established protocol state in cleanup.
 
 The public scheduling options work with all protocols on the normal platform pollers. The experimental io_uring poller currently lacks synchronous revocation of a pending poll. Both the generic server and `StartProtocol` reject `UseIoUring` to avoid double dispatch when a timer needs to take control of an armed connection.

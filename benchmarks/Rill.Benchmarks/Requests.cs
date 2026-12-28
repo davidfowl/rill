@@ -10,10 +10,10 @@ static partial class Load
         var result = new MemoryStream();
         for (int i = 0; i < Cache.Batch; i++)
         {
-            int key = (id * 57 + i * 13) % 1000;
+            int key = (id * 57 + i * 13) % Cache.KeyCount;
             req.Append($"*2\r\n$3\r\nGET\r\n$3\r\n{key:D3}\r\n");
             result.Write("$64\r\n"u8);
-            byte[] bytes = new byte[64];
+            byte[] bytes = new byte[Cache.ValueSize];
             new Random(key + 1).NextBytes(bytes);
             result.Write(bytes);
             result.Write("\r\n"u8);

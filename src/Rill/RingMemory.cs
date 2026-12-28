@@ -8,6 +8,15 @@ namespace Rill;
 // completion and buffer lifetime rules.
 internal sealed unsafe class RingMemory : IDisposable
 {
+    // Sizing policy for small rings. The kernel returns the actual counts.
+    const int MinimumEntries = 64;
+
+    // Linux io_uring ABI for the architectures checked below. Entry sizes
+    // are in bytes and describe the standard (non-extended) ring format.
+    const int SetupSyscall = 425;
+    internal const int EnterSyscall = 426;
+    const int ParameterBytes = 120, SubmissionBytes = 64, CompletionBytes = 16;
+    const long CompletionMapOffset = 0x08000000, SubmissionMapOffset = 0x10000000;
     [StructLayout(LayoutKind.Sequential)]
     internal struct Offsets
     {
@@ -21,7 +30,7 @@ internal sealed unsafe class RingMemory : IDisposable
         public fixed uint Reserved[3];
         public Offsets Sq, Cq;
     }
-    [StructLayout(LayoutKind.Explicit, Size = 64)]
+    [StructLayout(LayoutKind.Explicit, Size = SubmissionBytes)]
     internal struct Submission
     {
         [FieldOffset(0)] public byte Opcode;
@@ -56,20 +65,20 @@ internal sealed unsafe class RingMemory : IDisposable
     internal RingMemory(int endpoints, uint flags = 0)
     {
         if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64) ||
-           sizeof(Parameters) != 120 || sizeof(Completion) != 16) throw new PlatformNotSupportedException();
+           sizeof(Parameters) != ParameterBytes || sizeof(Completion) != CompletionBytes) throw new PlatformNotSupportedException();
         p.Flags = flags;
-        fd = (int)Setup(425, Math.Max(64, endpoints), ref p);
+        fd = (int)Setup(SetupSyscall, Math.Max(MinimumEntries, endpoints), ref p);
         if (fd < 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
         try
         {
-            sqBytes = p.Sq.ArrayOrFlags + 4 * p.SqCount;
-            cqBytes = p.Cq.B + 16 * p.CqCount;
-            entryBytes = 64 * p.SqCount;
+            sqBytes = p.Sq.ArrayOrFlags + sizeof(uint) * p.SqCount;
+            cqBytes = p.Cq.B + CompletionBytes * p.CqCount;
+            entryBytes = SubmissionBytes * p.SqCount;
             bool single = (p.Features & 1) != 0;
             if (single) sqBytes = Math.Max(sqBytes, cqBytes);
             sq = Map(sqBytes, 0);
-            cq = single ? sq : Map(cqBytes, 0x8000000);
-            entries = (Submission*)Map(entryBytes, 0x10000000);
+            cq = single ? sq : Map(cqBytes, CompletionMapOffset);
+            entries = (Submission*)Map(entryBytes, SubmissionMapOffset);
         }
         catch { Dispose(); throw; }
     }

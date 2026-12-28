@@ -352,6 +352,11 @@ internal sealed partial class Timers
         }
     }
 
+    // Wait limits and results are in microseconds. The one-second ceiling
+    // lets us clamp before multiplying a distant deadline by the clock scale.
+    const int MicrosecondsPerSecond = 1_000_000;
+    internal const int MaxWaitUs = MicrosecondsPerSecond;
+
     internal int Timeout(int maximum)
     {
         long next = Next;
@@ -359,7 +364,7 @@ internal sealed partial class Timers
         long left = next - Stopwatch.GetTimestamp();
         if (left <= 0) return 0;
         if (left >= Stopwatch.Frequency) return maximum;
-        return Math.Min(maximum, (int)((left * 1000000 - 1) / Stopwatch.Frequency + 1));
+        return Math.Min(maximum, (int)((left * MicrosecondsPerSecond - 1) / Stopwatch.Frequency + 1));
     }
 
     internal void Stop()

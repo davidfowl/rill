@@ -9,7 +9,9 @@ internal enum Endpoint : byte { Handshake, Counter, Echo }
 
 internal static class WebSocketHandshake
 {
-    internal const int Limit = 8192;
+    // Sample policy for the HTTP upgrade request, including the final CRLF.
+    // Once upgraded, the frame and message limits apply independently.
+    internal const int Limit = 8 * 1024;
     static ReadOnlySpan<byte> Prefix => "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "u8;
     internal static ReadOnlySpan<byte> BadRequest => "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"u8;
     internal static ReadOnlySpan<byte> BadVersion => "HTTP/1.1 426 Upgrade Required\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nConnection: Upgrade, close\r\nContent-Length: 0\r\n\r\n"u8;

@@ -20,6 +20,12 @@ public sealed partial class Server<TProtocol, TState>
     // released while any worker owns a slot in it. Only admission and close lock.
     internal sealed class Slots
     {
+        // Storage geometry, independent of scheduling and MaxConnections.
+        // One bit of Page.Free per slot. Six low index bits select that bit.
+        const int PageShift = 6;
+        const int SlotsPerPage = 1 << PageShift; // Exactly one ulong of occupancy.
+        const int SlotMask = SlotsPerPage - 1;
+
         struct Page
         {
             public Slot[]? Data;
@@ -34,11 +40,11 @@ public sealed partial class Server<TProtocol, TState>
         readonly int lanes;
         internal Slots(int capacity, int lanes = 1)
         {
-            pages = new Page[1 + (capacity - 1) / 64];
+            pages = new Page[1 + (capacity - 1) / SlotsPerPage];
             this.lanes = lanes;
         }
 #else
-        internal Slots(int capacity) => pages = new Page[1 + (capacity - 1) / 64];
+        internal Slots(int capacity) => pages = new Page[1 + (capacity - 1) / SlotsPerPage];
 #endif
 
         internal ref Connection At(int key) => ref Entry(key).Transport;
@@ -46,7 +52,7 @@ public sealed partial class Server<TProtocol, TState>
         internal ref Slot Entry(int key)
         {
             int index = key - 1;
-            return ref pages[index >> 6].Data![index & 63];
+            return ref pages[index >> PageShift].Data![index & SlotMask];
         }
 
         // The high 32 bits distinguish a delayed notification from a new connection
@@ -60,12 +66,12 @@ public sealed partial class Server<TProtocol, TState>
         {
             uint i = (uint)tag - 1;
             uint gen = (uint)((ulong)tag >> 32);
-            if (gen != 0 && (i >> 6) < pages.Length)
+            if (gen != 0 && (i >> PageShift) < pages.Length)
             {
-                var data = Volatile.Read(ref pages[i >> 6].Data);
+                var data = Volatile.Read(ref pages[i >> PageShift].Data);
                 if (data != null)
                 {
-                    ref var c = ref data[i & 63].Transport;
+                    ref var c = ref data[i & SlotMask].Transport;
                     if (Volatile.Read(ref c.Generation) == gen) return ref c;
                 }
             }
@@ -83,12 +89,12 @@ public sealed partial class Server<TProtocol, TState>
                 }
                 int group = head;
                 ref var page = ref pages[group];
-                page.Data ??= new Slot[64];
+                page.Data ??= new Slot[SlotsPerPage];
 #if RILL_SLOT_STUDY
                 // Start each home worker at a different offset. Wrap over all
                 // free slots on this page so skew and churn never strand space.
-                int start = lanes > 1 ? value.Home * 64 / lanes : 0;
-                int slot = (start + BitOperations.TrailingZeroCount(BitOperations.RotateRight(page.Free, start))) & 63;
+                int start = lanes > 1 ? value.Home * SlotsPerPage / lanes : 0;
+                int slot = (start + BitOperations.TrailingZeroCount(BitOperations.RotateRight(page.Free, start))) & SlotMask;
                 page.Free &= ~(1UL << slot);
 #else
                 int slot = BitOperations.TrailingZeroCount(page.Free);
@@ -101,7 +107,7 @@ public sealed partial class Server<TProtocol, TState>
                 if (++generation == 0) generation++;
                 Volatile.Write(ref entry.Transport.Generation, generation);
                 Volatile.Write(ref count, count + 1);
-                return 1 + (group << 6) + slot;
+                return 1 + (group << PageShift) + slot;
             }
         }
 
@@ -109,7 +115,7 @@ public sealed partial class Server<TProtocol, TState>
         {
             lock (pages)
             {
-                int group = (key - 1) >> 6, slot = (key - 1) & 63;
+                int group = (key - 1) >> PageShift, slot = (key - 1) & SlotMask;
                 ref var page = ref pages[group];
                 page.Data![slot] = default;
                 if (page.Free == 0) { page.Next = head; head = group; }
@@ -126,7 +132,7 @@ public sealed partial class Server<TProtocol, TState>
                 ulong used = ~pages[i].Free;
                 while (used != 0)
                 {
-                    owner.Drop((i << 6) + BitOperations.TrailingZeroCount(used) + 1);
+                    owner.Drop((i << PageShift) + BitOperations.TrailingZeroCount(used) + 1);
                     used &= used - 1;
                 }
                 pages[i].Data = null;
@@ -142,7 +148,10 @@ internal enum Dispatch : byte { Idle, Queued, Owned, Repeat }
 [Flags]
 internal enum State : byte
 {
-    Opened = 1, Paused = 2, Yielding = 4, Registered = 8, Armed = 16, WatchingWrite = 32, TimerReady = 64
+    Opened = 1, Paused = 2, Yielding = 4, Registered = 8, Armed = 16, WatchingWrite = 32, TimerReady = 64,
+#if RILL_POLL_PAIR
+    RequireDrain = 128
+#endif
 }
 
 internal struct Connection(nint fd, int home)
@@ -166,7 +175,7 @@ internal struct Connection(nint fd, int home)
     public bool Armed { readonly get => (state & State.Armed) != 0; set => Set(State.Armed, value); }
     public bool WatchingWrite { readonly get => (state & State.WatchingWrite) != 0; set => Set(State.WatchingWrite, value); }
 #if RILL_POLL_PAIR
-    public bool RequireDrain { readonly get => (state & (State)128) != 0; set => Set((State)128, value); }
+    public bool RequireDrain { readonly get => (state & State.RequireDrain) != 0; set => Set(State.RequireDrain, value); }
 #endif
 
     public PendingWrite Pending;
@@ -177,11 +186,15 @@ internal struct Connection(nint fd, int home)
         Input = null;
         Start = End = 0;
     }
+    // Rent small on first use, then grow to MaxInputBytes as needed. A worker
+    // keeps at most one buffer of this size between connections.
+    internal const int InitialInputBytes = 4 * 1024;
+
     public Span<byte> Tail(int max, ref byte[]? spare)
     {
         if (Input == null)
         {
-            Input = spare ?? ArrayPool<byte>.Shared.Rent(Math.Min(4096, max));
+            Input = spare ?? ArrayPool<byte>.Shared.Rent(Math.Min(InitialInputBytes, max));
             spare = null;
         }
         int size = Math.Min(Input.Length, max);

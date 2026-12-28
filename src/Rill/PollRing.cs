@@ -9,6 +9,8 @@ namespace Rill;
 internal sealed unsafe class PollRing : Poller
 {
     const int Interrupted = 4, In = 1, Out = 4;
+    const byte PollAdd = 6; // IORING_OP_POLL_ADD
+    const int PollErrors = 0x08 | 0x10 | 0x20; // POLLERR | POLLHUP | POLLNVAL
     [StructLayout(LayoutKind.Sequential)]
     struct PollFd { public int Fd; public short Events, Returned; }
     [DllImport("libc", SetLastError = true)] static extern int poll(ref PollFd fd, nuint count, int timeout);
@@ -36,7 +38,7 @@ internal sealed unsafe class PollRing : Poller
         if (tail - Volatile.Read(ref *(uint*)(ring + offsets.Head)) >= *(uint*)(ring + offsets.Entries))
             throw new IOException("Submission queue full");
         uint index = tail & *(uint*)(ring + offsets.Mask);
-        slots[index] = new Submission { Opcode = 6, Fd = socketFd, OperationFlags = mask, Id = id };
+        slots[index] = new Submission { Opcode = PollAdd, Fd = socketFd, OperationFlags = mask, Id = id };
         ((uint*)(ring + offsets.ArrayOrFlags))[index] = index;
         Volatile.Write(ref *(uint*)(ring + offsets.Tail), tail + 1);
     }
@@ -45,9 +47,9 @@ internal sealed unsafe class PollRing : Poller
     {
         lock (producer)
         {
-            Publish(ring.sq, ring.p.Sq, ring.entries, (int)fdValue, write ? 4u : 1u, unchecked((ulong)key));
+            Publish(ring.sq, ring.p.Sq, ring.entries, (int)fdValue, write ? (uint)Out : In, unchecked((ulong)key));
             long result;
-            do { result = Enter(426, ring.fd, 1, 0, 0, 0, 0); }
+            do { result = Enter(EnterSyscall, ring.fd, 1, 0, 0, 0, 0); }
             while (result < 0 && Marshal.GetLastPInvokeError() == Interrupted);
             if (result < 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
             if (result != 1) throw new IOException("Incomplete io_uring submission");
@@ -78,7 +80,7 @@ internal sealed unsafe class PollRing : Poller
         int result = poll(ref wait, 1, timeout);
         if (result < 0 && Marshal.GetLastPInvokeError() == Interrupted) return 0;
         Check(result);
-        if ((wait.Returned & 56) != 0) throw new IOException("Error polling io_uring fd");
+        if ((wait.Returned & PollErrors) != 0) throw new IOException("Error polling io_uring fd");
         return Drain(ring.cq, ring.p.Cq, output);
     }
 

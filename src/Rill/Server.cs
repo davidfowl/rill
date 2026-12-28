@@ -2,25 +2,58 @@ namespace Rill;
 
 public enum Scheduling { Rearm, Drain, Fixed, Adaptive, Steal, Balanced }
 
+/// <summary>Server-wide admission, buffer and scheduling policy.
+/// Property initializers are defaults. Validate checks the supported ranges
+/// before the server opens a socket or starts a worker.</summary>
 public sealed record Options
 {
+    // Rill policy, independent of OS socket limits. Keep automatic sizing
+    // conservative while allowing explicit sizing on larger hosts. Raising
+    // WorkerCeiling must also respect Connection.Home's byte-sized index.
+    const int AutomaticWorkerCeiling = 8;
+    const int WorkerCeiling = 128;
+    const int InputCeilingBytes = 64 * 1024 * 1024;
+    const int MinQuantumBytes = 1024;
+    const int MaxQuantumBytes = 16 * 1024 * 1024;
+
+    // One stack allocation for the worker's tags and another for the native
+    // events. This bounds stack use per wait, regardless of MaxConnections.
+    const int MaxEventsPerPoll = 64;
     internal EpollMode BalancedPoll { get; init; } = EpollMode.Level;
-    internal int PollBatch { get; init; } = 64;
+    internal int PollBatch { get; init; } = MaxEventsPerPoll;
 #if RILL_POLL_PAIR
     internal string? PollTrial { get; init; }
 #endif
 #if RILL_IDLE_PROBES
+    const int MaxIdleProbes = 64; // Diagnostic busy-poll budget only.
     internal int IdleProbes { get; init; }
 #endif
     internal bool PreciseTimers { get; init; } = true;
+
+    /// <summary>TCP port in the unsigned 16-bit range. Zero lets the OS select a port.</summary>
     public int Port { get; init; }
     public bool UseIoUring { get; init; }
     public bool ListenOnAllInterfaces { get; init; }
-    public int Workers { get; init; } = Math.Clamp(Environment.ProcessorCount, 1, 8);
-    public int MaxConnections { get; init; } = 8192;
-    public int MaxInputBytes { get; init; } = 65536;
+
+    /// <summary>Dedicated event loops, excluding the acceptor. Defaults to the
+    /// processor count capped at 8. Explicit values from 1 through 128 are supported.</summary>
+    public int Workers { get; init; } = Math.Clamp(Environment.ProcessorCount, 1, AutomaticWorkerCeiling);
+
+    /// <summary>Maximum live connections across all workers. Must be positive.
+    /// At capacity, the acceptor closes new sockets and increments Rejected.</summary>
+    public int MaxConnections { get; init; } = 8_192;
+
+    /// <summary>Maximum unconsumed input per connection, 1 byte through 64 MiB.
+    /// Buffers grow on demand. Consume incrementally to stream larger messages.</summary>
+    public int MaxInputBytes { get; init; } = 64 * 1024;
+
+    /// <summary>Maximum bytes per submitted write. Must be positive. Larger
+    /// responses can be sent in chunks using OnWritable.</summary>
     public int MaxResponseBytes { get; init; } = 4 * 1024 * 1024;
-    public int Quantum { get; init; } = 65536;
+
+    /// <summary>Base read plus write budget per turn, 1 KiB through 16 MiB.
+    /// Balanced and Adaptive can scale it by queue depth. Drain ignores it.</summary>
+    public int Quantum { get; init; } = 64 * 1024;
     public TimerIndex ConnectionTimers { get; init; } = TimerIndex.Heap;
     public Scheduling Policy { get; init; } = Scheduling.Balanced;
 
@@ -29,6 +62,19 @@ public sealed record Options
     /// queue still polls immediately. Timers are checked every turn. Defaults to
     /// false (eight turns). Other pollers and scheduling policies ignore this hint.</summary>
     public bool FinishReadyBatch { get; init; }
+
+    internal static void Validate(Options options)
+    {
+        if (options.Workers is < 1 or > WorkerCeiling || options.MaxConnections < 1 ||
+            options.MaxInputBytes is < 1 or > InputCeilingBytes || options.MaxResponseBytes < 1 ||
+            options.Quantum is < MinQuantumBytes or > MaxQuantumBytes ||
+            options.Port is < 0 or > ushort.MaxValue || options.PollBatch is < 1 or > MaxEventsPerPoll ||
+#if RILL_IDLE_PROBES
+            options.IdleProbes is < 0 or > MaxIdleProbes ||
+#endif
+            !Enum.IsDefined(options.Policy) || !Enum.IsDefined(options.ConnectionTimers))
+            throw new ArgumentOutOfRangeException(nameof(options));
+    }
 }
 
 public readonly record struct Statistics(long Accepted, long Rejected, int Active, long Faults,
@@ -52,8 +98,10 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
     readonly bool shortReads;
 #endif
     readonly nint listener;
-    // Timers.Timeout assumes the maximum never exceeds one second.
-    static int IdleWaitUs => OperatingSystem.IsLinux() ? 1_000_000 : 25_000;
+    // Linux wakes epoll on shutdown. Pollers without a shutdown signal need
+    // a shorter recheck interval. Timers.Timeout assumes at most one second.
+    const int ShutdownRecheckUs = 25_000;
+    static int IdleWaitUs => OperatingSystem.IsLinux() ? Timers.MaxWaitUs : ShutdownRecheckUs;
     volatile bool stopping;
     int disposed;
     long accepted, rejected, faults;
@@ -73,14 +121,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
     {
         factory = createState;
         config = options ?? new();
-        if (config.Workers is < 1 or > 128 || config.MaxConnections < 1 || config.MaxInputBytes is < 1 or > 67108864 ||
-#if RILL_IDLE_PROBES
-            config.IdleProbes is < 0 or > 64 ||
-#endif
-            config.PollBatch is < 1 or > 64 ||
-            config.MaxResponseBytes < 1 || config.Port is < 0 or > 65535 ||
-            config.Quantum is < 1024 or > 16777216 || !Enum.IsDefined(config.Policy) || !Enum.IsDefined(config.ConnectionTimers))
-            throw new ArgumentOutOfRangeException(nameof(options));
+        Options.Validate(config);
         if (Protocols && config.UseIoUring)
             throw new NotSupportedException("Connection protocols require a poller with synchronous disarm.");
 #if RILL_POLL_PAIR

@@ -2,7 +2,9 @@ namespace Rill.Samples;
 
 internal struct HttpState
 {
-    const int MaxHeaderBytes = 8192;
+    // Sample policy. The entire request head including CRLF CRLF must fit
+    // here or we return 431. Rill must also allow that much retained input.
+    const int MaxHeaderBytes = 8 * 1024;
     int scanned;
 
     internal Reply Parse(ReadOnlySpan<byte> input)
@@ -46,6 +48,7 @@ internal readonly struct HttpProtocol : IProtocol<HttpState>
 
 internal static class Objects
 {
+    // Fixed 1 MiB benchmark body. Keep both Content-Length fields in sync.
     public const int Size = 1 << 20;
     public static readonly byte[] Response = Make();
     internal static readonly byte[] Probe = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"u8.ToArray();

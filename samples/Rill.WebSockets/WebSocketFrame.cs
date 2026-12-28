@@ -12,7 +12,13 @@ internal enum Opcode : byte { Continue, Text, Binary, Close = 8, Ping, Pong }
 
 internal readonly record struct WebSocketFrame(Opcode Code, bool Final, bool Compressed, int Length, uint Mask, int Header)
 {
+    // Echo policy. Cap both cumulative frame payload and decompressed bytes
+    // per message, across fragments. Exceeding either closes with 1009.
     internal const int MaxMessage = 16 * 1024 * 1024;
+
+    // RFC 6455 §§5.2 and 5.5. Lengths 126 and 127 introduce extended
+    // lengths. Control frames must use the short form.
+    internal const int MaxShortPayload = 125;
     // Positive results are close codes. Zero with Header == 0 needs more input.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int Read(ReadOnlySpan<byte> input, bool deflate, out WebSocketFrame frame)
@@ -20,7 +26,7 @@ internal readonly record struct WebSocketFrame(Opcode Code, bool Final, bool Com
         // A final uncompressed data frame, ping or pong with a short masked
         // length has a complete six-byte header. Fragment state is checked
         // independently by the message handler, including on this path.
-        if (input.Length >= 6 && input[1] is >= 128 and <= 253 && input[0] is 0x81 or 0x82 or 0x89 or 0x8a)
+        if (input.Length >= 6 && input[1] is >= 128 and <= (128 + MaxShortPayload) && input[0] is 0x81 or 0x82 or 0x89 or 0x8a)
         {
             frame = new((Opcode)(input[0] & 15), true, false, input[1] - 128, ReadUInt32LittleEndian(input[2..]), 6);
             return 0;
@@ -39,7 +45,7 @@ internal readonly record struct WebSocketFrame(Opcode Code, bool Final, bool Com
         if ((input[0] & 0x30) != 0 || (input[1] & 128) == 0 ||
             (compressed && (!deflate || code is not (Opcode.Text or Opcode.Binary))) ||
             code is > Opcode.Binary and < Opcode.Close or > Opcode.Pong ||
-            (code >= Opcode.Close && (!final || length > 125)) ||
+            (code >= Opcode.Close && (!final || length > MaxShortPayload)) ||
             (code == Opcode.Close && length == 1)) return 1002;
         int maskAt = 2;
         if (length == 126)
@@ -116,7 +122,9 @@ internal readonly record struct WebSocketFrame(Opcode Code, bool Final, bool Com
 // and partial UTF-8 scalar across arbitrary receive and continuation cuts.
 internal sealed class EchoStream(bool deflate) : IDisposable
 {
-    internal const int Chunk = 16384 - 4;
+    // Keep an unmasked output frame in a 16 KiB pool bucket, including
+    // the two-byte header and the two-byte extended length.
+    internal const int Chunk = 16 * 1024 - 4;
     internal int Remaining;
     internal uint Mask;
     internal bool Final;

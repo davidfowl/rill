@@ -21,20 +21,24 @@ internal readonly struct CacheProtocol : IProtocol<CacheState>
 
 internal static class Cache
 {
-    public const int Batch = 16, ValueSize = 64, ResponseSize = 71;
+    // Workload choices. Keys are 000..999. Batch bounds the replies copied
+    // into one write. A longer pipeline continues on the next callback.
+    public const int KeyCount = 1_000, Batch = 16, ValueSize = 64;
+    const int HeaderBytes = 5; // RESP "$64\r\n" for this value size.
+    public const int ResponseSize = HeaderBytes + ValueSize + 2; // Trailing CRLF.
     // Cache the encoded records contiguously. One copy per GET. Only the
     // pipeline assembly buffer is session-owned.
     static readonly byte[] Store = MakeStore();
     internal static ReadOnlySpan<byte> Records => Store;
     static byte[] MakeStore()
     {
-        var store = new byte[1000 * ResponseSize];
-        for (int k = 0; k < 1000; k++)
+        var store = new byte[KeyCount * ResponseSize];
+        for (int k = 0; k < KeyCount; k++)
         {
             var record = store.AsSpan(k * ResponseSize, ResponseSize);
             "$64\r\n"u8.CopyTo(record);
-            new Random(k + 1).NextBytes(record.Slice(5, ValueSize));
-            "\r\n"u8.CopyTo(record[(5 + ValueSize)..]);
+            new Random(k + 1).NextBytes(record.Slice(HeaderBytes, ValueSize));
+            "\r\n"u8.CopyTo(record[(HeaderBytes + ValueSize)..]);
         }
         return store;
     }
@@ -55,7 +59,7 @@ internal static class Cache
             var key = input.Slice(prefix.Length, 3);
             if (!input.StartsWith(prefix) || !input[(frame - 2)..].StartsWith("\r\n"u8) ||
                 key.IndexOfAnyExceptInRange((byte)'0', (byte)'9') >= 0) return -1;
-            int index = (key[0] - 48) * 100 + (key[1] - 48) * 10 + key[2] - 48;
+            int index = (key[0] - '0') * 100 + (key[1] - '0') * 10 + key[2] - '0';
             Store.AsSpan(index * ResponseSize, ResponseSize).CopyTo(reply.AsSpan(written));
             written += ResponseSize;
             used += frame;

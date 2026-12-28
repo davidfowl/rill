@@ -13,9 +13,18 @@ internal sealed partial class Timers
     // Structural changes and promotions run under the existing timer gate.
     sealed class Wheel(long start, bool deferExtensions)
     {
-        internal static readonly int Shift = BitOperations.Log2((ulong)Math.Max(1, Stopwatch.Frequency / 1000));
-        static readonly int Levels = (63 - Shift + 5) / 6;
-        readonly int[] heads = new int[64 * Levels]; // one based
+        // One ulong of occupied slots per level. Each digit selects one
+        // of those bits. The sign bit is unused by nonnegative deadlines.
+        const int DigitBits = 6;
+        const int Radix = 1 << DigitBits;
+        const int DigitMask = Radix - 1;
+        const int DeadlineBits = sizeof(long) * 8 - 1;
+
+        // Round one millisecond down to a power of two in Stopwatch ticks.
+        // The heap handles finer deadlines without rounding their expiry.
+        internal static readonly int Shift = BitOperations.Log2((ulong)Math.Max(1, Stopwatch.Frequency / 1_000));
+        static readonly int Levels = (DeadlineBits - Shift + (DigitBits - 1)) / DigitBits;
+        readonly int[] heads = new int[Radix * Levels]; // one based
         readonly ulong[] occupied = new ulong[Levels];
         uint nonempty;
         long cursor = start;
@@ -31,7 +40,7 @@ internal sealed partial class Timers
             get
             {
                 int level = BitOperations.TrailingZeroCount(nonempty);
-                return 64 * level + BitOperations.TrailingZeroCount(occupied[level]);
+                return Radix * level + BitOperations.TrailingZeroCount(occupied[level]);
             }
         }
 
@@ -42,8 +51,8 @@ internal sealed partial class Timers
                 if (draining >= 0) return cursor;
                 if (nonempty == 0) return long.MaxValue;
                 int bucket = First;
-                int shift = Shift + 6 * (bucket >> 6);
-                return (((cursor >> shift) & ~63L) | (uint)(bucket & 63)) << shift;
+                int shift = Shift + DigitBits * (bucket >> DigitBits);
+                return (((cursor >> shift) & ~(long)DigitMask) | (uint)(bucket & DigitMask)) << shift;
             }
         }
 
@@ -52,9 +61,9 @@ internal sealed partial class Timers
             ref var timer = ref slots[id];
             long due = timer.Due;
             if (due <= cursor || ((due ^ cursor) >> Shift) == 0) return false;
-            int level = (BitOperations.Log2((ulong)(due ^ cursor)) - Shift) / 6;
-            int digit = (int)(due >> (Shift + 6 * level)) & 63;
-            int bucket = 64 * level + digit;
+            int level = (BitOperations.Log2((ulong)(due ^ cursor)) - Shift) / DigitBits;
+            int digit = (int)(due >> (Shift + DigitBits * level)) & DigitMask;
+            int bucket = Radix * level + digit;
             int head = heads[bucket];
             if (head != 0) slots[head - 1].Previous = id;
             else
@@ -83,8 +92,8 @@ internal sealed partial class Timers
                 heads[bucket] = next;
                 if (next == 0)
                 {
-                    int level = bucket >> 6;
-                    occupied[level] &= ~(1UL << (bucket & 63));
+                    int level = bucket >> DigitBits;
+                    occupied[level] &= ~(1UL << (bucket & DigitMask));
                     if (occupied[level] == 0) nonempty &= ~(1u << level);
                     if (bucket == draining) draining = -1;
                 }

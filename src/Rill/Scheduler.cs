@@ -26,6 +26,18 @@ public sealed partial class Server<TProtocol, TState>
 #endif
     sealed partial class Shard
     {
+        // Fairness budgets per pass of Loop, independent of connection
+        // capacity. Leave time for I/O during admission and expiry bursts.
+        const int AdmissionsPerPass = 64;
+        const int DueTimersPerPass = 16;
+        const int WheelPromotionsPerPass = 64;
+
+        // Poll cadence counts runnable turns, not elapsed time. An empty
+        // queue always polls immediately. Adaptive backs off after misses.
+        const int DefaultPollIntervalTurns = 8;
+        const int MinAdaptiveIntervalTurns = 2;
+        const int MaxAdaptiveIntervalTurns = 32;
+        const int StealRecheckUs = 2_000; // Bound the wait before looking for peer work.
 #if RILL_WORKER_SNAPSHOTS
         internal int SampleRequest;
         internal long SampleBytes;
@@ -194,9 +206,9 @@ public sealed partial class Server<TProtocol, TState>
 
         void RunTimers()
         {
-            int promotions = 64;
+            int promotions = WheelPromotionsPerPass;
             // Cap bursts, including zero-delay self-rescheduling, so I/O still progresses.
-            for (int i = 0; i < 16 && !server.stopping; i++)
+            for (int i = 0; i < DueTimersPerPass && !server.stopping; i++)
             {
                 var callback = Timers.TakeDue(Stopwatch.GetTimestamp(), out long tag, ref promotions);
                 if (tag != 0) { Notify(tag, true); continue; }
@@ -214,8 +226,8 @@ public sealed partial class Server<TProtocol, TState>
 #if RILL_POLL_PAIR
             if (config.PollTrial != null) finishBatch = config.FinishReadyBatch;
 #endif
-            int interval = 8, turns = 0;
-            int maxWaitUs = canSteal ? 2_000 : config.UseIoUring ? 25_000 : IdleWaitUs;
+            int interval = DefaultPollIntervalTurns, turns = 0;
+            int maxWaitUs = canSteal ? StealRecheckUs : config.UseIoUring ? ShutdownRecheckUs : IdleWaitUs;
 #if RILL_IDLE_PROBES
             int remaining = 0;
 #endif
@@ -229,7 +241,7 @@ public sealed partial class Server<TProtocol, TState>
 #endif
                     if (Protocols && !admissions!.IsEmpty)
                     {
-                        for (int i = 0; i < 64 && admissions.TryDequeue(out int opened); i++) Push(opened);
+                        for (int i = 0; i < AdmissionsPerPass && admissions.TryDequeue(out int opened); i++) Push(opened);
                     }
                     long deadline = Timers.Next;
                     if (deadline != long.MaxValue && deadline <= Stopwatch.GetTimestamp()) RunTimers();
@@ -252,8 +264,10 @@ public sealed partial class Server<TProtocol, TState>
                         // Level-triggered readiness persists until the socket is
                         // serviced. Give the returned batch a turn before polling
                         // again. A timer and new admissions are checked every turn.
-                        if (finishBatch) interval = Math.Max(8, n);
-                        else if (adaptive) interval = n == 0 ? Math.Min(interval * 2, 32) : Math.Max(2, interval / 2);
+                        if (finishBatch) interval = Math.Max(DefaultPollIntervalTurns, n);
+                        else if (adaptive) interval = n == 0
+                            ? Math.Min(interval * 2, MaxAdaptiveIntervalTurns)
+                            : Math.Max(MinAdaptiveIntervalTurns, interval / 2);
                         for (int i = 0; i < n; i++)
                         {
                             if (Protocols) Notify(events[i], false);
@@ -288,7 +302,7 @@ public sealed partial class Server<TProtocol, TState>
                     if (status == Outcome.Closed) { server.Drop(id); continue; }
                     if (c.Start == c.End)
                     {
-                        if (spare == null && c.Input is { Length: <= 4096 }) { spare = c.Input; c.Input = null; }
+                        if (spare == null && c.Input is { Length: <= Connection.InitialInputBytes }) { spare = c.Input; c.Input = null; }
                         c.Release();
                     }
                     // Publication must be last: the slot may be serviced and reused immediately.

@@ -9,7 +9,19 @@ internal static unsafe class Native
 {
     internal static readonly bool Win = OperatingSystem.IsWindows();
     internal static readonly bool Mac = OperatingSystem.IsMacOS();
+
+    // Listener policy. This is a request to the OS for pending accepts.
+    // The OS may clamp it. Options.MaxConnections applies after accept.
+    const int ListenBacklog = 512;
+
+    // Socket ABI values for the supported platforms. Keep platform-specific
+    // flags separate even when their numeric values happen to coincide.
     const string Lib = "rill-sockets";
+    const ushort AddressFamilyInet = 2;
+    const int StreamSocket = 1, Tcp = 6, TcpNoDelay = 1;
+    const int LinuxNoSignal = 0x4000;
+    const int LinuxSocketLevel = 1, BsdSocketLevel = 0xffff;
+    const int PosixInterrupted = 4;
     const int LinuxCloseOnExec = 0x80000;
     const int LinuxFlags = 0x800 | LinuxCloseOnExec; // SOCK_NONBLOCK | SOCK_CLOEXEC
 
@@ -21,7 +33,8 @@ internal static unsafe class Native
         public ulong Padding;
         public Address(int port, bool any = false)
         {
-            Family = Mac ? (ushort)0x210 : (ushort)2;
+            // Darwin packs sin_len and sin_family into the first two bytes.
+            Family = Mac ? (ushort)((AddressFamilyInet << 8) | sizeof(Address)) : AddressFamilyInet;
             Port = BinaryPrimitives.ReverseEndianness(checked((ushort)port));
             Ip = any ? 0u : 0x0100007fu;
         }
@@ -34,8 +47,10 @@ internal static unsafe class Native
         NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, (name, _, _) => name == Lib ? handle : 0);
         if (Win)
         {
-            byte* data = stackalloc byte[512];
-            int error = WSAStartup(0x202, data);
+            const int WsaDataBufferBytes = 512; // Space for the native WSADATA structure.
+            const ushort WinsockVersion22 = 0x0202;
+            byte* data = stackalloc byte[WsaDataBufferBytes];
+            int error = WSAStartup(WinsockVersion22, data);
             if (error != 0) throw new Win32Exception(error);
         }
     }
@@ -79,14 +94,14 @@ internal static unsafe class Native
     static nint Handle(nint value) => Win ? value : (nint)(int)value;
     internal static bool Again(int code) => code == (Win ? 10035 : Mac ? 35 : 11);
     internal static void Option(nint fd, int level, int key, int value) =>
-        Check(setsockopt(fd, level, key, &value, 4));
+        Check(setsockopt(fd, level, key, &value, sizeof(int)));
 
     static void Configure(nint fd, bool async)
     {
         bool armMac = Mac && RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
         if (armMac) Check(DarwinFcntl((int)fd, 2, 0, 0, 0, 0, 0, 0, 1));
         else if (!Win) Check(fcntl((int)fd, 2, 1)); // FD_CLOEXEC
-        if (Mac) Option(fd, 65535, 0x1022, 1); // SO_NOSIGPIPE
+        if (Mac) Option(fd, BsdSocketLevel, 0x1022, 1); // SO_NOSIGPIPE
         if (!async) return;
         uint mode = 1;
         if (Win) Check(ioctlsocket(fd, 0x8004667e, ref mode));
@@ -96,18 +111,18 @@ internal static unsafe class Native
     internal static nint Listen(int port, bool any, out int actual)
     {
         var addr = new Address(port, any);
-        nint fd = Handle(socket(2, OperatingSystem.IsLinux() ? 1 | LinuxFlags : 1, 6));
+        nint fd = Handle(socket(AddressFamilyInet, OperatingSystem.IsLinux() ? StreamSocket | LinuxFlags : StreamSocket, Tcp));
         if (fd == -1) throw new Win32Exception(Error);
         try
         {
             // Linux copies TCP_NODELAY into each child. Configure it before
             // the first SYN so even the first accepted stream inherits it.
-            if (OperatingSystem.IsLinux()) Option(fd, 6, 1, 1);
+            if (OperatingSystem.IsLinux()) Option(fd, Tcp, TcpNoDelay, 1);
             else Configure(fd, true);
-            if (!Win) Option(fd, Mac ? 65535 : 1, Mac ? 4 : 2, 1);
-            Check(bind(fd, ref addr, 16));
-            Check(listen(fd, 512));
-            int len = 16;
+            if (!Win) Option(fd, Mac ? BsdSocketLevel : LinuxSocketLevel, Mac ? 4 : 2, 1); // SO_REUSEADDR
+            Check(bind(fd, ref addr, sizeof(Address)));
+            Check(listen(fd, ListenBacklog));
+            int len = sizeof(Address);
             Check(getsockname(fd, ref addr, ref len));
             actual = BinaryPrimitives.ReverseEndianness(addr.Port);
             return fd;
@@ -142,7 +157,7 @@ internal static unsafe class Native
         try
         {
             Configure(fd, true);
-            Option(fd, 6, 1, 1); // TCP_NODELAY
+            Option(fd, Tcp, TcpNoDelay, 1);
             return fd;
         }
         catch { Close(fd); throw; }
@@ -151,31 +166,36 @@ internal static unsafe class Native
     // Blocking loopback peer for the external load generator and protocol tests.
     internal static nint Connect(int port)
     {
+        // Bound stalled test peers. These timeouts never apply to accepted
+        // server sockets. Winsock uses milliseconds, POSIX uses timeval.
+        const int PeerTimeoutSeconds = 15;
+        const int PeerTimeoutMs = PeerTimeoutSeconds * 1_000;
         var addr = new Address(port);
-        nint fd = Handle(socket(2, OperatingSystem.IsLinux() ? 1 | LinuxCloseOnExec : 1, 6));
+        nint fd = Handle(socket(AddressFamilyInet, OperatingSystem.IsLinux() ? StreamSocket | LinuxCloseOnExec : StreamSocket, Tcp));
         if (fd == -1) throw new Win32Exception(Error);
         try
         {
             if (!OperatingSystem.IsLinux()) Configure(fd, false);
             if (Win)
             {
-                Option(fd, 65535, 0x1005, 15000);
-                Option(fd, 65535, 0x1006, 15000);
+                Option(fd, BsdSocketLevel, 0x1005, PeerTimeoutMs); // SO_SNDTIMEO
+                Option(fd, BsdSocketLevel, 0x1006, PeerTimeoutMs); // SO_RCVTIMEO
             }
             else
             {
-                long* tv = stackalloc long[2] { 15, 0 };
-                Check(setsockopt(fd, Mac ? 65535 : 1, Mac ? 0x1005 : 21, tv, 16));
-                Check(setsockopt(fd, Mac ? 65535 : 1, Mac ? 0x1006 : 20, tv, 16));
+                long* tv = stackalloc long[2] { PeerTimeoutSeconds, 0 };
+                int level = Mac ? BsdSocketLevel : LinuxSocketLevel;
+                Check(setsockopt(fd, level, Mac ? 0x1005 : 21, tv, 2 * sizeof(long))); // SO_SNDTIMEO
+                Check(setsockopt(fd, level, Mac ? 0x1006 : 20, tv, 2 * sizeof(long))); // SO_RCVTIMEO
             }
-            long deadline = Environment.TickCount64 + 15_000;
-            if (connect(fd, ref addr, 16) < 0)
+            long deadline = Environment.TickCount64 + PeerTimeoutMs;
+            if (connect(fd, ref addr, sizeof(Address)) < 0)
             {
                 int code = Error;
-                if (Win || code != 4) throw new Win32Exception(code);
+                if (Win || code != PosixInterrupted) throw new Win32Exception(code);
                 FinishConnect((int)fd, deadline);
             }
-            Option(fd, 6, 1, 1);
+            Option(fd, Tcp, TcpNoDelay, 1);
             return fd;
         }
         catch { Close(fd); throw; }
@@ -190,12 +210,12 @@ internal static unsafe class Native
             long remaining = deadline - Environment.TickCount64;
             if (remaining <= 0) throw new TimeoutException("Loopback connect timed out");
             int result = poll(ref wait, 1, (int)remaining);
-            if (result < 0 && Error == 4) continue;
+            if (result < 0 && Error == PosixInterrupted) continue;
             if (Check(result) == 0) throw new TimeoutException("Loopback connect timed out");
             // A failed connection can also become writable. Read SO_ERROR.
             int len = sizeof(int);
-            int rc = getsockopt(fd, Mac ? 65535 : 1, Mac ? 0x1007 : 4, out int error, ref len);
-            if (rc < 0 && Error == 4) continue;
+            int rc = getsockopt(fd, Mac ? BsdSocketLevel : LinuxSocketLevel, Mac ? 0x1007 : 4, out int error, ref len);
+            if (rc < 0 && Error == PosixInterrupted) continue;
             Check(rc);
             if (error != 0) throw new Win32Exception(error);
             return;
@@ -209,7 +229,7 @@ internal static unsafe class Native
             var stamp = CallTiming.Begin();
 #endif
             int n;
-            do { n = recv(fd, p, (nuint)bytes.Length, flags); } while (n < 0 && Error == 4);
+            do { n = recv(fd, p, (nuint)bytes.Length, flags); } while (n < 0 && Error == PosixInterrupted);
 #if RILL_TIMING
             CallTiming.End(stamp, CallTiming.Kind.Receive);
 #endif
@@ -224,7 +244,7 @@ internal static unsafe class Native
             var stamp = CallTiming.Begin();
 #endif
             int n;
-            do { n = send(fd, p, (nuint)bytes.Length, Win || Mac ? 0 : 0x4000); } while (n < 0 && Error == 4);
+            do { n = send(fd, p, (nuint)bytes.Length, Win || Mac ? 0 : LinuxNoSignal); } while (n < 0 && Error == PosixInterrupted);
 #if RILL_TIMING
             CallTiming.End(stamp, CallTiming.Kind.Send);
 #endif

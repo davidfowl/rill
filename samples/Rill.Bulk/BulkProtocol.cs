@@ -15,8 +15,12 @@ internal struct BulkState
 // One RESP bulk string per request. Reply with the number of LF bytes in its payload.
 internal readonly struct BulkProtocol : IProtocol<BulkState>
 {
+    // Sample policy. Stream up to 1 MiB and allow 30 seconds to complete
+    // each request, including fragments. Only the header must fit at once.
     const int MaxPayload = 1 << 20;
-    const int MaxHeader = 10; // $1048576\r\n
+    // Both $1048576\r\n and the largest possible LF count :1048576\r\n
+    // need a prefix, seven digits and CRLF.
+    const int MaxLineBytes = 1 + 7 + 2;
     static readonly TimeSpan Deadline = TimeSpan.FromSeconds(30);
 
     public static void OnOpen(ref ConnectionContext c, ref BulkState state) =>
@@ -29,11 +33,11 @@ internal readonly struct BulkProtocol : IProtocol<BulkState>
         {
             case Phase.Header:
                 if (input[0] != '$') { c.Abort(); return; }
-                int end = input[..Math.Min(input.Length, MaxHeader)].IndexOf("\r\n"u8);
+                int end = input[..Math.Min(input.Length, MaxLineBytes)].IndexOf("\r\n"u8);
                 if (end < 0)
                 {
                     // Leave the whole short prefix buffered, including a possible trailing CR.
-                    if (input.Length >= MaxHeader) c.Abort();
+                    if (input.Length >= MaxLineBytes) c.Abort();
                     return;
                 }
                 var digits = input[1..end];
@@ -74,7 +78,7 @@ internal readonly struct BulkProtocol : IProtocol<BulkState>
     static void WriteCount(ref ConnectionContext c, ref BulkState state)
     {
         // No more OnRead calls until this write drains. Reuse the array on the next frame.
-        var reply = state.Reply ??= new byte[10]; // :1048576\r\n
+        var reply = state.Reply ??= new byte[MaxLineBytes];
         reply[0] = (byte)':';
         if (!Utf8Formatter.TryFormat(state.LineFeeds, reply.AsSpan(1), out int written))
             throw new InvalidOperationException();

@@ -30,7 +30,20 @@ internal readonly struct WebSocketProtocol : IProtocol<RealtimeState>
 
 internal struct RealtimeState
 {
-    const int Small = 129; // Upgrade response or any control or counter reply.
+    // The counter route exchanges two big-endian Int64 values. Only the
+    // client supplies a four-byte mask. Both frames use a short header.
+    const int CounterPayloadBytes = 2 * sizeof(long);
+    const int CounterRequestBytes = 2 + sizeof(uint) + CounterPayloadBytes;
+    const int CounterReplyBytes = 2 + CounterPayloadBytes;
+
+    const ushort CounterHeader = 0x8200 | CounterPayloadBytes; // FIN + binary
+    const ushort MaskedCounterHeader = CounterHeader | 0x80;
+
+    // Size the reusable buffer for the basic upgrade response. It also
+    // holds any control reply or seven counter replies. Negotiating deflate
+    // needs extra room for the extension header on the upgrade alone.
+    const int Small = 129;
+    const int ExtendedUpgradeBytes = 320;
     [ThreadStatic] static byte[]? spare;
     byte[]? output;
     // Routes never change after upgrade. Share one reference slot between
@@ -78,7 +91,7 @@ internal struct RealtimeState
         if (end < 0 && prefix.Length < WebSocketHandshake.Limit) return default;
         endpoint = WebSocketHandshake.Parse(end < 0 ? default : prefix[..(end + 2)],
             out var key, out var deflate, out bool badVersion);
-        var bytes = Output(deflate.Enabled ? 320 : Small);
+        var bytes = Output(deflate.Enabled ? ExtendedUpgradeBytes : Small);
         if (endpoint == Endpoint.Handshake)
         {
             var error = badVersion ? WebSocketHandshake.BadVersion : WebSocketHandshake.BadRequest;
@@ -111,11 +124,11 @@ internal struct RealtimeState
     {
         // The common state update is one complete masked binary frame.
         if (endpoint == Endpoint.Counter && !fragmented &&
-            input.Length >= 22 && ReadUInt16BigEndian(input) == 0x8290)
+            input.Length >= CounterRequestBytes && ReadUInt16BigEndian(input) == MaskedCounterHeader)
         {
-            if (input.Length >= 44) return WriteBatch(input);
-            DecodeUpdate(input[..22], out long next, out long delta);
-            return Update(22, next, delta);
+            if (input.Length >= 2 * CounterRequestBytes) return WriteBatch(input);
+            DecodeUpdate(input[..CounterRequestBytes], out long next, out long delta);
+            return Update(CounterRequestBytes, next, delta);
         }
         return ReadFrame(input);
     }
@@ -175,11 +188,11 @@ internal struct RealtimeState
     {
         if ((frame.Code == Opcode.Continue) != fragmented) return Fail(input.Length, 1002);
         if (frame.Code == Opcode.Text) return Fail(input.Length, 1003);
-        if (frame.Length > 16 - collected) return Fail(input.Length, 1009);
+        if (frame.Length > CounterPayloadBytes - collected) return Fail(input.Length, 1009);
         int end = frame.Header + frame.Length;
         if (input.Length < end) return default;
-        if (frame.Final && frame.Length + collected != 16) return Fail(end, 1008);
-        var fragments = (byte[])(message ??= new byte[16]);
+        if (frame.Final && frame.Length + collected != CounterPayloadBytes) return Fail(end, 1008);
+        var fragments = (byte[])(message ??= new byte[CounterPayloadBytes]);
         WebSocketFrame.Decode(input[frame.Header..end], fragments.AsSpan(collected), frame.Mask);
         collected += frame.Length;
         fragmented = !frame.Final;
@@ -208,7 +221,7 @@ internal struct RealtimeState
 
     readonly void Encode(Span<byte> bytes)
     {
-        WriteUInt16BigEndian(bytes, 0x8210);
+        WriteUInt16BigEndian(bytes, CounterHeader);
         WriteInt64BigEndian(bytes[2..], sequence);
         WriteInt64BigEndian(bytes[10..], total);
     }
@@ -216,8 +229,8 @@ internal struct RealtimeState
     Result Update(int consumed, long next, long delta)
     {
         if (!Apply(next, delta)) return Fail(consumed, 1008);
-        Encode(Output().AsSpan(0, 18));
-        return new(consumed, 18);
+        Encode(Output().AsSpan(0, CounterReplyBytes));
+        return new(consumed, CounterReplyBytes);
     }
 
     // The first header is already checked. Only batch complete frames
@@ -230,15 +243,15 @@ internal struct RealtimeState
         int consumed = 0, written = 0;
         do
         {
-            DecodeUpdate(input.Slice(consumed, 22), out long next, out long delta);
+            DecodeUpdate(input.Slice(consumed, CounterRequestBytes), out long next, out long delta);
             if (!Apply(next, delta)) break;
-            Encode(bytes.Slice(written, 18));
-            consumed += 22;
-            written += 18;
+            Encode(bytes.Slice(written, CounterReplyBytes));
+            consumed += CounterRequestBytes;
+            written += CounterReplyBytes;
         }
-        while (written + 18 <= Small && input.Length - consumed >= 22 &&
-            ReadUInt16BigEndian(input[consumed..]) == 0x8290);
-        return consumed == 0 ? Fail(22, 1008) : new(consumed, written);
+        while (written + CounterReplyBytes <= Small && input.Length - consumed >= CounterRequestBytes &&
+            ReadUInt16BigEndian(input[consumed..]) == MaskedCounterHeader);
+        return consumed == 0 ? Fail(CounterRequestBytes, 1008) : new(consumed, written);
     }
 
     // Bound the borrow to one chunk, even for a 64-bit wire length. Control
@@ -248,7 +261,7 @@ internal struct RealtimeState
         if (payload.IsEmpty && stream.Remaining > 0) return new(header, 0);
         int limit = stream.Compressed ? WebSocketDeflate.Block : EchoStream.Chunk;
         int count = Math.Min(Math.Min(payload.Length, stream.Remaining), limit);
-        int offset = count <= 125 ? 2 : 4;
+        int offset = count <= WebSocketFrame.MaxShortPayload ? 2 : 4;
         var bytes = Output(offset + count);
         var data = bytes.AsSpan(offset, count);
         WebSocketFrame.Decode(payload[..count], data, stream.Mask);

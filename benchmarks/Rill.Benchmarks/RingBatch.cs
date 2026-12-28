@@ -97,7 +97,7 @@ internal sealed unsafe class RingBatch : IDisposable
             uint pending = tail - Volatile.Read(ref *(uint*)(ring.sq + p.Sq.Head));
             if (pending > operations) throw new IOException("Invalid submission head");
             enters++;
-            long n = Enter(426, ring.fd, pending, operations, GetEvents, 0, 0);
+            long n = Enter(EnterSyscall, ring.fd, pending, operations, GetEvents, 0, 0);
             if (n < 0 && Marshal.GetLastPInvokeError() != -Interrupted)
                 throw new Win32Exception(Marshal.GetLastPInvokeError());
         } while (Volatile.Read(ref cqTail) - head < operations);
