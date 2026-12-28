@@ -74,3 +74,7 @@ delta('Median',...fields.map(k=>median(deltas,d=>d[k]).toFixed(3)),'—')
 delta('Maximum',...fields.map(k=>Math.max(...deltas.map(d=>d[k])).toFixed(3)),deltas.filter(within).length+'/8')
 out.push('',deltas.every(within)?'Every pair met the repeatability budgets.':'At least one identical-binary pair exceeded a repeatability budget.')
 writeFileSync(join(dir,'summary.md'),out.join('\n')+'\n')
+if (process.argv.includes('--require-repeatable') && !deltas.every(within)) {
+  console.error('Identical binaries exceeded the calibration limits. Do not accept a performance win from this comparison.')
+  process.exitCode=1
+}

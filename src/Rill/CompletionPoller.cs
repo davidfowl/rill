@@ -12,6 +12,8 @@ internal sealed class CompletionPool(int capacity) : IDisposable
 {
     const int PageShift = 6, PageSize = 1 << PageShift;
     internal const int InlineBytes = 64;
+    internal const int OverlappedBytes = 4 * sizeof(ulong);
+    internal const int DataOffset = OverlappedBytes + sizeof(ulong);
     [InlineArray(InlineBytes)]
     internal struct Buffer { byte first; }
 
@@ -30,7 +32,9 @@ internal sealed class CompletionPool(int capacity) : IDisposable
 
     sealed class Page
     {
-        internal readonly Cell[] Cells = new Cell[PageSize];
+        // Isolate long-lived pins from the compacting heaps. The handle
+        // also keeps the page alive if native retirement itself fails.
+        internal readonly Cell[] Cells = GC.AllocateArray<Cell>(PageSize, pinned: true);
         internal GCHandle Pin;
         internal readonly nint Address;
         internal Page()
@@ -43,9 +47,15 @@ internal sealed class CompletionPool(int capacity) : IDisposable
     readonly Page?[] reads = new Page[1 + (capacity - 1) / PageSize];
     readonly Page?[] writes = new Page[1 + (capacity - 1) / PageSize];
 
-    Page Get(Page?[] pages, int index)
+    static Page Get(Page?[] pages, int index)
     {
-        lock (pages) return pages[index] ??= new Page();
+        lock (pages)
+        {
+            if (pages[index] is { } previous) return previous;
+            var page = new Page();
+            Volatile.Write(ref pages[index], page);
+            return page;
+        }
     }
 
     internal ref Cell At(int id, bool write, out nint data)
@@ -53,7 +63,7 @@ internal sealed class CompletionPool(int capacity) : IDisposable
         var pages = write ? writes : reads;
         int index = (id - 1) >> PageShift, slot = (id - 1) & (PageSize - 1);
         var page = Volatile.Read(ref pages[index]) ?? Get(pages, index);
-        data = page.Address + slot * Unsafe.SizeOf<Cell>() + 40;
+        data = page.Address + slot * Unsafe.SizeOf<Cell>() + DataOffset;
         return ref page.Cells[slot];
     }
 
@@ -90,6 +100,18 @@ internal abstract class CompletionPoller(CompletionPool pool) : Poller
     internal sealed override void Arm(nint fd, bool write, bool first, long key) =>
         throw new NotSupportedException("A completion needs a connection and a buffer range.");
 
+    // A custom MemoryManager can run arbitrary user code in GetSpan.
+    // Copy under the service turn's exception boundary, outside the home
+    // gate. A pending or completed send already owns its staging bytes.
+    internal void PrepareWrite(int id, ref Connection c)
+    {
+        ref var op = ref pool.At(id, true, out _);
+        if (Volatile.Read(ref op.State) != Idle) return;
+        op.Kind = c.Pending.IsFile ? CompletionKind.PollWrite : CompletionKind.Send;
+        op.Length = c.Pending.IsFile ? 0 : Math.Min(c.Pending.Length, CompletionPool.InlineBytes);
+        if (op.Length > 0) c.Pending.Span[..op.Length].CopyTo(op.Data);
+    }
+
     // Called under the home publication gate when stealing is enabled.
     // A packet can race with a timer turn, including during Submit itself.
     internal bool Start(int id, ref Connection c, bool write, int maxInput)
@@ -101,13 +123,7 @@ internal abstract class CompletionPoller(CompletionPool pool) : Poller
         op.Tag = c.Tag(id);
         op.Token = (((op.Token >> 32) + 1) & int.MaxValue) << 32 | (uint)id | (write ? WriteBit : 0);
         op.Offset = 0;
-        if (write)
-        {
-            op.Kind = c.Pending.IsFile ? CompletionKind.PollWrite : CompletionKind.Send;
-            op.Length = c.Pending.IsFile ? 0 : Math.Min(c.Pending.Length, CompletionPool.InlineBytes);
-            if (op.Length > 0) c.Pending.Span[..op.Length].CopyTo(op.Data);
-        }
-        else
+        if (!write)
         {
             op.Kind = CompletionKind.Receive;
             op.Length = Math.Min(maxInput - (c.End - c.Start), CompletionPool.InlineBytes);
@@ -145,7 +161,7 @@ internal abstract class CompletionPoller(CompletionPool pool) : Poller
 
     // Consume staged bytes once, even if the next turn has a smaller
     // budget or the end of the current pooled array cuts through a frame.
-    internal int Transfer(int id, bool write, Span<byte> destination = default)
+    int Transfer(int id, bool write, Span<byte> destination = default)
     {
         var slot = pool.Find(id, write);
         if (slot.IsEmpty) return Retry;
@@ -191,7 +207,14 @@ internal abstract class CompletionPoller(CompletionPool pool) : Poller
         if (state == Posted)
         {
             pool.At(id, write, out nint address);
-            Cancel(fd, op.Token, address);
+            try { Cancel(fd, op.Token, address); }
+            catch
+            {
+                // Never let a failed request suppress a later retry. A
+                // concurrent target may already have published its result.
+                Interlocked.CompareExchange(ref op.State, Posted, Canceling);
+                throw;
+            }
         }
         if (state is Posted or Canceling) return false;
         Volatile.Write(ref op.State, Idle);

@@ -10,7 +10,7 @@ vars == <<life, closing, phase, generation, owed, acks>>
 Ticket(d) == <<life, d, generation[d]>>
 
 Init ==
-    /\ life = 1 /\ ~closing
+    /\ life = 1 /\ closing = FALSE
     /\ phase = [d \in Directions |-> "idle"]
     /\ generation = [d \in Directions |-> 0]
     /\ owed = {} /\ acks = {}
@@ -25,7 +25,7 @@ Post(d) ==
     /\ UNCHANGED <<life, closing, acks>>
 
 BeginClose ==
-    /\ life <= 2 /\ ~closing /\ closing'
+    /\ life <= 2 /\ ~closing /\ closing' = TRUE
     /\ UNCHANGED <<life, phase, generation, owed, acks>>
 
 Cancel(d) ==
@@ -61,7 +61,7 @@ Release(d) ==
 
 FinishClose ==
     /\ closing /\ \A d \in Directions : phase[d] = "idle"
-    /\ life' = life + 1 /\ ~closing'
+    /\ life' = life + 1 /\ closing' = FALSE
     /\ UNCHANGED <<phase, generation, owed, acks>>
 
 Next ==

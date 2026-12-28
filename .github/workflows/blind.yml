@@ -1,10 +1,12 @@
 name: Blinded WebSocket A/A
 
 on:
-  push:
-    branches: [perf/ready-prefix]
-    paths: [scripts/blind-baseline.sh]
   workflow_dispatch:
+    inputs:
+      require_repeatable:
+        description: Reject an unstable calibration before comparing a candidate
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -34,6 +36,9 @@ jobs:
           sudo apt-get install -y nettle-dev
       - name: Run eight blinded pairs
         run: bash scripts/blind-baseline.sh
+      - name: Check identical-binary variation
+        if: inputs.require_repeatable
+        run: node scripts/blind-baseline-report.mjs artifacts/blind --require-repeatable
       - name: Save measurements
         if: always()
         run: |

@@ -10,7 +10,7 @@ internal sealed class IocpPoll : CompletionPoller
     const int Pending = 997, NotFound = 1168, WaitTimeout = 258;
     const uint StatusCancelled = 0xc0000120; // NTSTATUS in OVERLAPPED.Internal
     const nuint WakeKey = 0, SocketKey = 1, FailedKey = 2;
-    const int OverlappedBytes = 32, TokenBytes = sizeof(ulong);
+    const int OverlappedBytes = CompletionPool.OverlappedBytes;
 
     [StructLayout(LayoutKind.Sequential)]
     struct Buffer { public uint Length; public nint Address; }
@@ -57,7 +57,7 @@ internal sealed class IocpPoll : CompletionPoller
         // Winsock captures WSABUF during submission. Only its payload and
         // OVERLAPPED must remain pinned until the port returns the packet.
         var buffer = new Buffer { Length = (uint)length, Address = address };
-        nint operation = address - TokenBytes - OverlappedBytes;
+        nint operation = address - CompletionPool.DataOffset;
         uint flags = 0;
         int rc = kind switch
         {
@@ -76,7 +76,7 @@ internal sealed class IocpPoll : CompletionPoller
     {
         // The original packet retires the slot, even when cancellation
         // wins or the operation already completed before this request.
-        if (CancelIoEx(fd, address - TokenBytes - OverlappedBytes) == 0)
+        if (CancelIoEx(fd, address - CompletionPool.DataOffset) == 0)
         {
             int error = Marshal.GetLastPInvokeError();
             if (error != NotFound) throw new Win32Exception(error);

@@ -1,0 +1,19 @@
+source=e57dc0eccb7b4e1129d8a9f3bea563e2973faf65 harness=1790a2128167ac3d486b05a9d14a1dfa04cc5b2b rid=linux-x64 pairs=8
+study=isolated315 client=0,1 server=2,3 policy=SCHED_OTHER warm=4 seconds=4
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+assignment_sha256=39886e48e954c7dd72be3b3f6d53d70b02b7033ac9d5ce0b59ad187a498d3454
+Linux 7.0.0-1021-aws x86_64 GNU/Linux
+Architecture:                            x86_64
+Model name:                              Intel(R) Xeon(R) 6975P-C
+Thread(s) per core:                      2
+Hypervisor vendor:                       KVM
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    0      0 0:0:0:0
+  3    1      0 1:1:1:0
+11.0.101
+Microsoft.NETCore.App 11.0.1
+15.2.0
+3.10.2
+37a5b3d1cef7b93d32764590f9bc7b2bbae595a69deb1d784f7628dabaac2a1a  pressure.csv

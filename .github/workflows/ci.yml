@@ -37,9 +37,12 @@ jobs:
           RILL_API: inline-timed
       - name: Exercise real completion backends on HTTP, Redis and WebSockets
         if: runner.os == 'Windows' || runner.os == 'Linux'
-        run: node tests/interop.mjs
+        run: |
+          node tests/interop.mjs
+          dotnet benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll bench 1 2 3 2 all Balanced
         env:
           RILL_API: inline-timed
+          RILL_TIMERS: HierarchicalWheel
           RILL_IOCP: ${{ runner.os == 'Windows' && '1' || '0' }}
           RILL_RING: ${{ runner.os == 'Linux' && '1' || '0' }}
       - run: node tests/interop.mjs --samples

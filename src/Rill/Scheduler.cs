@@ -286,7 +286,7 @@ public sealed partial class Server<TProtocol, TState>
             if (config.PollTrial != null) finishBatch = config.FinishReadyBatch;
 #endif
             int interval = DefaultPollIntervalTurns, turns = 0;
-            int maxWaitUs = canSteal ? StealRecheckUs : config.UseIoUring ? ShutdownRecheckUs : IdleWaitUs;
+            int maxWaitUs = canSteal ? StealRecheckUs : Completion != null ? Timers.MaxWaitUs : IdleWaitUs;
 #if RILL_IDLE_PROBES
             int remaining = 0;
 #endif
@@ -364,7 +364,11 @@ public sealed partial class Server<TProtocol, TState>
                     turns++;
                     Outcome status;
                     var home = canSteal ? server.shards[c.Home] : this;
-                    try { status = Service(ref c, ref entry.ProtocolState, id, home); }
+                    try
+                    {
+                        status = Service(ref c, ref entry.ProtocolState, id, home);
+                        if (status == Outcome.Write) home.Completion?.PrepareWrite(id, ref c);
+                    }
                     catch { Interlocked.Increment(ref server.faults); status = Outcome.Closed; }
                     if (status == Outcome.Closed)
                     {

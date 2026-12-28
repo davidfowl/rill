@@ -83,10 +83,7 @@ internal sealed class UringPoll : CompletionPoller
             ref var offsets = ref ring.p.Sq;
             ref uint head = ref Word(sq, offsets.Head);
             ref uint tail = ref Word(sq, offsets.Tail);
-            uint start = tail;
-            if (Volatile.Read(ref head) != start) throw new IOException("Unsubmitted io_uring request");
-            ring.Slots[(int)(start & (ring.p.SqCount - 1))] = request;
-            Volatile.Write(ref tail, start + 1);
+            uint start = PollRing.Publish(sq, in offsets, ring.Slots, in request);
             while (true)
             {
                 long n = Enter(EnterSyscall, ring.fd, 1, 0, 0, 0, 0);
@@ -158,36 +155,45 @@ internal sealed class UringPoll : CompletionPoller
         var entries = Completions(cq, offsets);
         uint count = Math.Min(Volatile.Read(ref tail) - start, (uint)output.Length);
         int ready = 0;
-        for (uint i = 0; i < count; i++)
+        uint taken = 0;
+        try
         {
-            var c = entries[(int)((start + i) & (ring.p.CqCount - 1))];
-            if ((c.Flags & More) != 0) throw new IOException("Unexpected multishot completion");
-            if (c.Id == WakeId)
+            while (taken < count)
             {
-                if (c.Result < 0 && c.Result != -Canceled) throw new Win32Exception(-c.Result);
-                wakeArmed = false;
-                Signal(signal, false);
-                Volatile.Write(ref wakePosted, 0);
-            }
-            else if (c.Id == CancelId)
-            {
-                // A cancel can race a successful operation. Only its target
-                // CQE retires the buffer, irrespective of completion order.
-                if (c.Result is not (0 or -NoEntry or -Already or -Canceled))
-                    throw new Win32Exception(-c.Result);
-            }
-            else
-            {
-                int result = c.Result switch
+                var c = PollRing.Read(entries, unchecked(start + taken), ring.p.CqCount);
+                taken++;
+                if ((c.Flags & More) != 0) throw new IOException("Unexpected multishot completion");
+                if (c.Id == WakeId)
                 {
-                    -Canceled or -WouldBlock or -PosixInterrupted => Retry,
-                    < 0 => -1,
-                    _ => c.Result
-                };
-                output[ready++] = Complete(c.Id, result);
+                    if (c.Result < 0 && c.Result != -Canceled) throw new Win32Exception(-c.Result);
+                    wakeArmed = false;
+                    Signal(signal, false);
+                    Volatile.Write(ref wakePosted, 0);
+                }
+                else if (c.Id == CancelId)
+                {
+                    // A cancel can race a successful operation. Only its target
+                    // CQE retires the buffer, irrespective of completion order.
+                    if (c.Result is not (0 or -NoEntry or -Already or -Canceled))
+                        throw new Win32Exception(-c.Result);
+                }
+                else
+                {
+                    int result = c.Result switch
+                    {
+                        -Canceled or -WouldBlock or -PosixInterrupted => Retry,
+                        < 0 => -1,
+                        _ => c.Result
+                    };
+                    output[ready++] = Complete(c.Id, result);
+                }
             }
         }
-        Volatile.Write(ref head, start + count);
+        finally
+        {
+            // Even a diagnostic failure must not replay earlier completions.
+            Volatile.Write(ref head, unchecked(start + taken));
+        }
         return ready;
     }
 

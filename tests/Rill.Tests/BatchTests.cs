@@ -15,6 +15,7 @@ static class BatchTests
 
     internal static void Run()
     {
+        Wraparound();
         // io_uring_params embeds three reserved words. Verify that the
         // managed field aliases the same bytes passed to the kernel.
         Parameters parameters = default;
@@ -72,13 +73,42 @@ static class BatchTests
             Reject<ObjectDisposedException>(() => _ = mapping.Sq.Length);
             Reject<ObjectDisposedException>(() => _ = mapping.Cq.Length);
             Reject<ObjectDisposedException>(() => _ = mapping.Slots.Length);
-            using var poller = new PollRing(64);
+            using var pool = new CompletionPool(64);
+            using var poller = new UringPoll(pool, 64);
             poller.Wake();
             if (poller.Wait(new long[1], 1_000_000, []) != 0) throw new Exception("Spurious ring event");
         }
         Exercise("send");
         Exercise("duplex");
         TestReadAhead();
+    }
+
+    static void Wraparound()
+    {
+        const int RingBytes = 128, Capacity = 2;
+        Span<byte> ring = stackalloc byte[RingBytes];
+        Span<Submission> slots = stackalloc Submission[Capacity];
+        ring.Clear();
+        var offsets = new Offsets { Head = 0, Tail = 4, ArrayOrFlags = 32, B = 48 };
+        var indices = Indices(ring, offsets);
+        for (int i = 0; i < Capacity; i++) indices[i] = (uint)i;
+        // Exercise both the physical ring wrap and the unsigned counter wrap.
+        Word(ring, offsets.Head) = Word(ring, offsets.Tail) = uint.MaxValue - 1;
+        for (int i = 0; i < 3 * Capacity; i++)
+        {
+            ulong key = 0xabc1234500000000UL | (uint)i;
+            var request = new Submission { Opcode = 6, Fd = 42, OperationFlags = 4, Id = key };
+            uint head = PollRing.Publish(ring, in offsets, slots, in request);
+            int index = i % Capacity;
+            var entry = slots[(int)indices[index]];
+            if (entry.Id != key || entry.Fd != 42 || entry.Opcode != 6 || entry.OperationFlags != 4 ||
+                Word(ring, offsets.Tail) != unchecked(head + 1)) throw new Exception("Bad SQ entry");
+            var entries = Completions(ring, offsets);
+            entries[index] = new Completion { Id = key, Result = 1 };
+            if (PollRing.Read(entries, head, Capacity).Id != key) throw new Exception("Bad CQ entry");
+            Word(ring, offsets.Head) = unchecked(head + 1);
+        }
+        Console.WriteLine("Synthetic io_uring queue wraparound passed.");
     }
 
     // Preload a known prefix, then withhold the suffix until Flush returns.

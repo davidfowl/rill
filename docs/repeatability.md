@@ -31,5 +31,18 @@ Run the control from a fresh checkout with the source history, four available lo
 
 ```sh
 bash scripts/blind-baseline.sh
-node scripts/blind-baseline-report.mjs artifacts/blind
+node scripts/blind-baseline-report.mjs artifacts/blind --require-repeatable
 ```
+
+## Blinded rerun
+
+The [first control](https://github.com/davidfowl/rill/actions/runs/52276487484) rebuilt the original source with the installed .NET 11 toolchain. Both labels ran the very same executable on a given host. The fresh executables differ from the historical binary. The Arm64 runner was a Neoverse N2. The original was a V3.
+
+| Host | Pairs within all four budgets | Largest verified-rate difference | Largest CPU difference | Largest scheduled p99 difference | Largest late-share difference |
+|---|---:|---:|---:|---:|---:|
+| [Xeon 6975P-C](../benchmarks/results/blind/x64/summary.md) | 1/8 | 0.041% | 0.505% | 154.308% | 9.619 pp |
+| [Neoverse N2](../benchmarks/results/blind/arm64/summary.md) | 4/8 | 5.810% | 3.733% | 17.844% | 0.002 pp |
+
+Both calibrations failed. The N2 was overloaded. Almost every update missed the deadline, so the small spread in its late fraction says little about latency stability. On x64 the cutoff rate barely moved even when scheduled p99 varied widely.
+
+The manual [control workflow](../.github/workflows/blind.yml) now fails on any out-of-budget pair by default and saves the complete measurements either way. For a candidate, first run this control at the same placement, load and build settings on the intended host. Check that the baseline sustains the offered rate. Fix an unstable test before ranking changes. Then interleave baseline and candidate in fresh randomized pairs, keep the labels hidden through scoring and confirm on a second rotation. A stable control alone cannot establish a win.

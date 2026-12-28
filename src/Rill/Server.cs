@@ -267,7 +267,17 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
     {
         ref var entry = ref live.Entry(key);
         ref var c = ref entry.Transport;
-        if (completions != null && stopping) shards[c.Home].Completion!.Retire(key, c.Fd);
+        if (completions != null && stopping)
+        {
+            try { shards[c.Home].Completion!.Retire(key, c.Fd); }
+            catch (Exception ex)
+            {
+                // A failed cancellation still owes a target. Interrupt the
+                // stream, continue closing other sockets and drain the port.
+                Interlocked.CompareExchange(ref fatal, ex, null);
+                Native.shutdown(c.Fd, 2);
+            }
+        }
         if (Protocols)
         {
             var home = shards[c.Home];
@@ -294,15 +304,21 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         foreach (var shard in shards) shard.Thread.Join();
         listenerPoll.Dispose();
         Native.Close(listener);
-        live.CloseAll(this);
-        // Native code only touches the staging cells. Keep them pinned
-        // across socket close until every outstanding target has retired.
-        if (completions != null)
+        try
         {
-            foreach (var shard in shards) shard.Completion!.Drain();
-            completions.Dispose();
+            live.CloseAll(this);
+            // Native code only touches the staging cells. Keep them pinned
+            // across socket close until every outstanding target has retired.
+            if (completions != null)
+            {
+                foreach (var shard in shards) shard.Completion!.Drain();
+                completions.Dispose();
+            }
         }
-        foreach (var shard in shards) { shard.Timers.Stop(); shard.Poll.Dispose(); }
+        finally
+        {
+            foreach (var shard in shards) { shard.Timers.Stop(); shard.Poll.Dispose(); }
+        }
 #if RILL_POLL_PAIR
         pair?.Dispose();
         ReportPollTrial();
