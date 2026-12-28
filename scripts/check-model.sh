@@ -130,14 +130,16 @@ done
 # A later admission or yield cannot run ahead of a ready prefix.
 java -XX:+UseParallelGC -Xmx512m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup \
   -metadir "$out/ReadyPrefix" -config model/ReadyPrefix.cfg model/ReadyPrefix.tla | tee "$out/ReadyPrefix.log"
-sed 's/TailFirst = FALSE/TailFirst = TRUE/' model/ReadyPrefix.cfg > "$out/negative/ReadyPrefix.cfg"
-if java -XX:+UseParallelGC -Xmx512m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup \
-    -metadir "$out/negative/prefix" -config "$out/negative/ReadyPrefix.cfg" model/ReadyPrefix.tla \
-    > "$out/negative/prefix.log" 2>&1; then
-  echo "The deliberately reversed queue precedence passed unexpectedly" >&2
-  exit 1
-fi
-grep -F 'Invariant Equivalent is violated' "$out/negative/prefix.log"
+for bug in TailFirst LoseTerminal; do
+  sed "s/$bug = FALSE/$bug = TRUE/" model/ReadyPrefix.cfg > "$out/negative/$bug.cfg"
+  if java -XX:+UseParallelGC -Xmx512m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup \
+      -metadir "$out/negative/$bug" -config "$out/negative/$bug.cfg" model/ReadyPrefix.tla \
+      > "$out/negative/$bug.log" 2>&1; then
+    echo "Ready prefix passed unexpectedly with $bug" >&2
+    exit 1
+  fi
+  grep -F 'Invariant Equivalent is violated' "$out/negative/$bug.log"
+done
 
 # Only the target completion can relinquish an outstanding kernel reference.
 java -Xmx256m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup \

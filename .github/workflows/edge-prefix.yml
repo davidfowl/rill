@@ -2,9 +2,6 @@ name: Private epoll and short TCP reads
 
 on:
   workflow_dispatch:
-  push:
-    branches: [perf/edge-prefix]
-    paths: [scripts/profile-prefix.sh]
 
 permissions:
   contents: read
@@ -56,6 +53,8 @@ jobs:
           fi
           test -x "$PROFILE_PERF"
           bash scripts/compare-ring-submit.sh --epoll
+      - name: Validate the rotations, counters and sample counts
+        run: node scripts/edge-prefix-report.mjs artifacts/edge-prefix
       - name: Preserve process and sender counters
         if: always()
         run: |

@@ -1,0 +1,37 @@
+revision=45e5f1d2f899796c6af27802fcd7debd154e3cb7 cpus=0,1,2,3 rounds=3 warm=2 seconds=4
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+sessions=4096 policy=batch paired=1 slack_ns=1 offers=150000,315000 loaded_ns=1000
+study=edge-prefix
+Linux 6.18.64 x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 0:0:0:0
+  2    2      0 1:1:1:0
+  3    3      0 1:1:1:0
+  4    4      0 2:2:2:0
+400000 100000
+11.0.101
+Microsoft.NETCore.App 11.0.1
+rustc 1.90.0 (1159e78c4 2025-09-14)
+14.2.0
+3.10.1
+e027fba8ae10230f57c31e91fb7c986aef850be88bc84d60fa8ce687e2dfc715  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+9b6ecc77184b645816f8a4dc817e75408bc9bdc1c5783274a2cfeba98287741c  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+13bd92eb1af842e0391f9d54a11ea3d3e9c4d8050aceea498edcbcd1b6b04ffe  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+c971ca90ca73588eed94cc07c22a0e1c90cea82eb9f74616bf32fbcdd193d711  artifacts/peers/aot-speed/RillAot
+01917417e40bfb7ee5a8884a60c6ab0857b8889b16f30fa47111f6b5332bfce8  artifacts/peers/cpp-matched
+c1d452a2f9f6141a503a9f3f21a13ca3d79fe2b9730726118bad9f6c8d29af9a  artifacts/peers/rust/release/tokio-matched
+fe4ef5bfa5bbae45da4e607280487026a65348ad7810da4bc25bf73ba84911c0  scripts/compare-ring-submit.sh
+18befc71e9a9c7a7fe3e5f7b5cbbe4bf4e05122c32007fcf03ff0605efb97400  src/Rill/Poller.cs
+5f87a460587bbb4762e02aec1b16339bedd9a618d1cb66d70107628dea69a2b2  src/Rill/Scheduler.cs
+f7bdbe2160c90136660559d367b5102c42ef5c7ea04929b7663837c40c5d18a9  src/Rill/Transport.cs
+a272a2237b5eb71a8d7c84185e7c5b85d998dba4d60d180d25e3f3a241de03b8  scripts/profile-prefix.sh
+403bd87998a8843fe6d8f733f04d1fa19ede5608b3e6c6f5e5c189bfa9a36cb3  benchmarks/Rill.Benchmarks/RefreshLab.cs

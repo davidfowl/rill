@@ -102,7 +102,9 @@ This is a bounded safety check. It assumes exclusive turns and an atomic publica
 
 [ReadyPrefix](ReadyPrefix.tla) checks a single owner against the original FIFO. Polls return up to three cookies in any order, including duplicates and a rejected generation. The owner can compact an empty queue's new arrivals in place. A later timer, admission or yield either coalesces with a queued slot or joins the linked tail. A poll cannot overwrite an unconsumed prefix.
 
-TLC compares order, membership, uniqueness and depth after every transition. Under weak fairness for dequeue, each queued slot eventually gets a turn. The negative control serves a later linked slot first. It breaks FIFO order as soon as both parts contain work. This model assumes atomic owner actions and a correct generation check. It abstracts timer payloads, callback duration, the OS and concurrent producers before their work reaches the owner.
+TLC compares order, membership, uniqueness and depth after every transition. Under weak fairness for dequeue, each queued slot eventually gets a turn. A batch may mark one cookie for a terminal drain. The next turn must observe that request even if the slot is already queued or appeared earlier in the batch. The model retires that obligation at dequeue. The short-read experiment conservatively keeps the flag set for the rest of the connection.
+
+Two negative controls serve a later linked slot first or discard a terminal flag on a duplicate. Each must violate equivalence to the reference FIFO. This model assumes atomic owner actions and a correct generation check. It abstracts timer payloads, callback duration, the OS and concurrent producers before their work reaches the owner. Socket tests exercise the actual TCP reads and half-close handling.
 
 ## When can completion storage be reused?
 

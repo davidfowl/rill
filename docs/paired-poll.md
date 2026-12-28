@@ -4,6 +4,8 @@
 
 **Keep the private poller.** Sharing readiness helped some continuous runs. Under the 315K/s arrival schedule, all nine comparisons of shared versus private polling across the three machines cost more server CPU per update and verified fewer replies by the cutoff. None of the 81 scheduled trials met the rate, CPU and latency targets together.
 
+The [private poller follow-up](edge-prefix.md) tests the short-read hint with the same ready queue as level-triggered epoll on four workers.
+
 ## Where Tokio leads
 
 The following are medians of three runs per cell. Throughput is thousands of verified updates/s. CPU is server µs per verified update. The scheduled columns count replies by second four. The EPYC guest has four CPUs of quota. The Xeon presents each side with two SMT siblings on **one** physical core. The N2 presents four separate cores. Compare across servers within a row.

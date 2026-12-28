@@ -1,0 +1,44 @@
+revision=45e5f1d2f899796c6af27802fcd7debd154e3cb7 cpus=0,1,2,3 rounds=3 warm=2 seconds=4
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+sessions=4096 policy=batch paired=1 slack_ns=1 offers=150000,315000 loaded_ns=1000
+study=edge-prefix
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               GenuineIntel
+Model name:                              INTEL(R) XEON(R) PLATINUM 8573C
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+11.0.101
+Microsoft.NETCore.App 8.0.6
+Microsoft.NETCore.App 8.0.22
+Microsoft.NETCore.App 8.0.34
+Microsoft.NETCore.App 9.0.6
+Microsoft.NETCore.App 9.0.23
+Microsoft.NETCore.App 10.0.8
+Microsoft.NETCore.App 10.0.11
+Microsoft.NETCore.App 10.0.16
+Microsoft.NETCore.App 11.0.1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+15.2.0
+3.10.2
+4284b6a8f299f397178406005d9c81f7f72e11faaeb15977099527d086a966e9  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
+9eed1c9b1b57e00071b50aa32e6e66dfd5f6bded6543ef0df516fd3fa736438b  benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
+6c23117dd8d879409457679e21f251795a5d17da18ad2e13da9659e8c683b59e  artifacts/peers/librill_wire.so
+bf5d9accda6bc41a40654f732ee6d4ab75b6f6fcda921980087ae95198ffd92a  artifacts/peers/http.bin
+aedd98114c9446c1c1eb913e1d038e7824e6cbc5a9ed6e4d9b8072b0b46f4801  artifacts/peers/redis.bin
+2a1f9b6de907b9b5acc4e6d7732eabf29b4fc6064469ce2feab2dd2621990e35  artifacts/peers/aot-speed/RillAot
+49913ec11a48dc15b3f56989a4d33c3660f39586244c019ffa4fefd063540912  artifacts/peers/cpp-matched
+76f0a17dcf734d3f481462a18d66ff504633b2ed04b65d6b87f8931b867861b2  artifacts/peers/rust/release/tokio-matched
+fe4ef5bfa5bbae45da4e607280487026a65348ad7810da4bc25bf73ba84911c0  scripts/compare-ring-submit.sh
+18befc71e9a9c7a7fe3e5f7b5cbbe4bf4e05122c32007fcf03ff0605efb97400  src/Rill/Poller.cs
+5f87a460587bbb4762e02aec1b16339bedd9a618d1cb66d70107628dea69a2b2  src/Rill/Scheduler.cs
+f7bdbe2160c90136660559d367b5102c42ef5c7ea04929b7663837c40c5d18a9  src/Rill/Transport.cs
+a272a2237b5eb71a8d7c84185e7c5b85d998dba4d60d180d25e3f3a241de03b8  scripts/profile-prefix.sh
+403bd87998a8843fe6d8f733f04d1fa19ede5608b3e6c6f5e5c189bfa9a36cb3  benchmarks/Rill.Benchmarks/RefreshLab.cs
+perf version 7.0.14

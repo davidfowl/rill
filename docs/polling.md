@@ -4,6 +4,8 @@ Rill accepts TCP connections on one thread. Each worker owns one poller and one 
 
 See [Linux call costs and readiness batching](kernel.md) for a burst test and two controls that reduce repeated level-triggered notifications.
 
+The [private epoll experiment](edge-prefix.md) gives level and edge triggering the same ready queue. It isolates the extra read needed to reach would-block and checks what happens when the last packet carries FIN.
+
 Each listener and worker [owns its event storage](wait-storage.md). A returned count bounds the records decoded on that wait. An earlier, larger batch can leave valid-looking cookies in the rest of the span.
 
 Every `stackalloc` has a compile-time length. A worker reserves 64 tags and passes only `tags[..config.PollBatch]` to the poller. A smaller batch reduces the kernel return limit while the stack reservation stays fixed. The listener asks for one event.

@@ -1,0 +1,21 @@
+source=45e5f1d2f899796c6af27802fcd7debd154e3cb7 harness=45e5f1d2f899796c6af27802fcd7debd154e3cb7 rid=linux-x64 pairs=8
+study=paired315 cpus=0,1,2,3 policy=SCHED_BATCH warm=2 seconds=4 slack_ns=1 completions=fifo
+gc=server build=NativeAOT-Speed reuse=1 finish=1 timers=HierarchicalWheel wire=nettle
+assignment_sha256=921355d8d3e1dd42c526ea087f6b132fd8439b7ea3e190aabf8ef87ced22cbc3
+poll=level
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Model name:                              INTEL(R) XEON(R) PLATINUM 8573C
+Thread(s) per core:                      2
+Hypervisor vendor:                       Microsoft
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    0      0 0:0:0:0
+  2    1      0 1:1:1:0
+  3    1      0 1:1:1:0
+11.0.101
+Microsoft.NETCore.App 11.0.1
+15.2.0
+3.10.2
+d80e19b5fbbc1280fde3fbb6406e1f7747e5c9086cef28a96054ea9047f564bd  lanes.csv
+5e325bd0b8964859f16ad6e1acd89fccb7a35d17c6a62872e931c4d3666cf1b0  pressure.csv

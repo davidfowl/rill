@@ -4,6 +4,7 @@ Transport throughput runs use TCP loopback on Linux. The poller diagnostics also
 
 | Study | Data | How to repeat |
 |---|---|---|
+| Private epoll, stream reads and CPU profiles | [Local](edge-prefix/local/summary.md) · [x64](edge-prefix/x64/summary.md) · [Arm64](edge-prefix/arm64/summary.md) | [Trigger and drain controls](../../docs/edge-prefix.md) |
 | Receive buffer reuse, partial frames and TCP | [EPYC](input/local/summary.md) · [Hosted x64](input/x64/summary.md) · [Arm64](input/arm64/summary.md) | [Input replay, assembly and controls](../../docs/input.md) |
 | Connected-socket completion smoke tests | [Windows IOCP](completions/iocp.csv) · [Linux io_uring](completions/io_uring.csv) | [Scope and settings](../../docs/completions.md) |
 | Blinded identical-binary WebSocket runs | [Original Arm64](net11/arm64/repeatability.md) · [Arm64 rerun](blind/arm64/summary.md) · [x64 rerun](blind/x64/summary.md) | [Repeatability checks](../../docs/repeatability.md) |
