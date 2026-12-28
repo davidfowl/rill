@@ -29,6 +29,7 @@ for name in private shared; do
   mkdir -p "$stage/$name"
   git archive "${!name}" Directory.Build.props global.json src samples benchmarks/peers/RillAot benchmarks/Rill.Benchmarks \
     | tar -x -C "$stage/$name"
+  cp Directory.Build.props global.json "$stage/$name/"
   (cd "$stage/$name" && dotnet publish benchmarks/peers/RillAot -c Release -r "$rid" -m:1 \
     -p:CppCompilerAndLinker=gcc -p:UseSharedCompilation=false -p:OptimizationPreference=Speed \
     --artifacts-path "$stage/build-$name" -o artifacts/peers/aot)

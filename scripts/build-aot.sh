@@ -29,6 +29,7 @@ if [[ ${REFERENCE:-0} == 1 ]]; then
   ref=$(mktemp -d "$root/artifacts/aot-reference.XXXXXXXX")
   git archive 87ad006b0e78fa81ad846c81a73229e75c8f4a6a Directory.Build.props global.json src samples benchmarks |
     tar -x -C "$ref"
+  cp Directory.Build.props global.json "$ref/"
   (cd "$ref" && dotnet publish "${args[@]}" -o "$root/artifacts/peers/aot-reference")
 fi
 
@@ -39,5 +40,6 @@ if [[ ${MATCH_STORAGE:-0} == 1 ]]; then
   ref=$(mktemp -d "$root/artifacts/speed-base.XXXXXXXX")
   git archive 5c6ef0d69bc095bc6896b828622febd8d102d1f5 Directory.Build.props global.json src samples benchmarks |
     tar -x -C "$ref"
+  cp Directory.Build.props global.json "$ref/"
   (cd "$ref" && dotnet publish "${args[@]}" -o "$root/artifacts/peers/aot-speed-base" -p:OptimizationPreference=Speed)
 fi

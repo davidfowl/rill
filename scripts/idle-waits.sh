@@ -2,7 +2,7 @@
 # Linux x64/arm64. Run after a Release build of Rill.Benchmarks with Nettle installed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app=$PWD/benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=$PWD/benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 base=f37aa6585a303a88cdb35d704c1912372b114eff
 candidate=${IDLE_VERSION:-$(git rev-parse HEAD)}
 [[ $candidate =~ ^[0-9a-f]{40}$ ]]
@@ -32,7 +32,7 @@ unset RILL_WS_WORKER_CPUS RILL_NET_CPUS RILL_SERVER_CPUS DOTNET_PROCESSOR_COUNT
   uname -srmo
   strace --version | head -1
   dotnet --version
-  sha256sum benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+  sha256sum benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
   (cd "$stage" && sha256sum librill_wire.so {before,after}/artifacts/peers/aot-speed/RillAot)
 } | tee "$out/manifest.txt"
 echo 'version,run,mode,rss_KiB,timed_out,ready,detached,elapsed_ms,cpu_ticks,voluntary,involuntary' | tee "$out/idle.csv"

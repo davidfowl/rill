@@ -12,7 +12,7 @@ unset RILL_WS_READ_PROBES RILL_WS_REPLICA_CPUS RILL_GROUP_SLOTS
 export RILL_WS_WORKER_CPUS=${FOUR_CPUS:-0,1,2,3}
 export RILL_WS_SENDER_CPUS="$RILL_WS_WORKER_CPUS" RILL_SERVER_CPUS="$RILL_WS_WORKER_CPUS"
 rounds=${ROUNDS:-3}
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 profiles=(aot-speed-base aot-speed aot-speed-reuse)
 stage=$(mktemp -d "$PWD/artifacts/storage.XXXXXXXX")
 for profile in "${profiles[@]}"; do

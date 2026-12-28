@@ -2,7 +2,7 @@
 # CPU sampling build only. No output from this study goes in a throughput ranking.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 out=artifacts/turns
 if [[ -e $out ]]; then out=$(mktemp -d artifacts/turns.XXXXXXXX); fi
 mkdir -p "$out"

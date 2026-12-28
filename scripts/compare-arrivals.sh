@@ -2,7 +2,7 @@
 # Linux, after the matched build. Keep the server and client CPU sets disjoint.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 lab=${1:-arrivals}
 [[ $lab == arrivals || $lab == fifo ]] || exit 1
 out=artifacts/$lab
@@ -52,7 +52,7 @@ readelf -d artifacts/peers/librill_wire.so | grep 'NEEDED.*libnettle\.' >/dev/nu
     g++ -dumpfullversion
     java -version 2>&1
     sha256sum artifacts/peers/{cpp-matched,rust/release/tokio-matched,uv-matched,libnetty_wire.so,netty/Matched*.class} \
-      benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll
+      benchmarks/peers/Kestrel/bin/Release/net11.0/Rill.KestrelPeer.dll
   fi
 } | tee "$out/manifest.txt"
 echo "scenario,profile,$(dotnet "$app" pressure header)" | tee "$out/pressure.csv"

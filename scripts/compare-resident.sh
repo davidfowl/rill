@@ -8,7 +8,7 @@ if [[ -e $out/manifest.txt ]]; then out=$(mktemp -d "$out/run.XXXXXXXX"); fi
 echo "Output in $out" >&2
 unset RILL_SERVER_CPUS RILL_WS_WORKER_CPUS
 export RILL_GC=server
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 rounds=${ROUNDS:-3}
 names=(aot aot-small match-aot match-aot-small match-tokio match-cpp)
 if [[ ${MATCH_REUSE:-0} == 1 ]]; then names=(match-aot match-aot-reuse); fi

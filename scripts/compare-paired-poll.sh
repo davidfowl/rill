@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
-app=$root/benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=$root/benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 out=$root/artifacts/paired-poll
 if [[ -e $out ]]; then out=$(mktemp -d "$out.XXXXXXXX"); fi
 stage=$out/stage
@@ -48,7 +48,7 @@ export RILL_SERVER_CPUS=$c,$d RILL_WS_SENDER_CPUS=$a,$b
   pkg-config --modversion nettle
   rustc --version
   g++ -dumpfullversion
-  sha256sum benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll \
+  sha256sum benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll \
     artifacts/peers/{librill_wire.so,aot-speed/RillAot,cpp-matched,rust/release/tokio-matched}
   (cd "$out" && sha256sum stage/artifacts/peers/aot-speed/RillAot)
 } | tee "$out/manifest.txt"

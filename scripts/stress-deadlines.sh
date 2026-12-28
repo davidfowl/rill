@@ -2,7 +2,7 @@
 # Server GC on all servers. The heartbeat process hosts both ends of the TCP connections.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 out=${RESULTS:-artifacts/stress}
 mkdir -p "$out"
 if [[ -e "$out/heartbeats-no-tier.csv" || -e "$out/storm.csv" ]]; then out=$(mktemp -d "$out/run.XXXXXXXX"); fi

@@ -2,7 +2,7 @@
 # Linux x64. Run scripts/build-peers.sh first. Optional argument is a built 0.4 tree.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 out=${RESULTS:-artifacts/paths}
 if [[ -e "$out/network.csv" ]]; then out=$(mktemp -d "$out/run.XXXXXXXX"); fi
 mkdir -p "$out"

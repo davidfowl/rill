@@ -8,7 +8,7 @@ mkdir -p "$out"
 export RILL_GC=${RILL_GC:-server}
 echo "$RILL_GC" > "$out/gc.txt"
 echo "Output directory $out" >&2
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 unset RILL_API RILL_RING RILL_EPOLL
 variants=(session protocol inline timed inline-timed)
 if [[ -n ${1:-} ]]; then

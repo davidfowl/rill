@@ -6,7 +6,7 @@ out=${RESULTS:-artifacts/runtimes}
 if [[ -e "$out/runtime.csv" ]]; then out=$(mktemp -d "$out/run.XXXXXXXX"); fi
 mkdir -p "$out"
 echo "Output directory $out" >&2
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 engines=(rill tokio netty libuv kestrel)
 stride=2
 export RILL_GC=${RILL_GC:-server}

@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 out=artifacts/handshake
 if [[ -e $out ]]; then out=$(mktemp -d artifacts/handshake.XXXXXXXX); fi
 mkdir -p "$out"
@@ -41,7 +41,7 @@ done
   rustc --version
   for lib in libuv libcrypto nettle; do echo "$lib $(pkg-config --modversion "$lib")"; done
   sha256sum artifacts/peers/{cpp-matched,rust/release/tokio-matched,uv-matched,libnetty_wire.so,netty/Matched*.class} \
-    "$app" benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll
+    "$app" benchmarks/peers/Kestrel/bin/Release/net11.0/Rill.KestrelPeer.dll
   (cd "$stage" && sha256sum aot-speed/RillAot {openssl,nettle}/artifacts/peers/librill_wire.so)
 } | tee "$out/manifest.txt"
 echo "provider,$(dotnet "$app" resident header)" | tee "$out/idle.csv"

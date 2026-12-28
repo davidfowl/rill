@@ -3,7 +3,7 @@
 set -euo pipefail
 unset RILL_WS_READ_PROBES RILL_WS_WORKER_CPUS RILL_WS_SENDER_CPUS
 cd "$(dirname "$0")/.."
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 out=${RESULTS:-artifacts/matched}
 mkdir -p "$out"
 if [[ -e "$out/manifest.txt" ]]; then out=$(mktemp -d "$out/run.XXXXXXXX"); fi

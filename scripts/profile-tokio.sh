@@ -3,7 +3,7 @@
 # trial. perf runs on a disposable hosted runner with no sysctl changes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 case ${1:-cpu} in
   cpu) out=artifacts/tokio-cpu ;;
   windows) out=artifacts/tokio-window ;;

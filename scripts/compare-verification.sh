@@ -6,7 +6,7 @@ cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str,sorted(os.sche
 [[ $cpus =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]]
 IFS=, read -r a b c d <<< "$cpus"
 [[ $(printf '%d\n' "$a" "$b" "$c" "$d" | sort -u | wc -l) == 4 ]]
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 study=${1:-verification}
 case $study in
   verification) client=$a,$b workers=2 policy=other ;;
@@ -49,7 +49,7 @@ readelf -d artifacts/peers/librill_wire.so | grep 'NEEDED.*libnettle\.' >/dev/nu
   g++ -dumpfullversion
   java -version 2>&1
   sha256sum "$app" artifacts/peers/{librill_wire.so,aot-speed/RillAot,cpp-matched,rust/release/tokio-matched,uv-matched,libnetty_wire.so,netty/Matched*.class} \
-    benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll
+    benchmarks/peers/Kestrel/bin/Release/net11.0/Rill.KestrelPeer.dll
 } | tee "$out/manifest.txt"
 if [[ $study == segments ]]; then
   dotnet "$app" poller-study | grep '^accept' | tee "$out/accept.csv"

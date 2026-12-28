@@ -45,6 +45,7 @@ app=$out/driver/Rill.Benchmarks.dll
   lscpu -e=CPU,CORE,SOCKET,CACHE
   if [[ -r /sys/fs/cgroup/cpu.max ]]; then cat /sys/fs/cgroup/cpu.max; fi
   dotnet --version
+  dotnet --list-runtimes | awk '/^Microsoft.NETCore.App / { print $1,$2 }'
   if [[ ${WS_TRACE:-0} == 1 ]]; then strace --version | head -1; fi
   (cd "$out" && sha256sum driver/Rill.Benchmarks.dll {baseline,candidate}/{artifacts/peers/aot/RillAot,"$protocol"})
 } | tee "$out/manifest.txt"

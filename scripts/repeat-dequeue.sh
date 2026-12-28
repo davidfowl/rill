@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 stage=$(realpath "${1:?hosts directory}")
 dir=$(realpath "${2:?results directory}")
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 manifest=$dir/manifest.txt
 grep -q '^study=dequeue ' "$manifest"
 cpus=$(sed -n '1s/.* cpus=\([^ ]*\) layout=paired .*/\1/p' "$manifest")

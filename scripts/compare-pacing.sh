@@ -6,7 +6,7 @@ out=${RESULTS:-artifacts/pacing}
 mkdir -p "$out"
 if [[ -e $out/manifest.txt ]]; then out=$(mktemp -d "$out/run.XXXXXXXX"); fi
 echo "Output in $out" >&2
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 export RILL_WS_ORDER=shuffle RILL_WS_COMPLETIONS=fifo RILL_WS_IDLE_MS=3000 RILL_GC=server
 export RILL_SERVER_CPUS=${RILL_SERVER_CPUS:-1,3}
 unset RILL_WS_READ_PROBES

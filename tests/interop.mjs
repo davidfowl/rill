@@ -11,8 +11,8 @@ const projects = { bulk: 'Rill.Bulk', http: 'Rill.Http', redis: 'Rill.Redis', ws
 async function server(work, test) {
   const project = projects[work]
   const args = samples
-    ? ['samples/'+project+'/bin/Release/net10.0/'+project+'.dll','0']
-    : ['benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll','serve',work,'Balanced','2','0']
+    ? ['samples/'+project+'/bin/Release/net11.0/'+project+'.dll','0']
+    : ['benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll','serve',work,'Balanced','2','0']
   const child = spawn('dotnet', args, {stdio:['pipe','pipe','inherit'],env:{...process.env,DOTNET_gcServer:'1'}})
   const timeout=setTimeout(()=>child.kill(),15000)
   const exited=once(child,'exit')

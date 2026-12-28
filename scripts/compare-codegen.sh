@@ -24,7 +24,7 @@ else
   rates=(0)
   study=codegen
 fi
-app=$PWD/benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=$PWD/benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 # Resolve the benchmark's relative assets beneath a private working directory.
 # Both hosts still use the very same wire library and the original client.
 stage=$(mktemp -d "$PWD/artifacts/codegen.XXXXXXXX")
@@ -42,7 +42,7 @@ done
   if [[ -r /sys/fs/cgroup/cpu.max ]]; then cat /sys/fs/cgroup/cpu.max; fi
   dotnet --version
   stat -c '%n %s' artifacts/peers/{aot,aot-speed}/RillAot
-  sha256sum artifacts/peers/{librill_wire.so,aot/RillAot,aot-speed/RillAot} benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+  sha256sum artifacts/peers/{librill_wire.so,aot/RillAot,aot-speed/RillAot} benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
   if [[ $peers == 1 ]]; then sha256sum artifacts/peers/{cpp-matched,rust/release/tokio-matched}; fi
 } > "$out/manifest.txt"
 echo "profile,$(dotnet "$app" pressure-shards header)" > "$out/pressure.csv"

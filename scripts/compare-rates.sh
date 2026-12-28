@@ -2,7 +2,7 @@
 # Linux. Run after the matched Nettle build and speed-optimized AOT publish.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-plain=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+plain=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 timed=artifacts/timeline/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
 layout=${1:-rates}
 cpus=${FOUR_CPUS:-$(python3 -c 'import os; print(",".join(map(str,sorted(os.sched_getaffinity(0))[:4])))')}
@@ -48,7 +48,7 @@ dotnet build benchmarks/Rill.Benchmarks -c Release -m:1 -p:UseSharedCompilation=
   if [[ $layout == rates ]]; then
     java -version 2>&1
     sha256sum artifacts/peers/{uv-matched,libnetty_wire.so,netty/Matched*.class} \
-      benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll
+      benchmarks/peers/Kestrel/bin/Release/net11.0/Rill.KestrelPeer.dll
   fi
 } | tee "$out/manifest.txt"
 echo "scenario,profile,primed,$(dotnet "$plain" pressure header)" | tee "$out/pressure.csv"

@@ -17,6 +17,6 @@ g++ -O3 -std=c++20 -DMATCHED -DSEASTAR_SCHEDULING_GROUPS_COUNT=16 -Wall -Wextra 
 cargo rustc --locked --release --manifest-path benchmarks/peers/tokio/Cargo.toml --target-dir "$out/rust" \
   --features matched --bin tokio-matched -- -L "native=$PWD/$out"
 dotnet build Rill.slnx -c Release -m:1 -p:UseSharedCompilation=false
-dotnet benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll fixtures "$out"
+dotnet benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll fixtures "$out"
 sha256sum "$out/librill_wire.so"
 if [[ ${MATCH_SHARED:-0} == 1 ]]; then bash scripts/build-event-peers.sh matched; fi

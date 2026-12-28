@@ -2,7 +2,7 @@
 # Baselines have no idle deadlines. The reset workload has its own comparison.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 out=${RESULTS:-artifacts/native}
 mkdir -p "$out"
 if [[ -e "$out/network.csv" ]]; then out=$(mktemp -d "$out/run.XXXXXXXX"); fi

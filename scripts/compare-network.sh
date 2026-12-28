@@ -15,7 +15,7 @@ case $layout in
   *) echo "Expected LAYOUT=paired or shared" >&2; exit 2 ;;
 esac
 rounds=${ROUNDS:-3}
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 {
   echo "rounds=$rounds layout=$layout cpus=$RILL_SERVER_CPUS"
   uname -srmo

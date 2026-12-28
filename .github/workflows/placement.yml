@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -44,7 +44,7 @@ jobs:
       - name: Verify protocol, ownership and timer behavior on the selected architecture
         run: |
           dotnet run --project tests/Rill.Tests -c Release -p:UseSharedCompilation=false
-          DOTNET_gcServer=1 RILL_API=inline-timed dotnet benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll allocations 1
+          DOTNET_gcServer=1 RILL_API=inline-timed dotnet benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll allocations 1
       - name: Measure both processes on separate and shared CPUs
         run: bash scripts/compare-disjoint.sh
       - uses: actions/upload-artifact@v4

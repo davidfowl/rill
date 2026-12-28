@@ -61,9 +61,9 @@ sealed class RuntimePeer : IEndpoint, IDisposable
             "bulk" or "shared" or "shared-bulk" when work == "http" =>
                 ["dotnet", typeof(RuntimePeer).Assembly.Location, "serve", work, "Balanced", workers.ToString(),
                     "0", name == "shared" ? "65536" : "524288"],
-            "kestrel" when matched => ["dotnet", "benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll", work,
+            "kestrel" when matched => ["dotnet", "benchmarks/peers/Kestrel/bin/Release/net11.0/Rill.KestrelPeer.dll", work,
                 workers.ToString(), Assets, idleMs.ToString()],
-            "kestrel" => ["dotnet", "benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll", work, workers.ToString()],
+            "kestrel" => ["dotnet", "benchmarks/peers/Kestrel/bin/Release/net11.0/Rill.KestrelPeer.dll", work, workers.ToString()],
             "tokio" => [Assets + "/rust/release/" + (matched ? "tokio-matched" : "rill-tokio-peer"), work, workers.ToString(), Assets, idleMs.ToString()],
             "aot" or "aot-speed" or "aot-small" or "aot-reuse" or "aot-reference" => [Assets + "/" + name + "/RillAot", work, workers.ToString()],
             "cpp" => [Assets + (matched ? "/cpp-matched" : "/cpp-peer"), work, workers.ToString(), Assets, idleMs.ToString()],

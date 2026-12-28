@@ -3,7 +3,7 @@
 # HTTP response unchanged. The start offset includes the response header.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 out=artifacts/source
 if [[ -e $out ]]; then out=$(mktemp -d artifacts/source.XXXXXXXX); fi
 mkdir -p "$out"

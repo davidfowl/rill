@@ -15,7 +15,7 @@ if ((rounds < 1 || seconds < 1 || ws_seconds < 1 || (${SOAK_SECONDS:-0} != 0 && 
   echo "Use positive rounds and durations, and at least 60 s for optional soak tests" >&2
   exit 1
 fi
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 unset RILL_EPOLL RILL_RING RILL_API
 variants=(session protocol timed)
 if [[ -n ${1:-} ]]; then

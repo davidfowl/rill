@@ -39,7 +39,7 @@ if (placed) {
 async function serve(peer, work, test) {
   const idle = work === 'ws' ? String(timeout) : '0'
   const commands = {
-    rill: ['dotnet', 'benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll',
+    rill: ['dotnet', 'benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll',
       'serve', work, 'Balanced', '2', '0'],
     aot: [assets+'/aot/RillAot', work, '2'],
     'aot-reuse': [assets+'/aot-reuse/RillAot', work, '2'],
@@ -49,7 +49,7 @@ async function serve(peer, work, test) {
     'aot-small': [assets+'/aot-small/RillAot', work, '2'],
     libuv: [assets+'/uv-matched', work, '2', assets, idle],
     netty: ['java', '-cp', assets+'/netty:'+assets+'/netty/*', 'MatchedPeer', work, '2', assets, idle],
-    kestrel: ['dotnet', 'benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll', work, '2', assets, idle],
+    kestrel: ['dotnet', 'benchmarks/peers/Kestrel/bin/Release/net11.0/Rill.KestrelPeer.dll', work, '2', assets, idle],
     tokio: [assets+'/rust/release/tokio-matched', work, '2', assets, idle],
     cpp: [assets+'/cpp-matched', work, '2', assets, idle]
   }
@@ -226,7 +226,7 @@ for (const peer of peers) {
 
 // In the placed CI job verify the real client and both CPU clocks too.
 if (placed) {
-  const app = 'benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll'
+  const app = 'benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll'
   const network = (...args) => execFileSync('dotnet',[app,'network',...args], {
     encoding:'utf8',timeout:30000,env:{...process.env,RILL_GC:'server'}
   }).trim().split(',')
@@ -250,7 +250,7 @@ if (placed) {
 // Exercise the process launcher separately. Keep verified TCP round trips
 // and silent deadline expiry in this check, without asserting a speed on CI.
 if (process.argv.includes('--shared')) {
-  const app = 'benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll'
+  const app = 'benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll'
   const pressure = (...args) => execFileSync('dotnet',[app,'pressure',...args], {
     encoding:'utf8', timeout:45000,
     env:{...process.env,RILL_GC:'server',RILL_WS_ORDER:'shuffle',RILL_WS_IDLE_MS:'3000'}

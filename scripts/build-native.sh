@@ -14,4 +14,4 @@ g++ -O3 -std=c++20 -DSEASTAR_SCHEDULING_GROUPS_COUNT=16 -Wall -Wextra -pthread \
   -isystem "$src/include" "${includes[@]}" benchmarks/peers/cpp/peer.cc -lcrypto -o "$out/cpp-peer"
 cargo build --locked --release --manifest-path benchmarks/peers/tokio/Cargo.toml --target-dir "$out/rust"
 dotnet build Rill.slnx -c Release -m:1
-dotnet benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll fixtures "$out"
+dotnet benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll fixtures "$out"

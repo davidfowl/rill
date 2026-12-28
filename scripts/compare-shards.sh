@@ -13,7 +13,7 @@ export RILL_WS_REPLICA_CPUS=${FOUR_CPUS:-0,1,2,3}
 export RILL_WS_SENDER_CPUS="$RILL_WS_REPLICA_CPUS"
 rounds=${ROUNDS:-3}
 timers=${SHARD_TIMERS:-0}
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 {
   echo "rounds=$rounds timers=$timers cpus=$RILL_WS_REPLICA_CPUS"
   LC_ALL=C chrt -p "$$" | sed -n '1s/^.*: /policy=/p'

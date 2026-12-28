@@ -2,7 +2,7 @@
 # Linux. Profile only fresh children of our load generator, never a server found by name.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 out=${RESULTS:-artifacts/load-profile}
 mkdir -p "$out"
 if [[ -e "$out/started" ]]; then out=$(mktemp -d "$out/run.XXXXXXXX"); fi

@@ -20,7 +20,7 @@ if [[ $(tr ',' '\n' <<< "$client,$RILL_SERVER_CPUS" | sort -nu | wc -l) != 4 ]];
   exit 2
 fi
 rounds=${ROUNDS:-3}
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 {
   echo "rounds=$rounds server=$RILL_SERVER_CPUS client=$client"
   uname -srmo

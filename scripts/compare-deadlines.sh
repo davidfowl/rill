@@ -2,7 +2,7 @@
 # Linux x64. Build the .NET solution first. Set NATIVE=1 after build-native.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 out=${RESULTS:-artifacts/deadlines}
 mkdir -p "$out"
 if [[ -e "$out/reset.csv" ]]; then out=$(mktemp -d "$out/run.XXXXXXXX"); fi

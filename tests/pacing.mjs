@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 
-const app = 'benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll'
+const app = 'benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll'
 function pressure(...args){
   const lanes = args.at(-1)==='pooled-sleep'
   const r = spawnSync('dotnet',[app,'pressure',...args],{

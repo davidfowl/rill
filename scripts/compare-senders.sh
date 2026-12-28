@@ -13,7 +13,7 @@ export RILL_GC=server RILL_GC_REPORT=1 RILL_WS_COMPLETIONS=fifo RILL_WS_IDLE_MS=
 unset RILL_WS_READ_PROBES RILL_WS_REPLICA_CPUS RILL_GROUP_SLOTS
 export RILL_WS_WORKER_CPUS=${FOUR_CPUS:-0,1,2,3}
 export RILL_WS_SENDER_CPUS="$RILL_WS_WORKER_CPUS" RILL_SERVER_CPUS="$RILL_WS_WORKER_CPUS"
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 probe=artifacts/sender-trace/bin/Rill.Benchmarks/release/Rill.Benchmarks.dll
 # Select the AOT reuse binary without overwriting the per-connection build.
 stage=$(mktemp -d "$PWD/artifacts/senders.XXXXXXXX")

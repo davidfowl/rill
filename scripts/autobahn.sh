@@ -16,7 +16,7 @@ image=crossbario/autobahn-testsuite@sha256:519915fb568b04c9383f70a1c405ae3ff44ab
 mkdir -p artifacts
 out=$(mktemp -d artifacts/autobahn.XXXXXXXX)
 echo "Reports for $1 in $out"
-coproc SERVER { dotnet samples/Rill.WebSockets/bin/Release/net10.0/Rill.WebSockets.dll 0 2>"$out/server.log"; }
+coproc SERVER { dotnet samples/Rill.WebSockets/bin/Release/net11.0/Rill.WebSockets.dll 0 2>"$out/server.log"; }
 pid=$SERVER_PID
 stop() {
   if [[ -n ${SERVER[1]:-} ]]; then echo >&"${SERVER[1]}"; fi

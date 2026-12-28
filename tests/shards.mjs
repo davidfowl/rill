@@ -15,7 +15,7 @@ const env = {...process.env,RILL_WS_SENDER_CPUS:list,RILL_WS_REPLICA_CPUS:list,R
   RILL_WS_COMPLETIONS:'fifo',RILL_WS_IDLE_MS:'3000',RILL_WS_READ_PROBES:'0'}
 delete env.RILL_WS_WORKER_CPUS
 delete env.RILL_SERVER_CPUS
-const args = ['benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll','pressure-shards']
+const args = ['benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll','pressure-shards']
 const keys = execFileSync('dotnet',[...args,'header'],{encoding:'utf8'}).trim().split(',')
 const result = spawnSync('dotnet',[...args,'match-cpp','2048','4','1','1','2','2','8','1','buffer','24001'],
   {env,encoding:'utf8',timeout:60000})

@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 study=${STUDY:-single}
 out=${RESULTS:-artifacts/$study}
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 profiles=(aot-speed tokio cpp)
 rounds=${ROUNDS:-3}
 case "$study" in

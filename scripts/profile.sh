@@ -3,7 +3,7 @@
 # Keep all timing rows from these runs out of the performance comparison.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 out=${RESULTS:-artifacts/profiles}
 mkdir -p "$out"
 if [[ -e "$out/started" ]]; then out=$(mktemp -d "$out/run.XXXXXXXX"); fi

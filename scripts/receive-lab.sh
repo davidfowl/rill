@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
-relative=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+relative=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 app=$root/$relative
 layout=${LAYOUT:-paired}
 study=$layout
@@ -119,6 +119,7 @@ fi
 for name in "${builds[@]}"; do
   src=$root
   if [[ $name == baseline || $version != working ]]; then src=$stage/$name; fi
+  if [[ $src != "$root" ]]; then cp Directory.Build.props global.json "$src/"; fi
   dst=$stage/$name/artifacts/peers
   (cd "$src" && dotnet publish benchmarks/peers/RillAot -c Release -r "$rid" -m:1 \
     -p:CppCompilerAndLinker=gcc -p:UseSharedCompilation=false -p:OptimizationPreference=Speed \
@@ -160,13 +161,13 @@ unset RILL_WS_TCPINFO RILL_WS_IDLE_PROBE RILL_WS_DRIVER
   rustc --version
   g++ -dumpfullversion
   sha256sum artifacts/peers/{librill_wire.so,http.bin,redis.bin,cpp-matched,rust/release/tokio-matched} \
-    "$relative" benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.dll
+    "$relative" benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.dll
   for name in "${builds[@]}"; do (cd "$stage" && sha256sum "$name/artifacts/peers/aot-speed/RillAot"); done
   if [[ $layout != paired ]]; then
     java -version 2>&1
     pkg-config --modversion libuv
     sha256sum artifacts/peers/{uv-matched,libnetty_wire.so,netty/Matched*.class} \
-      benchmarks/peers/Kestrel/bin/Release/net10.0/Rill.KestrelPeer.dll
+      benchmarks/peers/Kestrel/bin/Release/net11.0/Rill.KestrelPeer.dll
   fi
 } | tee "$out/manifest.txt"
 if [[ $study == waitbatch ]]; then

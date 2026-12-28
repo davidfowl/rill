@@ -3,7 +3,7 @@
 # two-core mask per side (lanes). Sample /proc during the measured interval.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 study=${STUDY:-split}
 case $study in
   split) layouts=(shared one_client blocks alternating one_server) ;;

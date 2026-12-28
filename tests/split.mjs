@@ -10,7 +10,7 @@ const cpus=/^Cpus_allowed_list:\s*(.+)$/m.exec(readFileSync('/proc/self/status',
     return Array.from({length:b-a+1},(_,i)=>a+i)
   })
 assert.ok(cpus.length>=2)
-const app='benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll'
+const app='benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll'
 const keys=execFileSync('dotnet',[app,'pressure','header'],{encoding:'utf8'}).trim().split(',')
 for(const [window,group] of [[1,1],[1023,13]]){
   const r=spawnSync('dotnet',[app,'pressure','match-rill',1024,4,1,1,2,1,window,group,'buffer',20003,'split'],{

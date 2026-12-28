@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -32,7 +32,7 @@ jobs:
           dotnet build benchmarks/Rill.Benchmarks -c Release
           mkdir -p artifacts/native
           echo "revision=$(git rev-parse HEAD) sdk=$(dotnet --version) tiering=off" | tee artifacts/native/results.txt
-          DOTNET_TieredCompilation=0 dotnet benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll poller-study | tee -a artifacts/native/results.txt
+          DOTNET_TieredCompilation=0 dotnet benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll poller-study | tee -a artifacts/native/results.txt
           # Strip CR from Windows stdout to make the records portable.
           tr -d '\r' < artifacts/native/results.txt > artifacts/native/normalized.txt
           head -n 2 artifacts/native/normalized.txt > artifacts/native/manifest.txt

@@ -6,7 +6,7 @@ root=$PWD
 study=$(realpath "${1:-artifacts/paired-poll}")
 out=$(mktemp -d "$study/trace.XXXXXXXX")
 echo "$out"
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 # Reject a stale stage, for example after another build replaced a server.
 grep -E '^[a-f0-9]{64}  artifacts/peers/' "$study/manifest.txt" | sha256sum -c
 (cd "$study" && grep -E '^[a-f0-9]{64}  stage/' manifest.txt | sha256sum -c)

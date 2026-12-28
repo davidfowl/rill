@@ -23,7 +23,7 @@ export RILL_SERVER_CPUS=$c,$d RILL_WS_SENDER_CPUS=$a,$b RILL_GC=server RILL_GC_R
 export RILL_WS_IDLE_MS=3000 RILL_WS_ORDER=shuffle RILL_WS_COMPLETIONS=fifo
 export RILL_AOT_FINISH_BATCH=1 RILL_SAMPLE_WHEEL=1 RILL_WS_PACED_WARMUP=1
 unset RILL_WS_WORKER_CPUS RILL_WS_REPLICA_CPUS RILL_WS_READ_PROBES DOTNET_PROCESSOR_COUNT
-app=$PWD/benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=$PWD/benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 dotnet build benchmarks/Rill.Benchmarks -c Release -m:1 -p:UseSharedCompilation=false
 for name in baseline candidate; do
   ref=$revision
@@ -31,6 +31,7 @@ for name in baseline candidate; do
   mkdir -p "$stage/$name"
   git archive "$ref" Directory.Build.props global.json src samples benchmarks/peers/RillAot benchmarks/Rill.Benchmarks \
     | tar -x -C "$stage/$name"
+  cp Directory.Build.props global.json "$stage/$name/"
   (cd "$stage/$name" && dotnet publish benchmarks/peers/RillAot -c Release -r "$rid" -m:1 \
     -p:CppCompilerAndLinker=gcc -p:UseSharedCompilation=false -p:OptimizationPreference=Speed \
     --artifacts-path "$stage/build-$name" -o artifacts/peers/aot)

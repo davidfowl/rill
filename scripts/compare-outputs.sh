@@ -9,7 +9,7 @@ export RILL_GC=server RILL_WS_IDLE_MS=3000 RILL_WS_ORDER=shuffle
 unset RILL_SERVER_CPUS RILL_WS_COMPLETIONS RILL_WS_READ_PROBES
 export ROUNDS=${ROUNDS:-3}
 SAMPLE_ONLY=1 REFERENCE=1 RESULTS="$root/resident" bash scripts/compare-resident.sh
-app=benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll
+app=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 dotnet "$app" pressure header > "$root/pressure.csv"
 dotnet "$app" allocations header > "$root/allocations.csv"
 peers=(aot-reference aot aot-small)

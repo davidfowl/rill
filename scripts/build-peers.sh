@@ -9,4 +9,4 @@ dotnet build Rill.slnx -c Release
 cargo build --locked --release --manifest-path "$src/tokio/Cargo.toml" --target-dir "$out/rust"
 
 bash scripts/build-event-peers.sh plain
-dotnet benchmarks/Rill.Benchmarks/bin/Release/net10.0/Rill.Benchmarks.dll fixtures "$out"
+dotnet benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll fixtures "$out"
