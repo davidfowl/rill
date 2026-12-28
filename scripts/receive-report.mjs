@@ -32,9 +32,12 @@ function report(files) {
   const calls = manifest.includes('study=socketcalls')
   const scratch = manifest.includes('study=scratch ')
   const overlap = manifest.includes('study=isolated-overlap ')
-  const pooled = calls || context || scratch || overlap || manifest.includes('study=isolated315')
+  const prefix = manifest.includes('study=prefix ')
+  const shared315 = manifest.includes('study=shared315 ')
+  const reserve = prefix || shared315
+  const pooled = calls || context || scratch || overlap || reserve || manifest.includes('study=isolated315')
   const offer = pooled ? 315000 : 300000
-  const paired = refresh || turn || write || dequeue || readwait || waitbatch || context || calls || scratch
+  const paired = refresh || turn || write || dequeue || readwait || waitbatch || context || calls || scratch || prefix
   const currentOrArchived = manifest.includes('version=working') || (paired && manifest.includes('version=archived'))
   check(!optimized || (shared || paired) && currentOrArchived, 'optimized configuration')
   if (paired) check(optimized && !shared && rounds===(calls?5:4) && warm===2, 'paired comparison')
@@ -107,7 +110,7 @@ function report(files) {
         check(t.ordering===(shared?'shuffle':'paired') && t.window===(overlap&&t.rate?24:16) && t.refill===(pooled&&t.rate?16:1) &&
               t.masks==='buffer' && t.completions==='fifo' && t.read_probes===0, id+' generator')
         if (t.rate===0) check(t.pacing==='unpaced',id+' saturation')
-        else check(t.rate===offer && t.pacing===((calls||scratch||overlap)?'pooled-sleep':pooled?'pooled-batch':'fixed') && t.updates===4*offer &&
+        else check(t.rate===offer && t.pacing===((calls||scratch||overlap||reserve)?'pooled-sleep':pooled?'pooled-batch':'fixed') && t.updates===4*offer &&
               t.verified_by_end>0 && t.dispatch_by_end<=ops && t.verified_by_end<=t.dispatch_by_end &&
               t.dispatch_by_end-t.verified_by_end<=workers*t.window && t.scheduled_p99_us>=Math.max(t.p99_us,t.dispatch_p99_us) &&
               t.scheduled_miss_500us>=t.dispatch_miss_500us && t.scheduled_miss_500us<=ops, id+' fixed arrivals')
@@ -137,6 +140,8 @@ function report(files) {
   if (isolated && pooled) out.push('The 315K/s test uses pooled groups of 16 after a paced primer. At saturation each reply opens one slot.','')
   if (overlap) out.push('After the initial 24 slots, refill 16 while eight positions remain outstanding. The senders sleep until the last arrival in each refill is due, with 1 ns timer slack. Each request keeps its own deadline.','')
   if (scratch) out.push('Rill before reserves native events on the stack per wait. The candidate keeps one native buffer on the stack per event loop. At 315K/s each sender sleeps until its group of 16 is due, with 1 ns timer slack. Each reply frees one slot at saturation.','')
+  if (prefix) out.push('Rill before links all ready slots. The candidate keeps the front of an otherwise empty FIFO directly in the poll buffer. Only Scheduler.cs differs between the two servers.','')
+  if (reserve) out.push('Each of four senders verifies a whole FIFO of 16 positions before sending again at 315K/s. Each sender sleeps until the last arrival in its group is due with 1 ns timer slack. Saturation refills one position at a time.','')
   if (calls) out.push('Rill uses normal P/Invoke binding. Direct links recv and send to libc. Bridge links two native wrappers that capture errno on failure. At 315K/s senders reserve groups of 16, sleep until due and verify the entire group before refilling. At saturation each reply frees one slot.','')
   if (turn) out.push('Rill before uses the previous scheduler in the same source tree. Both versions enable FinishReadyBatch. The candidate keeps a new batch in the poll buffer when the run queue is empty.','')
   if (refresh) out.push('Rill before uses the previous relative deadline conversion in the same source tree. The HTTP and Redis runs provide controls without per-request idle resets.','')
@@ -179,7 +184,7 @@ function report(files) {
         stat(a,t=>t.scheduled_p99_us/1000,3,true),stat(a,t=>100*t.dispatch_miss_500us/t.updates)+'%',
         stat(a,t=>100*t.scheduled_miss_500us/t.updates)+'%')
   }
-  if ((isolated && pooled) || calls || scratch) {
+  if ((isolated && pooled) || calls || scratch || reserve) {
     out.push('','## Scheduled WebSocket CPU by process','',
       'CPU times are µs per update through drain. System time is total process CPU less user time. Each column is a separate median. A pass requires over 300K verified/s by cutoff, under 4.5 µs server CPU and under 500 µs scheduled p99 in the same trial.','')
     row('Server','Server cores','Server user','Server system','Client cores','Client user','Client system','Passes')
@@ -205,7 +210,7 @@ function report(files) {
     row(names[id],...groups.map(g=>stat(g,rss)),stat(end,rss,2,true),
         end.filter(t=>rss(t)<7).length+'/'+rounds,stat(end,t=>t.pss_KiB/1024),stat(end,t=>t.private_KiB/1024))
   }
-  if (scratch || overlap) {
+  if (scratch || overlap || reserve) {
     // These samples use the JIT and eight connections, separately from
     // the timed AOT runs. Retain nonzero measurements and every follow-up.
     const lines=file=>readFileSync(join(dir,file),'utf8').trim().split(/\r?\n/)

@@ -1,6 +1,9 @@
 name: Matched transport comparison
 
 on:
+  push:
+    branches: [perf/ready-prefix]
+    paths: [scripts/compare-dispatch-replay.sh]
   workflow_dispatch:
     inputs:
       runner:
@@ -13,7 +16,7 @@ on:
         default: openssl
       layout:
         type: choice
-        options: [paired, shared, isolated, isolated315, isolated-overlap, refresh, turn, write, dequeue, readwait, waitbatch, context, scratch, scratch-both]
+        options: [paired, shared, isolated, isolated315, isolated-overlap, refresh, turn, write, dequeue, readwait, waitbatch, context, scratch, scratch-both, prefix, shared315, prefix-both]
         default: paired
 
 permissions:
@@ -24,12 +27,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(inputs.runner == 'both' && '["ubuntu-latest","ubuntu-24.04-arm"]' || format('["{0}"]', inputs.runner)) }}
+        runner: ${{ fromJSON((github.event_name == 'push' || inputs.runner == 'both') && '["ubuntu-latest","ubuntu-24.04-arm"]' || format('["{0}"]', inputs.runner)) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     env:
-      LAYOUT: ${{ inputs.layout == 'scratch-both' && 'scratch' || inputs.layout }}
-      MATCH_HANDSHAKE: ${{ inputs.handshake }}
+      LAYOUT: ${{ github.event_name == 'push' && 'prefix' || inputs.layout == 'scratch-both' && 'scratch' || inputs.layout == 'prefix-both' && 'prefix' || inputs.layout }}
+      MATCH_HANDSHAKE: ${{ inputs.handshake || 'nettle' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,7 +52,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libboost-dev libfmt-dev libssl-dev libuv1-dev nettle-dev
-          if [[ $LAYOUT == shared || $LAYOUT == isolated* || $LAYOUT == scratch ]]; then
+          if [[ $LAYOUT == shared* || $LAYOUT == isolated* || $LAYOUT == scratch || $LAYOUT == prefix ]]; then
             MATCH_SHARED=1 bash scripts/build-matched.sh
             node tests/matched.mjs --shared
           else
@@ -58,6 +61,9 @@ jobs:
       - name: Isolate managed range submission
         if: env.LAYOUT == 'write'
         run: bash scripts/compare-write-range.sh
+      - name: Replay fixed readiness streams in isolated JIT and Native AOT workers
+        if: env.LAYOUT == 'prefix'
+        run: bash scripts/compare-dispatch-replay.sh
       - name: Compare on one runner
         run: bash scripts/receive-lab.sh
       - name: Repeat with six servers on disjoint CPU masks
@@ -65,11 +71,16 @@ jobs:
         run: |
           mv artifacts/receive artifacts/scratch
           LAYOUT=isolated-overlap bash scripts/receive-lab.sh
+      - name: Compare all six servers on a shared CPU set
+        if: github.event_name == 'push' || inputs.layout == 'prefix-both'
+        run: |
+          mv artifacts/receive artifacts/prefix
+          LAYOUT=shared315 bash scripts/receive-lab.sh
       - name: Save measured counters
         if: always()
         run: |
-          for dir in artifacts/scratch artifacts/receive; do
-            for file in manifest.txt pressure.csv network.csv resident.csv lifetime.csv allocations.csv intervals.txt wait.csv wait-code.txt; do
+          for dir in artifacts/scratch artifacts/prefix artifacts/receive; do
+            for file in manifest.txt pressure.csv loaded.csv lanes.csv tcp.csv network.csv resident.csv lifetime.csv allocations.csv intervals.txt wait.csv wait-code.txt; do
               if [[ -s $dir/$file ]]; then
                 echo "BEGIN $dir/$file"
                 cat "$dir/$file"
@@ -82,6 +93,9 @@ jobs:
         with:
           name: receive-${{ matrix.runner }}
           path: |
+            artifacts/replay.*/*.csv
+            artifacts/replay.*/*.txt
+            artifacts/prefix/*
             artifacts/scratch/*
             artifacts/receive/*
             artifacts/write-range/*

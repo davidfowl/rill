@@ -8,7 +8,10 @@ relative=benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll
 app=$root/$relative
 layout=${LAYOUT:-paired}
 study=$layout
+reserve=0
 case $study in
+  prefix) layout=paired; reserve=1 ;;
+  shared315) layout=shared; reserve=1 ;;
   isolated315|isolated-overlap) layout=isolated ;;
   refresh|turn|write|dequeue|readwait|waitbatch|context|scratch) layout=paired ;;
 esac
@@ -23,7 +26,7 @@ case $layout in
     profiles=(candidate tokio cpp libuv netty kestrel)
     order=(0 1 5 2 4 3)
     rounds=3 stride=2 warm=4 policy=other ordering=shuffle ;;
-  *) echo "Expected LAYOUT=paired, shared, isolated, isolated315, isolated-overlap, refresh, turn, write, dequeue, readwait, waitbatch, context or scratch" >&2; exit 1 ;;
+  *) echo "Expected LAYOUT=paired, shared, shared315, isolated, isolated315, isolated-overlap, refresh, turn, write, dequeue, readwait, waitbatch, context, prefix or scratch" >&2; exit 1 ;;
 esac
 out=$root/artifacts/receive
 if [[ -e $out ]]; then out=$(mktemp -d "$root/artifacts/receive.XXXXXXXX"); fi
@@ -59,6 +62,9 @@ elif [[ $study == context ]]; then
 elif [[ $study == scratch ]]; then
   base=178e12b8ef8758a33ced38c0eb619f138e5354bc
   version=archived
+elif ((reserve)); then
+  base=1e6267720d03abde138b8839920233f3ded2fb91
+  version=working
 elif [[ -z $version ]]; then
   if [[ $layout == paired ]]; then version=scratch; else version=working; fi
 fi
@@ -113,7 +119,7 @@ if [[ $layout == paired ]]; then
     # Both hosts use the same protocol, compiler flags and common wire library.
     case $study in
       refresh|context) file=src/Rill/IProtocol.cs ;;
-      turn|dequeue|readwait) file=src/Rill/Scheduler.cs ;;
+      turn|dequeue|readwait|prefix) file=src/Rill/Scheduler.cs ;;
       waitbatch) file=src/Rill/Poller.cs ;;
       write) file=benchmarks/Rill.Benchmarks/MatchedProtocol.cs ;;
       *) exit 1 ;;
@@ -158,10 +164,16 @@ fi
 unset RILL_WS_READ_PROBES RILL_WS_REPLICA_CPUS RILL_WS_PACED_WARMUP RILL_WS_LANES
 unset RILL_WS_TCPINFO RILL_WS_IDLE_PROBE RILL_WS_DRIVER
 unset RILL_WS_CLIENT_WORK_NS RILL_WS_TIMER_SLACK_NS RILL_WS_GC RILL_POLL_TRIAL
+unset RILL_WS_ISOLATED_CPU RILL_WS_VERIFIER_CPUS RILL_LEAF_US
 {
   echo "baseline=$base candidate=$revision version=$version harness=$(git rev-parse HEAD) cpus=$cpus layout=$layout rounds=$rounds warm=$warm seconds=4 policy=SCHED_${policy^^}"
   echo "study=$study client=$client server=$RILL_SERVER_CPUS workers=$workers"
   echo "build=$build rid=$rid provider=$provider $(pkg-config --modversion "$provider")"
+  if ((reserve)); then
+    echo "sessions=4096 rate=315000 window=16 refill=16 slack_ns=1 added_ns=1000 tcp_info=1"
+    sha256sum src/Rill/Scheduler.cs scripts/receive-lab.sh
+    if [[ $study == prefix ]]; then (cd "$stage" && sha256sum baseline/src/Rill/Scheduler.cs); fi
+  fi
   uname -srmo
   LC_ALL=C lscpu | grep -E '^(Architecture|Vendor ID|Model name|Thread\(s\) per core|Hypervisor vendor|Virtualization type):'
   lscpu -e=CPU,CORE,SOCKET,CACHE
@@ -201,7 +213,7 @@ if [[ $study == context ]]; then
   node scripts/context-report.mjs "$out"
   cat "$out/context.md"
 fi
-if [[ $study == context || $study == isolated315 || $study == scratch || $study == isolated-overlap ]]; then
+if [[ $study == context || $study == isolated315 || $study == scratch || $study == isolated-overlap || $reserve == 1 ]]; then
   export RILL_WS_PACED_WARMUP=1
 fi
 for kind in pressure network resident; do
@@ -212,27 +224,38 @@ echo "profile,run,mode,finish,turns,polls,events,repeats" > "$out/lifetime.csv"
 # The paired study balances all four positions and predecessors. The
 # six-peer screen takes three alternating rows of a six-row rotation.
 works=(saturated fixed http redis idle)
+if ((reserve)); then
+  works=(saturated fixed http loaded redis idle)
+  head -1 "$out/pressure.csv" > "$out/loaded.csv"
+  echo 'profile,run,mode,lane,updates,dispatched,verified,cpu_ns,dispatch_p99_us,p99_us,scheduled_p99_us,dispatch_misses,scheduled_misses,max_dispatch_us,max_scheduled_us,prior_slack_ns,slack_ns,extra_ns,work_ns' > "$out/lanes.csv"
+  echo 'profile,run,mode,sockets,updates,sent_B,received_B,resent_B,requests,replies,segments_out,segments_in,retransmits,window_us,buffer_us' > "$out/tcp.csv"
+fi
 for ((r=1;r<=rounds;r++)); do
-  for ((w=0;w<5;w++)); do
-    mode=${works[(r+w-1)%5]}
+  for ((w=0;w<${#works[@]};w++)); do
+    mode=${works[(r+w-1)%${#works[@]}]}
     for pos in "${order[@]}"; do
       name=${profiles[((r-1)*stride+pos)%${#profiles[@]}]}
       engine=match-$name
       dir=$root
-      unset RILL_WS_LANES RILL_WS_TIMER_SLACK_NS
+      unset RILL_WS_LANES RILL_WS_TIMER_SLACK_NS RILL_WS_CLIENT_WORK_NS RILL_WS_TCPINFO
       if [[ $name == baseline || $name == candidate ]]; then
         engine=match-aot-speed-wheel
         dir=$stage/$name
       fi
       case $mode in
-        saturated|fixed)
+        saturated|fixed|loaded)
+          if ((reserve)); then export RILL_WS_TCPINFO=1; fi
           rate=0
           if [[ $mode == fixed ]]; then rate=300000; fi
           file=pressure
           args=(pressure "$engine" 4096 4 "$warm" "$r" "$workers" "$workers" 16 1 buffer "$rate")
           if [[ ($study == context || $study == isolated315) && $mode == fixed ]]; then
             args=(pressure "$engine" 4096 4 "$warm" "$r" "$workers" "$workers" 16 16 buffer 315000 pooled-batch)
-          elif [[ ($study == scratch || $study == isolated-overlap) && $mode == fixed ]]; then
+          elif [[ $mode == loaded || ( ($study == scratch || $study == isolated-overlap || $reserve == 1) && $mode == fixed ) ]]; then
+            if [[ $mode == loaded ]]; then
+              file=loaded
+              export RILL_WS_CLIENT_WORK_NS=1000
+            fi
             export RILL_WS_LANES=1 RILL_WS_TIMER_SLACK_NS=1
             window=16
             if [[ $study == isolated-overlap ]]; then window=24; fi
@@ -253,10 +276,23 @@ for ((r=1;r<=rounds;r++)); do
         exit 1
       fi
       if [[ $engine == match-kestrel ]]; then grep -q '^kestrel GC=server ' "$log"; fi
-      if [[ ${RILL_WS_PACED_WARMUP:-0} == 1 && $mode == fixed ]]; then grep -qx 'PRIMED,39375' "$log"; fi
+      if [[ ${RILL_WS_PACED_WARMUP:-0} == 1 && ($mode == fixed || $mode == loaded) ]]; then grep -qx 'PRIMED,39375' "$log"; fi
+      if [[ ${RILL_WS_TCPINFO:-0} == 1 ]]; then
+        [[ $(grep -c '^TCPINFO,' "$log") == 1 ]]
+        sed -n "s/^TCPINFO,/$name,$r,$mode,/p" "$log" >> "$out/tcp.csv"
+      fi
       if [[ ${RILL_WS_LANES:-0} == 1 ]]; then
         [[ $(grep -c '^SLACK,.*,1$' "$log") == "$workers" ]]
         [[ $(grep -c '^LANE,' "$log") == "$workers" ]]
+        if ((reserve)); then
+          awk -F, -v id="$name,$r,$mode" '
+            /^SLACK,/{prior[$2]=$3; slack[$2]=$4}
+            /^WORK,/{cost[$2]=$4; work[$2]=$5; count[$2]=$3}
+            /^LANE,/{
+              if ($2 in count && count[$2]!=$3) exit 1
+              print id "," substr($0,6) "," prior[$2] "," slack[$2] "," cost[$2]+0 "," work[$2]+0
+            }' "$log" >> "$out/lanes.csv"
+        fi
       fi
       if [[ $engine == match-aot-speed-wheel ]]; then
         grep -q '^RillAot GC=server ' "$log"

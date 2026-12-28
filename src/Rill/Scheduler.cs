@@ -59,6 +59,8 @@ public sealed partial class Server<TProtocol, TState>
         internal long Turns, Polls, Arms, Steals, Blocks, ReadBytes, WrittenBytes;
         readonly bool canSteal, adaptive;
         readonly object gate = new();
+        // The linked part of the FIFO. count also includes ready events
+        // kept at its front in the owner's poll buffer.
         int first, last;
         byte[]? spare;
         internal readonly Timers Timers;
@@ -173,6 +175,28 @@ public sealed partial class Server<TProtocol, TState>
         }
         void Append(int id) => Append(id, ref server.live.At(id));
 
+        // A private persistent poller leaves interest armed. When its
+        // owner has no older work, the returned span can hold the front
+        // of the FIFO. Compact in place, keeping the first live occurrence.
+        // Mark slots before running callbacks so a timer can merge into
+        // an upcoming turn. Later admissions and yields use the linked tail.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        Span<long> ReadyPrefix(Span<long> tags)
+        {
+            int n = 0;
+            foreach (long tag in tags)
+            {
+                var slot = server.live.Resolve(tag);
+                if (slot.IsEmpty) continue;
+                ref var c = ref slot[0].Transport;
+                if (c.Dispatch == Dispatch.Queued) { Repeats++; continue; }
+                c.Dispatch = Dispatch.Queued;
+                tags[n++] = (int)tag;
+            }
+            count = n;
+            return tags[..n];
+        }
+
         bool Append(int id, ref Connection c)
         {
             if (c.Dispatch == Dispatch.Queued) return false; // Level-triggered events can repeat before the next turn.
@@ -225,7 +249,10 @@ public sealed partial class Server<TProtocol, TState>
             Span<byte> scratch = stackalloc byte[Poll.ScratchBytes(events.Length)];
             bool finishBatch = config.FinishReadyBatch && config.Policy == Scheduling.Balanced &&
                 Poll.Persistent && !Poll.Edge;
+            bool usePrefix = Protocols && finishBatch;
+            scoped Span<long> ready = [];
 #if RILL_POLL_PAIR
+            if (server.pair != null) usePrefix = false;
             if (config.PollTrial != null) finishBatch = config.FinishReadyBatch;
 #endif
             int interval = DefaultPollIntervalTurns, turns = 0;
@@ -248,7 +275,7 @@ public sealed partial class Server<TProtocol, TState>
                     long deadline = Timers.Next;
                     if (deadline != long.MaxValue && deadline <= Stopwatch.GetTimestamp()) RunTimers();
                     bool empty = Volatile.Read(ref count) == 0;
-                    if (empty || turns >= interval)
+                    if (ready.IsEmpty && (empty || turns >= interval))
                     {
                         Polls++;
 #if RILL_IDLE_PROBES
@@ -270,7 +297,9 @@ public sealed partial class Server<TProtocol, TState>
                         else if (adaptive) interval = n == 0
                             ? Math.Min(interval * 2, MaxAdaptiveIntervalTurns)
                             : Math.Max(MinAdaptiveIntervalTurns, interval / 2);
-                        for (int i = 0; i < n; i++)
+                        if (usePrefix && empty)
+                            ready = ReadyPrefix(events[..n]);
+                        else for (int i = 0; i < n; i++)
                         {
                             if (Protocols) Notify(events[i], false);
                             else if (server.live.IsCurrent(events[i])) Push((int)events[i]);
@@ -279,7 +308,7 @@ public sealed partial class Server<TProtocol, TState>
                     // Only a stealable queue can change between reading its
                     // head and unlinking it. The owner can reuse the lookup
                     // needed for Service, including on a yielded turn.
-                    int id = canSteal ? PopShared() : first;
+                    int id = !ready.IsEmpty ? (int)ready[0] : canSteal ? PopShared() : first;
                     if (id == 0 && canSteal)
                     {
                         for (int j = 1; j < config.Workers; j++)
@@ -291,7 +320,13 @@ public sealed partial class Server<TProtocol, TState>
                     if (id == 0) continue;
                     ref var entry = ref server.live.Entry(id);
                     ref var c = ref entry.Transport;
-                    if (!canSteal) UnlinkFirst(ref c);
+                    if (!ready.IsEmpty)
+                    {
+                        ready = ready[1..];
+                        c.Dispatch = Dispatch.Idle;
+                        count--;
+                    }
+                    else if (!canSteal) UnlinkFirst(ref c);
 #if RILL_IDLE_PROBES
                     remaining = config.IdleProbes;
 #endif
