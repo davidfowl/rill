@@ -1,0 +1,76 @@
+name: Linux wakeup policies and FIFO timing
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [perf/wake-policy]
+    paths: [scripts/compare-wake-policy.sh]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, ubuntu-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build and verify three matched transports
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-dev libfmt-dev libssl-dev nettle-dev linux-tools-generic
+          MATCH_HANDSHAKE=nettle bash scripts/build-matched.sh
+          rid=linux-x64
+          if [[ $(uname -m) == aarch64 ]]; then rid=linux-arm64; fi
+          dotnet publish benchmarks/peers/RillAot -c Release -r "$rid" -m:1 \
+            -p:CppCompilerAndLinker=gcc -p:UseSharedCompilation=false -p:OptimizationPreference=Speed \
+            -p:DefineConstants=RILL_REUSE_OUTPUT --artifacts-path "$PWD/artifacts/wake-build" \
+            -o artifacts/peers/aot-speed
+          export RILL_AOT_FINISH_BATCH=1 RILL_TIMERS=HierarchicalWheel
+          node tests/matched.mjs --aot-speed
+          dotnet build benchmarks/Rill.Benchmarks -c Release -m:1 -p:DefineConstants=RILL_HANDOFFS \
+            -p:UseSharedCompilation=false --artifacts-path "$PWD/artifacts/handoff-build"
+      - name: Calibrate, rotate Linux policies and trace schedule changes on one CPU
+        run: |
+          if /usr/bin/perf version; then
+            export PROFILE_PERF=/usr/bin/perf
+          else
+            export PROFILE_PERF=$(find /usr/lib/linux-tools -name perf | sort -V | tail -1)
+          fi
+          test -x "$PROFILE_PERF"
+          bash scripts/compare-wake-policy.sh
+      - name: Preserve process and sender counters
+        if: always()
+        run: |
+          cd artifacts/wake-policy
+          for file in manifest.txt pressure.csv lanes.csv tcp.csv network.csv placement.csv \
+            probe.csv handoff.csv \
+            blind/{manifest.txt,pressure.csv,lanes.csv,key.txt,binaries.sha256,scripts.sha256}; do
+            if [[ -s $file ]]; then
+              echo "BEGIN $file"
+              cat "$file"
+              echo "END $file"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wake-policy-${{ matrix.runner }}
+          path: |
+            artifacts/wake-policy/*.txt
+            artifacts/wake-policy/*.csv
+            artifacts/wake-policy/*.md
+            artifacts/wake-policy/blind/
+          if-no-files-found: warn

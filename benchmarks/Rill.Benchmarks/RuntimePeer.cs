@@ -87,6 +87,14 @@ sealed class RuntimePeer : IEndpoint, IDisposable
                 throw new ArgumentException("Expected a taskset CPU list");
             command = ["taskset", "-c", cpus, .. command];
         }
+        // Benchmark-only. By default the child inherits its client's scheduler.
+        // Apply the requested Linux class before the first worker starts.
+        if (Environment.GetEnvironmentVariable("RILL_SERVER_SCHED") is { } scheduler)
+        {
+            if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+            if (scheduler is not ("batch" or "other")) throw new ArgumentException("Expected batch or other");
+            command = ["chrt", "--" + scheduler, "0", .. command];
+        }
         var start = new ProcessStartInfo(command[0])
         {
             UseShellExecute = false,

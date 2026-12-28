@@ -241,6 +241,12 @@ static class RefreshLab
         if (Environment.GetEnvironmentVariable("RILL_WS_DELAY") == "1")
             throw new ArgumentException("Build the client and server with RILL_DELAY_REPLY");
 #endif
+#if RILL_HANDOFFS
+        if (!lanes || driver != "direct" || completions != "fifo" || window != 16 || refill != window ||
+            pacing != "pooled-sleep" || ordering != "paired" || senders != 4 || workers != 4 ||
+            clients != 4096 || idleMs != 3000)
+            throw new ArgumentException("Handoff tracing requires the paired Linux 16-slot FIFO experiment");
+#endif
 #if RILL_REFILL_TRACE
         if (driver != "direct" || completions != "fifo" || Frequency != 1_000_000_000 ||
             (!catchUp && (window != refill || pacing is not ("pooled-batch" or "pooled-sleep"))))
@@ -400,6 +406,9 @@ static class RefreshLab
                         var reply = elastic ? new byte[18] : null;
                         int received = 0;
                         SenderTrace trace = default;
+#if RILL_HANDOFFS
+                        var groups = lane == 0 ? new HandoffTrace(rate, seconds) : null;
+#endif
 #if RILL_REFILL_TRACE
                         RefillTrace refills = default;
 #endif
@@ -444,6 +453,9 @@ static class RefreshLab
                             while (true)
                             {
                                 if (paced ? ordinal >= limit : GetTimestamp() >= stop) break;
+#if RILL_HANDOFFS
+                                long targetFirst = 0, dispatchFirst = 0;
+#endif
                                 // Elastic FIFO keeps one group pending after verification.
                                 // If its oldest reply is missing, it can borrow extra slots.
                                 int fillTo = catchUp ? refill : elastic ? Math.Max(pending, refill) + refill : window;
@@ -538,6 +550,13 @@ static class RefreshLab
                                             else if (batch) ordinal++;
                                         }
                                         timestamps[slot] = GetTimestamp();
+#if RILL_HANDOFFS
+                                        if (dispatchFirst == 0)
+                                        {
+                                            targetFirst = targets[slot];
+                                            dispatchFirst = timestamps[slot];
+                                        }
+#endif
                                         trace.Dispatch(timestamps[slot], targets[slot]);
                                         if (paced)
                                         {
@@ -574,6 +593,9 @@ static class RefreshLab
                                     pending++;
                                 }
                                 io?.Flush();
+#if RILL_HANDOFFS
+                                long sent = GetTimestamp();
+#endif
                                 if (elastic)
                                 {
                                     // Never reissue on a socket before checking its reply.
@@ -586,6 +608,10 @@ static class RefreshLab
                                     }
                                 }
                                 else Drain(catchUp ? pending : Math.Min(refill, pending));
+#if RILL_HANDOFFS
+                                if (paced && origin == startTime)
+                                    groups?.Add(targetFirst, dispatchFirst, sent, GetTimestamp());
+#endif
 #if RILL_REFILL_TRACE
                                 if (paced) refills.EndGroup();
 #endif
@@ -785,6 +811,9 @@ static class RefreshLab
                             if (runtime) senderEnd.Report(in senderStart, lane);
                             io?.Report(lane, h.Count);
                             trace.Report(lane);
+#if RILL_HANDOFFS
+                            groups?.Report(startTime, deadline, h.Count);
+#endif
                             if (catchUp)
                                 Console.Error.WriteLine($"CATCHUP,{lane},{expandedGroups},{expandedUpdates}");
 #if RILL_RECOVERY
