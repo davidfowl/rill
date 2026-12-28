@@ -1,0 +1,20 @@
+baseline=7f0ba4a18fbf94bbb3b41f3cb0fd7184b81f89aa candidate=5cf9f68d1d0342c801b9b59cc03084a6fb881e32 cpus=0,1,2,3
+compiler=NativeAOT gc=server wheel=1 finish=1 rounds=4 warm=2 seconds=4
+Linux 7.0.0-1020-azure aarch64 GNU/Linux
+Architecture:                            aarch64
+Vendor ID:                               ARM
+Model name:                              Neoverse-N2
+Thread(s) per core:                      1
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    2      0 2:2:2:0
+  3    3      0 3:3:3:0
+10.0.405
+d287afb8d3095c82aec1af8f975b35dd45746e98f92d522850f92c190505adc1  driver/Rill.Benchmarks.dll
+39e660b2742cb83062b2631085da361280ea86d6bcd01c153544981253ae19f9  baseline/artifacts/peers/aot/RillAot
+39ad0f2aa3cb057466c7cec1ce834015d7862dbf17cff91a8b4b1c4d08b8ee03  baseline/probe/Rill.Benchmarks
+11c69f2458bff4504192afa6f0c7ac8f1ec2e31c3b54f4f4f75ceae401c30e70  baseline/jit/Rill.Benchmarks.dll
+39f965da18f9ce89fff05af0cb20dc58e0fcfc4375001d66a28782736808d699  candidate/artifacts/peers/aot/RillAot
+f06c433694d94659071cba138de35bff252e92c59d3153f41ed0ee9073c29959  candidate/probe/Rill.Benchmarks
+e1e6599df88444bb315ef2863047e52193c43bbc4a7ae270747207f3818e94ce  candidate/jit/Rill.Benchmarks.dll

@@ -1,0 +1,22 @@
+baseline=7f0ba4a18fbf94bbb3b41f3cb0fd7184b81f89aa candidate=5cf9f68d1d0342c801b9b59cc03084a6fb881e32 cpus=0,1,2,3
+compiler=NativeAOT gc=server wheel=1 finish=1 rounds=4 warm=2 seconds=4
+Linux 7.0.0-1021-aws x86_64 GNU/Linux
+Architecture:                            x86_64
+Vendor ID:                               GenuineIntel
+Model name:                              Intel(R) Xeon(R) 6975P-C
+Thread(s) per core:                      2
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+CPU CORE SOCKET L1d:L1i:L2:L3
+  0    0      0 0:0:0:0
+  1    1      0 1:1:1:0
+  2    0      0 0:0:0:0
+  3    1      0 1:1:1:0
+10.0.405
+2f6b86476678dccc02af4f9013f073d3001acb0fd44bef0eed69e0a4b3f3c870  driver/Rill.Benchmarks.dll
+db5a93f91c7ba67fcadad4de154fb6827047be52e5417e58a7c09bbc49c2bc2f  baseline/artifacts/peers/aot/RillAot
+e522f67431719451673a68c1f19d2a30527ffbb2800fef43a3b31eeb6d456795  baseline/probe/Rill.Benchmarks
+c1f1eae5148e8961a41f4e8e306547ea062c9334577d55d095fed51e83241498  baseline/jit/Rill.Benchmarks.dll
+18eb4572215e814224d50ba00c6a1129db15215e8105b4be886a6356be5ca54b  candidate/artifacts/peers/aot/RillAot
+cb12bf82b1e32f99cce9a91274fb3ca4c0b896cdd52c781efa5e2ec5b24d1481  candidate/probe/Rill.Benchmarks
+699d85db5cd1c5201e278efd9330f3eef146fc5da1cf39d2846be5f0d3ab9af9  candidate/jit/Rill.Benchmarks.dll

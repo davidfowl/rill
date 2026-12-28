@@ -1,0 +1,10 @@
+private=60f48c42814cb9cc72fc408484944de0bccfebe0 shared=5cf9f68d1d0342c801b9b59cc03084a6fb881e32 cpus=0,1,2,3
+clients=4096 cohorts=16 rounds=3 server=1 sender=1
+Linux 7.0.0-1024-azure x86_64 GNU/Linux
+Architecture:                            x86_64
+Model name:                              AMD EPYC 9V45 96-Core Processor
+Thread(s) per core:                      2
+10.0.405
+614a5c1d7a583be86dacc467a6b27803071f6f8003e45701b9b8209babb3ac88  client/Rill.Benchmarks.dll
+1a7c627d6e4b597c3cae424f5c244573bbf2a848b1df98a81923efe3ba8b8dae  private/artifacts/peers/aot/RillAot
+d778e77e596d9651f6d3ca3aff9ba69ecffbf23c78877354005aea9c18228ace  shared/artifacts/peers/aot/RillAot

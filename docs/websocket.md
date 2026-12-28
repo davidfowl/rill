@@ -26,14 +26,16 @@ stateDiagram-v2
     Closing --> [*]: Output drained
 ```
 
-[WebSocketProtocol.cs](../samples/Rill.WebSockets/WebSocketProtocol.cs) owns consumption, write lifetime and deadlines. The parser returns the number of bytes it can commit, a reply range and a close flag.
+[WebSocketProtocol.cs](../samples/Rill.WebSockets/WebSocketProtocol.cs) owns consumption, write lifetime and deadlines. Its eight-byte result carries the consumed byte count, reply length and close flag. The pending buffer stays in the connection state.
 
 1. `OnRead` receives a span valid for the callback. For a partial header it consumes nothing. Rill keeps the prefix and supplies it with the next read. An upgrade followed immediately by a frame consumes exactly the HTTP header.
 2. Once a frame header is complete, echo can stream the payload. The parser carries the remaining byte count, four-byte mask position, message type and partial UTF-8 scalar across reads. A continuation frame gets a fresh mask. A ping between fragments gets a pong without disturbing message state.
 3. `c.Consume(n)` advances input. `c.Write(state.Buffer, 0, length)` lends one array range to Rill. The protocol must keep it intact until `OnWritable` or `OnClose`, including during short writes. This bounds pending echo output to one 16 KiB range per connection. Backpressure delays the next piece. Earlier fragments can already be on the wire when a later fragment fails validation.
 4. `OnWritable` makes the storage reusable. Small replies use a 129-byte buffer with one spare per worker. Larger buffers return to `ArrayPool<byte>`. `OnClose` also disposes the inflater. The sample refreshes its five-minute deadline on parser progress. The hierarchical timing wheel calls `OnTimer` on expiry and the sample aborts the connection.
 
-The common counter path recognizes the complete 22-byte masked frame, XORs the two words with the repeated mask and writes an 18-byte response. A fragmented update needs a 16-byte scratch array allocated on first use. Ordinary counter connections never construct an echo parser or inflater.
+The common counter path recognizes the complete 22-byte masked frame, XORs the two words with the repeated mask and writes an 18-byte response. A fragmented update needs a 16-byte scratch array allocated on first use. The echo stream and the counter’s optional scratch array share one reference slot because the route is fixed. Ordinary counter connections never construct an echo parser or inflater.
+
+Each compressed connection owns its inflater and history. The synchronous decoder borrows a thread-local input buffer for one call. After a worker change the next call uses the new worker's buffer. The [cost study](ws-cost.md) covers stream migration, steady traffic and the cost of repeatedly opening and closing compressed connections.
 
 ## Wire behavior and limits
 
@@ -44,7 +46,7 @@ The common counter path recognizes the complete 22-byte masked frame, XORs the t
 
 ## Conformance
 
-The [hosted Autobahn run](https://github.com/davidfowl/rill/actions/runs/52193595342/job/161398792458) exercised `/echo` with all 517 cases enabled. [Per-case results](../benchmarks/results/websocket/cases.csv) record **514 passes, three informational cases and zero failures**. Cases 7.1.6, 7.13.1 and 7.13.2 are informational. All 216 compression cases in groups 12 and 13 passed. The checker examines both message behavior and closing behavior.
+The [hosted Autobahn run](https://github.com/davidfowl/rill/actions/runs/52209195132) exercised `/echo` in three groups. Its combined [per-case results](../benchmarks/results/websocket/cases.csv) matched the [original run](https://github.com/davidfowl/rill/actions/runs/52193595342/job/161398792458) across all 517 cases. There were **514 passes, three informational cases and zero failures**. Cases 7.1.6, 7.13.1 and 7.13.2 are informational. All 216 compression cases in groups 12 and 13 passed. The checker examines both message behavior and closing behavior.
 
 [Parser and integration tests](../tests/Rill.Tests/WebSocketTests.cs) also exercise partial headers, mask offsets, split Unicode, malformed frames, fragmented counters and control frames. One test withholds reads during a 16 MiB echo, checks 100 updates on a second connection on the same worker, then verifies the entire echo. Another checks compressed messages that expand to exactly 16 MiB and one byte over the limit.
 
@@ -59,11 +61,15 @@ node tests/interop.mjs --samples
 bash scripts/autobahn.sh
 ```
 
-The [runner](../scripts/autobahn.sh) starts Rill on an ephemeral loopback port and runs a digest-pinned Autobahn client in Docker. It writes the client log, server log, raw index and CSV to a fresh directory under `artifacts/`.
+The [runner](../scripts/autobahn.sh) runs three partitions to bound the lifetime of each test client. For each partition it starts Rill on an ephemeral loopback port, runs a digest-pinned Autobahn client in Docker and writes the client log, server log, raw index and CSV to a fresh directory under `artifacts/`. The checker verifies the exact case IDs and both behavior fields.
 
-## Cost on the stateful workload
+## CPU, allocation and memory measurements
 
-The [paired benchmark](../scripts/compare-websockets.sh) compares the actual C# counter in [67159f4](https://github.com/davidfowl/rill/commit/67159f468d87540a7e534319c92f875711c0707a) and [153fa0b](https://github.com/davidfowl/rill/commit/153fa0b79f1196956f81a7d580525afc300cca9d). The [matched transport comparison](comparison.md) uses a separate shared native parser. These measurements cover `/state` only. Echo throughput and the CPU cost of compression remain unmeasured.
+See the [C# WebSocket cost study](ws-cost.md) for /state, TCP echo, compressed messages, resident memory and GC pressure. It includes x64 and Arm64 callback measurements and generated assembly.
+
+## Earlier stateful workload
+
+The earlier [paired benchmark](../scripts/compare-websockets.sh) compared the C# counter in [67159f4](https://github.com/davidfowl/rill/commit/67159f468d87540a7e534319c92f875711c0707a) and [153fa0b](https://github.com/davidfowl/rill/commit/153fa0b79f1196956f81a7d580525afc300cca9d). The [matched transport comparison](comparison.md) uses a separate shared native parser. This earlier experiment covered `/state` only.
 
 Medians of four alternating rounds on each Linux host, with Native AOT, Server GC, batched ready events and the hierarchical wheel. Two client senders and two server workers ran on separate CPU pairs. The [x64 job](https://github.com/davidfowl/rill/actions/runs/52193441147/job/161398316121) had two physical Xeon 8573C cores with SMT. The [Arm64 job](https://github.com/davidfowl/rill/actions/runs/52193441147/job/161398316141) had four Neoverse N2 cores. Compare builds on the same host.
 

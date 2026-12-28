@@ -160,4 +160,31 @@ if(existsSync(join(dir,'lifetime.csv'))){
     'One process per row. Four cohorts of 4,096 new echo connections, each upgraded, sent one 4 KiB text message, verified and closed. Server CPU and managed allocations per connection include close. RSS and managed heap estimates are in MiB. No forced GC.','',
     ...table(['Case','Build','CPU µs','Allocated B','First RSS','Fourth RSS','Closed RSS','Closed heap','Gen 0/1/2','Pause ms'],results))
 }
+if(existsSync(join(dir,'churn.csv'))){
+  const rows=csv('churn',36),results=[]
+  const phases=['ready','first','fourth','eighth','sixteenth','closed']
+  for(const p of ['private','shared']){
+    const observations=phases.map(phase=>trials(rows,p,t=>t.phase===phase,3))
+    const first=observations[0],last=observations.at(-1)
+    for(let i=0;i<3;i++){
+      let prior=first[i]
+      for(const phase of observations){
+        const t=phase[i]
+        assert.ok(t.cpu_ticks===prior.cpu_ticks && t.cpu_ticks>0 && t.heap_B>0 && t.rss_B>0 && t.control_B>=4096)
+        assert.ok(t.peak_working_set_B>0)
+        for(const k of ['allocated_B','gen0','gen1','gen2','pause_ticks'])
+          assert.ok(t[k]>=prior[k])
+        prior=t
+      }
+    }
+    const delta=(k,scale=1,digits=0)=>median(last,t=>(t[k]-first[t.run-1][k])/scale,digits)
+    results.push([p,median(last,t=>t.cpu_ticks/10/65536,1),delta('allocated_B',65536,1),
+      ...observations.slice(1).map(rs=>median(rs,t=>t.rss_B/1048576,2)),
+      median(last,t=>Math.max(...observations.map(rs=>rs[t.run-1].peak_working_set_B))/1048576,2),
+      ['gen0','gen1','gen2'].map(k=>delta(k)).join('/'),delta('pause_ticks',10000,2)])
+  }
+  lines.push('## Compressed connection churn','',
+    'This separate comparison isolates the input buffer change. Private uses one staging buffer per stream. Shared uses one per thread. Each stream has a private inflater in both versions. Three alternating pairs, each with 16 cohorts of 4,096 connections. See [churn host and binaries](churn.txt) for the hardware used in this run. Medians across processes. CPU and allocation per lifetime. RSS at the four live checkpoints, RSS after close and the highest reported peak working set are in MiB. Collections and pause time cover each run.','',
+    ...table(['Buffer','CPU µs','Allocated B','1','4','8','16','Closed','Peak','Gen 0/1/2','Pause ms'],results))
+}
 writeFileSync(join(dir,'summary.md'),lines.join('\n'))

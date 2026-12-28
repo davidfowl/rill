@@ -4,6 +4,7 @@ Transport throughput runs use TCP loopback on Linux. The poller diagnostics also
 
 | Study | Data | How to repeat |
 |---|---|---|
+| C# WebSocket CPU, GC and memory | [TCP echo and counter](ws-cost/local/summary.md) · [Hosted x64](ws-cost/x64/summary.md) · [Arm64](ws-cost/arm64/summary.md) | [Callbacks, generated assembly and connection churn](../../docs/ws-cost.md) |
 | WebSocket sender capacity | [EPYC](reserve/epyc/summary.md) · [Xeon](reserve/x64/summary.md) · [Neoverse N2](reserve/arm64/summary.md) | [Group scheduling and client CPU](../../docs/reserve.md) |
 | Connection context inlining | [x64 callbacks](context/x64/context.md) · [Arm64 callbacks](context/arm64/context.md) · [x64 TCP](context/x64/summary.md) · [Arm64 TCP](context/arm64/summary.md) | [Inlined checks and timer conversion](../../docs/context.md) |
 | WebSocket parser timestamps | [Late updates by stage](stamps/epyc/summary.md) · [Raw records](stamps/epyc/arrivals.csv) | [Timestamp correlation](../../docs/stamps.md) |
