@@ -126,7 +126,8 @@ static class Tests
                 foreach (var thread in tasks) thread.Join();
                 if (!failures.IsEmpty) throw new AggregateException(failures);
                 Wait(() => s.Stats.Active == 0 && Echo.Disposals == initial + 69);
-                Require(s.Failure == null && s.Stats.Faults == 2, "Handler isolation or shutdown");
+                Require(s.Failure == null && s.Stats.Faults == 2 && s.TakeFault() == null,
+                    "Handler isolation, default fault retention or shutdown");
                 using (var http = new Server(() => new ObjectSession(), new() { Workers = 1, Policy = mode, BalancedPoll = poll }))
                 {
                     var (q, r) = Load.Request("http", 0);

@@ -149,9 +149,11 @@ static class ProtocolTests
 
     sealed class Fault(int mode, ManualResetEventSlim armed) : IProtocol
     {
+        public long Id;
         public int Closed;
         public void OnOpen(ref ConnectionContext c)
         {
+            Id = c.Id;
             if (mode == 0) throw new Exception("Open");
             if (mode == 1) c.ScheduleAt(0, 0);
             if (mode == 2) c.Write(new byte[9]);
@@ -312,7 +314,7 @@ static class ProtocolTests
             var f = new Fault(next++, armed);
             faults.Add(f);
             return f;
-        }, new() { ConnectionTimers = index, MaxResponseBytes = 8, Workers = 1 });
+        }, new() { ConnectionTimers = index, MaxResponseBytes = 8, Workers = 1, CaptureFaults = true });
         for (int i = 0; i < 6; i++)
         {
             using var p = new Peer(isolated.Port);
@@ -320,6 +322,10 @@ static class ProtocolTests
             if (i == 4) p.Send([0]);
             ExpectEof(p);
             Wait(() => isolated.Stats.Faults == i + 1 && isolated.Stats.Active == 0);
+            var sample = isolated.TakeFault();
+            Check(sample != null && sample.ConnectionId == faults[i].Id &&
+                sample.Source == (i == 5 ? FaultSource.Close : FaultSource.Turn), "Wrong fault source or generation");
+            Check(i == 0 || faults[i].Id != faults[i - 1].Id, "Reused connection ID");
         }
         using var last = new Peer(isolated.Port);
         // EOF can reach the previous client before its slot is retired.

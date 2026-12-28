@@ -14,7 +14,7 @@ To supply server-specific data, pass `createState: () => new MyState(sharedData)
 | `OnTimer(ref ConnectionContext c, ref TState state, int timerId)` | The deadline is due and the connection has a turn | Expire a session, resume reads, or send when writable |
 | `OnClose(ref ConnectionContext c, ref TState state)` | Terminal cleanup, after timer cancellation | Release application-owned state |
 
-Only `OnRead` is required. The other callbacks have empty default implementations. Calls on one connection are serialized. Calls on different connections can run in parallel. Stealing permits the executing thread to change between turns. Application code must never block waiting for another callback on the same connection. A thrown callback increments `Stats.Faults` and closes just that connection. Check `Server.Failure` for fatal errors affecting a worker or listener.
+Only `OnRead` is required. The other callbacks have empty default implementations. Calls on one connection are serialized. Calls on different connections can run in parallel. Stealing permits the executing thread to change between turns. Application code must never block waiting for another callback on the same connection. A thrown callback increments `Stats.Faults` and closes just that connection. Enable [fault capture](architecture.md#investigate-a-fault) to inspect an isolated exception and its connection ID. Check `Server.Failure` for fatal errors affecting a worker or listener.
 
 ## Buffers and backpressure
 

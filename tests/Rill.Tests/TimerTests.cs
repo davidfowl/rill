@@ -151,17 +151,21 @@ static class TimerTests
     static void WorkerTests(TimerIndex index)
     {
         using var signal = new ManualResetEventSlim();
-        using var server = new Server(() => new CacheSession(), new() { Workers = 2, ConnectionTimers = index });
+        using var server = new Server(() => new CacheSession(), new() { Workers = 2, ConnectionTimers = index, CaptureFaults = true });
         long due = GetTimestamp() + 60 * Frequency;
         var old = server.ScheduleAt(due, () => throw new Exception("cancelled"), 1);
         Require(server.WorkerCount == 2 && server.GetWorkerStatistics(0) is
             { OutstandingIo: null, Runnable: 0, NextTimerTimestamp: long.MaxValue } &&
             server.GetWorkerStatistics(1).NextTimerTimestamp == due, "Per-worker timer visibility");
         _ = server.Stats;
+        _ = server.TakeFault();
         long before = GC.GetAllocatedBytesForCurrentThread();
         long reads = 0;
         for (int i = 0; i < 1024; i++)
+        {
+            Require(server.TakeFault() == null, "Unexpected timer failure");
             reads += server.Stats.ReadBytes + server.GetWorkerStatistics(i & 1).ReadBytes;
+        }
         Require(GC.GetAllocatedBytesForCurrentThread() == before && reads == 0, "Worker monitoring allocated");
         Require(server.GetWorkerStatistics(1).NextTimerTimestamp == due, "Monitoring disturbed an idle deadline");
         Thread.Sleep(10); // let worker enter the poll wait
@@ -180,6 +184,15 @@ static class TimerTests
         server.ScheduleAt(0, static () => throw new Exception("intentional"));
         server.ScheduleAt(0, signal.Set);
         Require(signal.Wait(3000) && server.Stats.Faults == 1, "callback failure isolation");
+        int consumers = 0;
+        Parallel.For(0, 8, _ =>
+        {
+            if (server.TakeFault() is not { } fault) return;
+            Require(fault is { Source: FaultSource.StandaloneTimer, ConnectionId: null,
+                Exception.Message: "intentional" }, "Misattributed timer fault");
+            Interlocked.Increment(ref consumers);
+        });
+        Require(consumers == 1 && server.Failure == null, "Timer fault must be consumed once");
 
         // Keep a deadline due at all times and check a connection can still run.
         int stop = 0;

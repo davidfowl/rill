@@ -118,10 +118,12 @@ static class InlineTests
     static void TestFaults()
     {
         int attempts = 0;
-        using var server = new Server<FaultProbe, Data>(new Options { Workers = 1, MaxConnections = 1 },
+        var admission = new ApplicationException("Admission failed");
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        using var server = new Server<FaultProbe, Data>(new Options { Workers = 1, MaxConnections = 1, CaptureFaults = true },
             createState: () =>
             {
-                if (++attempts == 1) throw new ApplicationException("Admission failed");
+                if (++attempts == 1) throw admission;
                 Data seed = default;
                 seed.Id = 42;
                 return seed;
@@ -129,11 +131,22 @@ static class InlineTests
         using (var peer = new Peer(server.Port))
         {
             Require(SpinWait.SpinUntil(() => server.Stats is { Accepted: 0, Active: 0, Faults: 1 }, 5000));
+            var sample = server.TakeFault();
+            Require(sample is { Source: FaultSource.StateFactory, ConnectionId: null } &&
+                ReferenceEquals(sample.Exception, admission) && sample.Timestamp >= start &&
+                sample.Timestamp <= System.Diagnostics.Stopwatch.GetTimestamp() &&
+                sample.ManagedThreadId != Environment.CurrentManagedThreadId);
+            Require(server.TakeFault() == null);
         }
         using (var peer = new Peer(server.Port))
         {
             peer.Send("!"u8);
             Require(SpinWait.SpinUntil(() => server.Stats is { Active: 0, Faults: 3 }, 5000));
+            // OnClose also threw. It must not overwrite the original read error.
+            var sample = server.TakeFault();
+            Require(sample is { Source: FaultSource.Turn, ConnectionId: not null,
+                Exception: ApplicationException { Message: "Read failed" } });
+            Require(server.TakeFault() == null);
         }
         using (var peer = new Peer(server.Port))
         {
@@ -141,7 +154,7 @@ static class InlineTests
             peer.Expect("x"u8);
             Require(SpinWait.SpinUntil(() => server.Stats.Active == 0, 5000));
         }
-        Require(server.Stats is { Accepted: 2, Faults: 3 } && server.Failure == null);
+        Require(server.Stats is { Accepted: 2, Faults: 3 } && server.Failure == null && server.TakeFault() == null);
     }
 
     static void CheckIdleWake(TimerIndex index)

@@ -20,7 +20,33 @@ for (int i = 0; i < server.WorkerCount; i++)
 * `OutstandingIo` is the count of operations still awaiting retirement on the home IOCP or ring. Idle receives count, so a large value can be normal. It is null on readiness backends. A connection can have a receive and send in progress together.
 * Compare `NextTimerTimestamp` with `Stopwatch.GetTimestamp()`. A wheel wake can be a promotion. `long.MaxValue` means no scheduled wake. A single observation cannot measure a callback's actual lateness.
 
-The [worker snapshot](../src/Rill/Scheduler.cs) reads existing fields without entering the scheduler, taking a queue lock or allocating a result object. Different fields and workers may be sampled at slightly different times. Formatting and exporting the sample are caller work. These counters do not identify a particular connection or explain its closure. See the [allocation check](../benchmarks/results/monitoring/README.md) and [profiling guide](profiling.md).
+The [worker snapshot](../src/Rill/Scheduler.cs) reads existing fields without entering the scheduler, taking a queue lock or allocating a result object. Different fields and workers may be sampled at slightly different times. Formatting and exporting the sample are caller work. See the [allocation check](../benchmarks/results/monitoring/README.md) and [profiling guide](profiling.md).
+
+### Investigate a fault
+
+`Stats.Faults` counts isolated exceptions. Set `CaptureFaults = true` in `Options` to keep the first one published while the sample slot is empty. Call `TakeFault()` from a monitoring thread to clear the slot and retrieve the original exception. The [sample consoles](../samples/README.md#inspect-a-running-sample) do this when you type `stats`.
+
+```csharp
+if (server.TakeFault() is { } fault)
+{
+    var age = System.Diagnostics.Stopwatch.GetElapsedTime(fault.Timestamp);
+    Console.WriteLine($"{fault.Source} on thread {fault.ManagedThreadId}, {age.TotalMilliseconds:F1} ms ago");
+    Console.WriteLine($"Connection {fault.ConnectionId}, exception type {fault.Exception.GetType().FullName}");
+}
+```
+
+| Source | Connection ID | What to check |
+|---|---|---|
+| `StateFactory` | None | State creation failed on the acceptor before admission. |
+| `Turn` | Slot and generation | Inspect the exception stack for a protocol callback, bound timer or I/O operation. The executing worker may have stolen the turn. |
+| `Close` | Slot and generation | The close callback or adapter cleanup threw. The server continues releasing the connection. |
+| `StandaloneTimer` | None | A callback registered with `server.ScheduleAt` threw. |
+
+The ID matches `ConnectionContext.Id` during that connection's lifetime. Two readers racing to take a sample cannot receive the same one. Later faults still increment the counter while the slot is full. For example, a cleanup exception cannot overwrite a read exception that is still waiting there. With multiple workers, publication order can differ from throw order.
+
+Capture is off by default. Enabling it retains the exception and its referenced objects until taken or the server is collected. Only exception handlers check the option. They never format or export the sample. Inspect the full exception in a trusted location because messages and stack traces can contain application data.
+
+Ordinary disconnects, protocol closes and socket errors returned as status codes do not pass through these exception handlers. Record the ID and protocol phase in application state if you need to investigate them. A fatal worker or listener failure remains in `server.Failure` even after a take.
 
 ## Follow one turn
 

@@ -27,6 +27,10 @@ internal static class SampleConsole
                     $"wake_in_ms={next} turns={w.Turns} polls={w.Polls} events={w.Events} repeats={w.Repeats} " +
                     $"arms={w.Arms} steals={w.Steals} would_block={w.WouldBlock} read_bytes={w.ReadBytes} written_bytes={w.WrittenBytes}");
             }
+            // Exception messages and stacks may contain application data.
+            if (server.TakeFault() is { } fault)
+                Console.WriteLine($"fault={fault.Source} connection={fault.ConnectionId?.ToString() ?? "-"} " +
+                    $"thread={fault.ManagedThreadId} timestamp={fault.Timestamp} type={fault.Exception.GetType().FullName}");
         }
         if (server.Failure is { } failure) throw failure;
         long faults = server.Stats.Faults;

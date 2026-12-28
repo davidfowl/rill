@@ -6,6 +6,7 @@ using var server = new Server<HttpProtocol, HttpState>(new Options
     Port = args.Length > 0 ? int.Parse(args[0]) : 8080,
     Policy = args.Length > 1 ? Enum.Parse<Scheduling>(args[1], true) : Scheduling.Balanced,
     Workers = args.Length > 2 ? int.Parse(args[2]) : 2,
+    CaptureFaults = true,
     ConnectionTimers = TimerIndex.Heap
 });
 

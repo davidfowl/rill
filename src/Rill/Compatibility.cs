@@ -34,6 +34,7 @@ internal interface IServerControl : IDisposable
     Statistics Stats { get; }
     (long Events, long Repeats) Readiness { get; }
     Exception? Failure { get; }
+    ServerFault? TakeFault();
     TimerToken ScheduleAt(long timestamp, Action callback, int worker = 0);
 }
 
@@ -46,6 +47,7 @@ public sealed class Server : IDisposable, IServerControl
     public Statistics Stats => server.Stats;
     (long Events, long Repeats) IServerControl.Readiness => server.Readiness;
     public Exception? Failure => server.Failure;
+    public ServerFault? TakeFault() => server.TakeFault();
 
     public Server(Func<ISession> createSession, Options? options = null)
     {

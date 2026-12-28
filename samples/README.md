@@ -15,7 +15,7 @@ Type `stats` and press Enter in the server terminal. Send a request, then type `
 * `outstanding_io=-` indicates a readiness backend. On IOCP and io_uring it counts operations awaiting retirement. An idle receive can stay outstanding for the connection lifetime.
 * `wake_in_ms` is the time to the next scheduled timer wake. A negative value means that time has passed. A wheel wake can move timers between levels without firing a callback. A dash means no scheduled wake.
 
-For an unexpected disconnect, record the protocol phase and `connection.Id` in the application. The [runtime counters](../docs/architecture.md#inspect-a-running-server) cannot distinguish peer EOF, a socket error or an application close on a specific stream. An increase in `faults` can also come from a state factory or standalone timer callback.
+The samples enable [fault capture](../docs/architecture.md#investigate-a-fault). If an isolated exception occurred, `stats` consumes one sample and prints its source, connection ID when available, managed thread ID, Stopwatch timestamp and exception type. The console leaves out exception messages and stacks. Other exceptions still increase `faults` while that sample is pending. For unexpected disconnects without an exception, record the protocol phase and `connection.Id` in the application. The runtime counters cannot distinguish peer EOF, a socket error or an application close on a specific stream.
 
 ## Streaming RESP
 

@@ -41,6 +41,11 @@ public sealed record Options
     internal bool IocpZeroByteReads { get; init; }
     public bool ListenOnAllInterfaces { get; init; }
 
+    /// <summary>Keep one isolated exception for TakeFault. Off by default.
+    /// The exception and everything it references stay live until taken or
+    /// the server is collected. Stats.Faults counts faults in either mode.</summary>
+    public bool CaptureFaults { get; init; }
+
     /// <summary>Dedicated event loops, excluding the acceptor. Defaults to the
     /// processor count capped at 8. Explicit values from 1 through 128 are supported.</summary>
     public int Workers { get; init; } = Math.Clamp(Environment.ProcessorCount, 1, AutomaticWorkerCeiling);
@@ -92,6 +97,17 @@ public sealed record Options
 public readonly record struct Statistics(long Accepted, long Rejected, int Active, long Faults,
     long Turns, long Polls, long Arms, long Steals, long WouldBlock, long ReadBytes, long WrittenBytes);
 
+/// <summary>Where an isolated exception was caught. A turn includes connection
+/// timers and I/O. StandaloneTimer covers callbacks registered with ScheduleAt.</summary>
+public enum FaultSource { StateFactory, Turn, Close, StandaloneTimer }
+
+/// <summary>One isolated exception, with its observation time in Stopwatch
+/// ticks. ConnectionId includes the slot generation and is null for state
+/// creation and standalone timers. ManagedThreadId identifies the executing
+/// thread, which can differ from the connection's home worker.</summary>
+public sealed record ServerFault(FaultSource Source, Exception Exception, long? ConnectionId,
+    int ManagedThreadId, long Timestamp);
+
 /// <summary>Approximate sample of one event loop. Runnable excludes the current
 /// callback and new admissions. OutstandingIo counts submitted operations still
 /// awaiting a completion packet, or null on readiness backends. NextTimerTimestamp
@@ -128,12 +144,32 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
     int disposed;
     long accepted, rejected, faults;
     Exception? fatal;
+    ServerFault? captured;
     public Exception? Failure => Volatile.Read(ref fatal);
     public int Port { get; }
     public int WorkerCount => shards.Count;
 
     /// <summary>Sample an event loop without posting work or waiting for a callback.</summary>
     public WorkerStatistics GetWorkerStatistics(int worker) => shards[worker].Sample();
+
+    /// <summary>Atomically take the first published fault since the last
+    /// successful take. Returns null when empty or CaptureFaults is disabled.
+    /// Concurrent readers compete for the same sample. Fatal errors remain
+    /// available separately through Failure.</summary>
+    public ServerFault? TakeFault() => Interlocked.Exchange(ref captured, null);
+
+    // Called only from catch blocks. Do not run a subscriber, format a
+    // message or walk the stack on the acceptor or an event loop.
+    void RecordFault(FaultSource source, Exception error, long? connectionId = null)
+    {
+        if (config.CaptureFaults && Volatile.Read(ref captured) == null)
+        {
+            var sample = new ServerFault(source, error, connectionId,
+                Environment.CurrentManagedThreadId, System.Diagnostics.Stopwatch.GetTimestamp());
+            Interlocked.CompareExchange(ref captured, sample, null);
+        }
+        Interlocked.Increment(ref faults);
+    }
 
     (long Events, long Repeats) IServerControl.Readiness
     {
@@ -281,10 +317,10 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
                     {
                         state = factory == null ? default : factory();
                     }
-                    catch
+                    catch (Exception ex)
                     {
                         Native.Close(fd);
-                        Interlocked.Increment(ref faults);
+                        RecordFault(FaultSource.StateFactory, ex);
                         continue;
                     }
                     var c = new Connection(fd, index);
@@ -334,7 +370,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         }
         var context = new ConnectionContext(ref c, key, shards[c.Home].Timers, config.MaxResponseBytes);
         try { TProtocol.OnClose(ref context, ref entry.ProtocolState); }
-        catch { Interlocked.Increment(ref faults); }
+        catch (Exception ex) { RecordFault(FaultSource.Close, ex, c.Tag(key)); }
         Native.Close(c.Fd);
         c.Release();
         if ((Protocols || completions != null) && config.Policy == Scheduling.Steal) shards[c.Home].RemoveOwned(key);

@@ -267,7 +267,7 @@ public sealed partial class Server<TProtocol, TState>
                 if (tag != 0) { Notify(tag, true); continue; }
                 if (callback == null) return;
                 try { callback(); }
-                catch { Interlocked.Increment(ref server.faults); }
+                catch (Exception ex) { server.RecordFault(FaultSource.StandaloneTimer, ex); }
             }
         }
 
@@ -374,7 +374,11 @@ public sealed partial class Server<TProtocol, TState>
                         status = Service(ref c, ref entry.ProtocolState, id, home);
                         if (status == Outcome.Write) home.Completion?.PrepareWrite(id, ref c);
                     }
-                    catch { Interlocked.Increment(ref server.faults); status = Outcome.Closed; }
+                    catch (Exception ex)
+                    {
+                        server.RecordFault(FaultSource.Turn, ex, c.Tag(id));
+                        status = Outcome.Closed;
+                    }
                     if (status == Outcome.Closed)
                     {
                         if (home.Completion == null || home.FinishClose(id, ref c)) server.Drop(id);
