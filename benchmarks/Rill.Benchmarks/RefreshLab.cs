@@ -210,6 +210,11 @@ static class RefreshLab
         int[]? originalId = null;
 #endif
         using var server = new WebSocketHosts(engine, workers, idleMs, clients, replicas);
+        RuntimePeer? gcProbe = engine == "aot" && !shards && Environment.GetEnvironmentVariable("RILL_WS_GC") == "1"
+            ? server.Single : null;
+        gcProbe?.GcCheckpoint(); // initialize the signal path
+        gcProbe?.GcCheckpoint(); // blank interval
+        gcProbe?.GcCheckpoint(); // before admission
         var peers = new List<Peer>(clients);
         var threads = new List<Thread>();
         using var ready = new CountdownEvent(senders);
@@ -232,6 +237,7 @@ static class RefreshLab
                 p.Update(i);
                 p.Verify();
             }
+            gcProbe?.GcCheckpoint(); // all upgrades and initial updates verified
             if (ordering != "linear")
             {
                 var original = peers.ToArray();
@@ -612,6 +618,7 @@ static class RefreshLab
 #endif
             bool profile = details && Environment.GetEnvironmentVariable("RILL_LEAF_US") != null;
             var guestStart = details ? GuestCpu() : null;
+            gcProbe?.GcCheckpoint();
             var before = server.Sample();
             var throttled = details ? Throttled() : null;
             var clientStart = client.TotalProcessorTime;
@@ -641,6 +648,7 @@ static class RefreshLab
                 stealPct = 100.0 * (b.Stolen - a.Stolen) / (b.Total - a.Total);
             var serverDelta = Switches.Delta(server.Pids, serverSwitches);
             var clientDelta = Switches.Delta([client.Id], clientSwitches);
+            gcProbe?.GcCheckpoint(); // verified tail, connections still open
 #if RILL_TIMING
             CallTiming.Stop();
             if (managed) server.Single.SetTiming(false);

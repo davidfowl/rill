@@ -23,6 +23,7 @@
   <ItemGroup Condition="'$(ContextProbe)' == 'true'">
     <Compile Include="BenchmarkTimers.cs" />
     <Compile Include="../peers/ContextProbe.cs" Link="Program.cs" />
+    <Compile Include="../peers/EchoProbe.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Rill/Rill.csproj" />

@@ -9,6 +9,11 @@ using static System.Buffers.Binary.BinaryPrimitives;
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 if (!GCSettings.IsServerGC || !ProtocolDriver.Timed || Environment.GetEnvironmentVariable("RILL_IDLE_MS") != "3000")
     throw new InvalidOperationException("Expected Server GC and three-second deadlines");
+if (args is ["echo"])
+{
+    EchoProbe.Run();
+    return;
+}
 const int sessions = 4096, warm = 64, passes = 512;
 var slots = new Server<WebSocketProtocol, RealtimeState>.Slot[sessions];
 var timers = new Timers(TimerIndex.HierarchicalWheel, Stopwatch.GetTimestamp(), ownerOnly: true);

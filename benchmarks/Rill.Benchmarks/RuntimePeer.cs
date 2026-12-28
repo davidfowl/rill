@@ -135,6 +135,22 @@ sealed class RuntimePeer : IEndpoint, IDisposable
     }
 #endif
 
+    internal void GcCheckpoint()
+    {
+        child.StandardInput.BaseStream.WriteByte(1);
+        child.StandardInput.BaseStream.Flush();
+        if (child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult() != "ok")
+            throw new IOException("Server GC probe failed");
+        child.Refresh();
+        long rss = child.WorkingSet64;
+        if (OperatingSystem.IsLinux())
+        {
+            string line = File.ReadLines($"/proc/{child.Id}/smaps_rollup").First(s => s.StartsWith("Rss:", StringComparison.Ordinal));
+            rss = 1024L * long.Parse(line.AsSpan(4, line.Length - 7));
+        }
+        Console.Error.WriteLine($"RESIDENT,{rss},{child.PeakWorkingSet64}");
+    }
+
     internal Snapshot ManagedSample()
     {
         child.StandardInput.WriteLine("sample");

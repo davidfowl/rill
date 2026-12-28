@@ -60,8 +60,11 @@ internal readonly record struct WebSocketFrame(Opcode Code, bool Final, bool Com
             for (int j = 0; j < src.Length; j++) dst[j] = src[j] ^ key;
             i = src.Length * Vector<byte>.Count;
         }
-        for (; i <= source.Length - 4; i += 4)
-            WriteUInt32LittleEndian(target[i..], ReadUInt32LittleEndian(source[i..]) ^ mask);
+        if (i == source.Length) return;
+        var words = MemoryMarshal.Cast<byte, uint>(source);
+        var output = MemoryMarshal.Cast<byte, uint>(target);
+        for (int j = i / 4; j < words.Length; j++) output[j] = words[j] ^ mask;
+        i = words.Length * 4;
         for (; i < source.Length; i++) target[i] = (byte)(source[i] ^ (mask >> (8 * (i & 3))));
     }
 }

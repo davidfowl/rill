@@ -33,8 +33,9 @@ internal struct RealtimeState
     const int Small = 129; // Upgrade response or any control or counter reply.
     [ThreadStatic] static byte[]? spare;
     byte[]? output;
-    EchoStream? echo;
-    byte[]? fragments;
+    // Routes never change after upgrade. Share one reference slot between
+    // the echo stream and the counter's optional 16-byte reassembly buffer.
+    object? message;
     long sequence, total;
     int collected;
     Endpoint endpoint;
@@ -66,8 +67,8 @@ internal struct RealtimeState
     internal void Close()
     {
         Written();
-        echo?.Dispose();
-        echo = null;
+        (message as EchoStream)?.Dispose();
+        message = null;
     }
 
     Result Upgrade(ReadOnlySpan<byte> input)
@@ -85,7 +86,7 @@ internal struct RealtimeState
             return new(input.Length, error.Length, true);
         }
         int written = WebSocketHandshake.Write(bytes, key, deflate);
-        if (endpoint == Endpoint.Echo) echo = new(deflate.Enabled);
+        if (endpoint == Endpoint.Echo) message = new EchoStream(deflate.Enabled);
         return new(end + 4, written);
     }
 
@@ -121,7 +122,8 @@ internal struct RealtimeState
     Result ReadFrame(ReadOnlySpan<byte> input)
     {
         if (endpoint == Endpoint.Handshake) return Upgrade(input);
-        if (echo is { Remaining: > 0 }) return Echo(input, 0);
+        var echo = message as EchoStream;
+        if (echo is { Remaining: > 0 }) return Echo(echo, input, 0);
         int error = WebSocketFrame.Read(input, echo?.Deflate == true, out var frame);
         if (error != 0) return Fail(input.Length, error);
         if (frame.Header == 0) return default;
@@ -129,7 +131,7 @@ internal struct RealtimeState
         if (echo == null) return Counter(input, frame);
         error = echo.Begin(frame);
         if (error != 0) return Fail(input.Length, error);
-        return Echo(input[frame.Header..], frame.Header);
+        return Echo(echo, input[frame.Header..], frame.Header);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -170,7 +172,7 @@ internal struct RealtimeState
         int end = frame.Header + frame.Length;
         if (input.Length < end) return default;
         if (frame.Final && frame.Length + collected != 16) return Fail(end, 1008);
-        fragments ??= new byte[16];
+        var fragments = (byte[])(message ??= new byte[16]);
         WebSocketFrame.Decode(input[frame.Header..end], fragments.AsSpan(collected), frame.Mask);
         collected += frame.Length;
         fragmented = !frame.Final;
@@ -195,9 +197,8 @@ internal struct RealtimeState
 
     // Bound the borrow to one chunk, even for a 64-bit wire length. Control
     // frames may interrupt a message between frames but never inside a frame.
-    Result Echo(ReadOnlySpan<byte> payload, int header)
+    Result Echo(EchoStream stream, ReadOnlySpan<byte> payload, int header)
     {
-        var stream = echo!;
         if (payload.IsEmpty && stream.Remaining > 0) return new(header, 0);
         int limit = stream.Compressed ? WebSocketDeflate.Block : EchoStream.Chunk;
         int count = Math.Min(Math.Min(payload.Length, stream.Remaining), limit);
