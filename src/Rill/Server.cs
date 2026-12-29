@@ -83,6 +83,13 @@ public sealed record Options
     /// <summary>Base read plus write budget per turn, 1 KiB through 16 MiB.
     /// Balanced and Adaptive can scale it by queue depth. Drain ignores it.</summary>
     public int Quantum { get; init; } = 64 * 1024;
+
+    /// <summary>TCP keepalive for accepted connections. After this many silent
+    /// seconds the OS probes the peer every third of that time and drops the
+    /// connection after three unanswered probes. Zero (the default) disables it.
+    /// Without it, or a protocol timeout, a peer that vanishes without a FIN or
+    /// reset reaching this host holds its connection slot indefinitely.</summary>
+    public int KeepAliveSeconds { get; init; }
     public TimerIndex ConnectionTimers { get; init; } = TimerIndex.Heap;
     public Scheduling Policy { get; init; } = Scheduling.Balanced;
 
@@ -112,6 +119,8 @@ public sealed record Options
         if (options.RioBulkSendBytes != 0 && (options.RioBulkSendBytes is <= 4096 or > RioQueue.MaxBulkBytes ||
             options.RioBulkSendBytes % 4096 != 0))
             throw new ArgumentException("A RIO bulk send takes a multiple of 4096 bytes above one page, up to 1 MiB.");
+        if (options.KeepAliveSeconds is < 0 or > 86_400)
+            throw new ArgumentException("Keepalive ranges from 0 (off) through 86400 seconds.");
         if (options.RioCloseDelayMs is < 0 or > 10_000)
             throw new ArgumentException("The RIO close delay ranges from 0 through 10000 ms.");
         if (options.RioWarmSends < 0 || options.RioWarmSends > options.MaxConnections)
@@ -305,7 +314,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
 #else
         live = new Slots(config.MaxConnections);
 #endif
-        listener = Native.Listen(config.Port, config.ListenOnAllInterfaces, out int port, config.UseRio);
+        listener = Native.Listen(config.Port, config.ListenOnAllInterfaces, out int port, config.UseRio, config.KeepAliveSeconds);
         Port = port;
         try
         {
@@ -373,14 +382,14 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         int index = 0;
         try
         {
-            using var registered = config.UseRio ? new RioAccept(listener, () => stopping) : null;
+            using var registered = config.UseRio ? new RioAccept(listener, () => stopping, config.KeepAliveSeconds) : null;
             while (!stopping)
             {
                 if (listenerPoll != null && listenerPoll.Wait(events, IdleWaitUs, scratch) == 0) continue;
                 while (!stopping)
                 {
                     nint fd;
-                    try { fd = registered == null ? Native.Accept(listener) : registered.Next(); }
+                    try { fd = registered == null ? Native.Accept(listener, config.KeepAliveSeconds) : registered.Next(); }
                     catch (System.ComponentModel.Win32Exception ex) when (Native.Exhausted(ex.NativeErrorCode))
                     {
                         fd = Native.AcceptExhausted;

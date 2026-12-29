@@ -53,27 +53,29 @@ jobs:
       - name: Isolate which mid-frame departure the server fails to see
         if: runner.os == 'macOS'
         run: |
+          # macOS loopback can lose a reset sent straight after data. Only a keepalive notices.
           for forced in clean reset clean-delay reset-delay; do
             CHAOS_MIDFRAME=$forced CHAOS_DRAIN_SECONDS=10 dotnet "$T" chaos poll,Balanced,2,Heap 15 1 2>&1 | grep -E '^(PASS|FAIL)' | sed "s/^/midframe-$forced /" | tee -a records/midframe.txt || true
           done
+          CHAOS_MIDFRAME=reset CHAOS_KEEPALIVE=2 CHAOS_DRAIN_SECONDS=30 dotnet "$T" chaos poll,Balanced,2,Heap 15 1 2>&1 | grep -E '^(PASS|FAIL)' | sed "s/^/midframe-reset-keepalive /" | tee -a records/chaos.txt || true
       - name: Fuzz every poller and scheduling policy
         run: |
           case "$RUNNER_OS" in
             Linux) specs="poll,Balanced,2,Heap poll,Balanced,1,HierarchicalWheel poll,Steal,2,Heap poll,Fixed,2,Heap poll,Adaptive,2,Heap
               poll,Drain,2,Heap poll,Rearm,2,Heap epoll-edge,Balanced,2,HierarchicalWheel epoll-oneshot,Balanced,2,Heap epoll-oneshot,Steal,2,Heap
               uring,Balanced,2,Heap uring,Steal,2,HierarchicalWheel uring-batch,Balanced,2,Heap" ;;
-            macOS) specs="poll,Balanced,2,Heap poll,Balanced,1,HierarchicalWheel poll,Steal,2,Heap
+            macOS) specs="poll,Balanced,2,Heap poll,Balanced,1,HierarchicalWheel poll,Steal,2,Heap poll,Fixed,2,Heap poll,Adaptive,2,Heap
               poll,Drain,2,Heap poll,Rearm,2,Heap" ;;
             Windows) specs="poll,Balanced,2,Heap poll,Steal,2,HierarchicalWheel poll,Fixed,2,Heap poll,Drain,2,Heap poll,Rearm,2,Heap
               iocp,Balanced,2,Heap iocp,Steal,2,HierarchicalWheel iocp-zero,Balanced,2,Heap iocp-posted,Balanced,2,Heap
               rio,Balanced,2,Heap rio,Balanced,1,HierarchicalWheel rio-512,Balanced,2,Heap" ;;
           esac
-          # A macOS peer that closes without reading is only noticed once TCP probes it.
-          if [[ $RUNNER_OS == macOS ]]; then export CHAOS_DRAIN_SECONDS=20; fi
+          # macOS loopback can lose a reset that follows data at once, leaving the
+          # server with a connection only a keepalive can reap. Enable one there.
+          if [[ $RUNNER_OS == macOS ]]; then export CHAOS_DRAIN_SECONDS=30 CHAOS_KEEPALIVE=2; fi
           for seed in 1 2; do
             for spec in $specs; do
               dotnet "$T" chaos "$spec" "$SECONDS_PER_RUN" "$seed" 2>&1 | grep -E '^(PASS|FAIL)|STUCK|UNEXPECTED' | sed "s/^/plain /" | tee -a records/chaos.txt || true
-              if [[ $RUNNER_OS == macOS && $seed == 2 ]]; then break; fi
             done
           done
       - name: Inject system call failures into the server
@@ -113,6 +115,7 @@ jobs:
           if sudo tc qdisc add dev lo root netem delay 1ms 1ms loss 0.5% reorder 5%; then
             for spec in poll,Balanced,2,Heap epoll-edge,Balanced,2,Heap uring,Balanced,2,Heap; do
               dotnet "$T" chaos "$spec" "$SECONDS_PER_RUN" 6 2>&1 | grep -E '^(PASS|FAIL)|UNEXPECTED' | sed "s/^/netem /" | tee -a records/netem.txt || true
+              CHAOS_KEEPALIVE=2 CHAOS_DRAIN_SECONDS=30 dotnet "$T" chaos "$spec" "$SECONDS_PER_RUN" 6 2>&1 | grep -E '^(PASS|FAIL)|UNEXPECTED' | sed "s/^/netem-keepalive /" | tee -a records/chaos.txt || true
             done
             sudo tc qdisc del dev lo root
           else
@@ -124,6 +127,7 @@ jobs:
           # keepalive or an application timeout can reap. Report those runs without failing.
           cat records/netem.txt 2>/dev/null | cut -c1-260 || true
           cat records/departures.txt 2>/dev/null || true
+          cat records/midframe.txt 2>/dev/null | cut -c1-260 || true
           cat records/chaos.txt | cut -c1-260
           echo "passed=$(grep -c ' PASS ' records/chaos.txt) failed=$(grep -vc ' PASS ' records/chaos.txt)"
           ! grep -v ' PASS ' records/chaos.txt | grep -v 'netem unavailable\|UNEXPECTED FAULT\| STUCK '

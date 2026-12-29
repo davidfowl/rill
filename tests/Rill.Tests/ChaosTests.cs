@@ -123,7 +123,8 @@ internal static class ChaosTests
         {
             Policy = Enum.Parse<Scheduling>(policy), Workers = int.Parse(workers),
             ConnectionTimers = Enum.Parse<TimerIndex>(timers), MaxConnections = 1024,
-            MaxInputBytes = 2 * (MaxFrame + 2), Quantum = 4096, CaptureFaults = true
+            MaxInputBytes = 2 * (MaxFrame + 2), Quantum = 4096, CaptureFaults = true,
+            KeepAliveSeconds = int.Parse(Environment.GetEnvironmentVariable("CHAOS_KEEPALIVE") ?? "0")
         };
         return backend switch
         {
@@ -420,8 +421,8 @@ internal static class ChaosTests
             else if (opened != closed) problem = $"{opened} opens and {closed} closes";
             else if (opened + unopened + rejected != accepted) problem = $"{accepted} accepted, {opened} opened, {unopened} closed unopened, {rejected} rejected";
             else if (ledger[8] != "0") problem = ledger[8] + " operations outstanding after disposal";
-            // A Windows handle count includes runtime threads and events. A leak per connection would dwarf the slack.
-            else if (int.Parse(ledger[10]) > int.Parse(ledger[9]) + (OperatingSystem.IsWindows() ? 64 : 0))
+            // Windows handle counts and the macOS descriptor list include the runtime's own. A leak per connection would dwarf the slack.
+            else if (int.Parse(ledger[10]) > int.Parse(ledger[9]) + (OperatingSystem.IsWindows() ? 64 : OperatingSystem.IsMacOS() ? 32 : 0))
                 problem = $"descriptors grew from {ledger[9]} to {ledger[10]}";
         }
         else problem ??= "short ledger: " + string.Join(' ', ledger);

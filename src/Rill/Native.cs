@@ -129,7 +129,7 @@ internal static class Native
         else if (armMac) Check(DarwinIoctl((int)fd, BsdFionbio, 0, 0, 0, 0, 0, 0, ref mode));
         else Check(ioctl((int)fd, Mac ? BsdFionbio : LinuxFionbio, ref mode));
     }
-    internal static nint Listen(int port, bool any, out int actual, bool registered = false)
+    internal static nint Listen(int port, bool any, out int actual, bool registered = false, int keepAliveSeconds = 0)
     {
         var addr = new Address(port, any);
         nint fd = registered ? RioQueue.Socket() :
@@ -139,7 +139,11 @@ internal static class Native
         {
             // Linux copies TCP_NODELAY into each child. Configure it before
             // the first SYN so even the first accepted stream inherits it.
-            if (OperatingSystem.IsLinux()) Option(fd, Tcp, TcpNoDelay, 1);
+            if (OperatingSystem.IsLinux())
+            {
+                Option(fd, Tcp, TcpNoDelay, 1);
+                KeepAlive(fd, keepAliveSeconds);
+            }
             else if (!registered) Configure(fd, true);
             if (!Win) Option(fd, Mac ? BsdSocketLevel : LinuxSocketLevel, Mac ? 4 : 2, 1); // SO_REUSEADDR
             // On Windows another process could bind the same port with
@@ -175,7 +179,38 @@ internal static class Native
     }
     internal const nint AcceptExhausted = -2;
 
-    internal static nint Accept(nint listener)
+    // Probe a connection that has been silent for the given number of seconds,
+    // then every few seconds, and drop it after three unanswered probes. This
+    // is the only way to notice a peer that vanished without a FIN or reset
+    // reaching this host. Linux children inherit the listener's settings.
+    internal static void KeepAlive(nint fd, int idleSeconds)
+    {
+        if (idleSeconds <= 0) return;
+        int interval = Math.Max(1, idleSeconds / 3);
+        if (Win)
+        {
+            Option(fd, BsdSocketLevel, 8, 1);   // SO_KEEPALIVE
+            Option(fd, Tcp, 3, idleSeconds);    // TCP_KEEPIDLE
+            Option(fd, Tcp, 17, interval);      // TCP_KEEPINTVL
+            Option(fd, Tcp, 16, 3);             // TCP_KEEPCNT
+        }
+        else if (Mac)
+        {
+            Option(fd, BsdSocketLevel, 8, 1);   // SO_KEEPALIVE
+            Option(fd, Tcp, 0x10, idleSeconds); // TCP_KEEPALIVE
+            Option(fd, Tcp, 0x101, interval);   // TCP_KEEPINTVL
+            Option(fd, Tcp, 0x102, 3);          // TCP_KEEPCNT
+        }
+        else
+        {
+            Option(fd, LinuxSocketLevel, 9, 1); // SO_KEEPALIVE
+            Option(fd, Tcp, 4, idleSeconds);    // TCP_KEEPIDLE
+            Option(fd, Tcp, 5, interval);       // TCP_KEEPINTVL
+            Option(fd, Tcp, 6, 3);              // TCP_KEEPCNT
+        }
+    }
+
+    internal static nint Accept(nint listener, int keepAliveSeconds = 0)
     {
         // Accepted sockets do not inherit O_NONBLOCK on Linux. Set both
         // descriptor flags at creation, including across a concurrent exec.
@@ -194,6 +229,7 @@ internal static class Native
         {
             Configure(fd, true);
             Option(fd, Tcp, TcpNoDelay, 1);
+            KeepAlive(fd, keepAliveSeconds);
             return fd;
         }
         catch (Win32Exception)

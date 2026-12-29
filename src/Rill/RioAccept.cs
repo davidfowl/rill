@@ -31,8 +31,10 @@ internal sealed class RioAccept : IDisposable
     GCHandle pin;
     bool pending;
 
-    internal RioAccept(nint listener, Func<bool> stopping)
+    readonly int keepAliveSeconds;
+    internal RioAccept(nint listener, Func<bool> stopping, int keepAliveSeconds = 0)
     {
+        this.keepAliveSeconds = keepAliveSeconds;
         this.listener = listener;
         this.stopping = stopping;
         port = CreateIoCompletionPort(listener, 0, 1, 1);
@@ -81,7 +83,11 @@ internal sealed class RioAccept : IDisposable
             }
             // Both calls fail on this socket alone if its peer is already gone.
             if (setsockopt(fd, 0xffff, 0x700B, listener, IntPtr.Size) != 0) return -1; // SO_UPDATE_ACCEPT_CONTEXT
-            try { Native.Option(fd, 6, 1, 1); } // TCP_NODELAY
+            try
+            {
+                Native.Option(fd, 6, 1, 1); // TCP_NODELAY
+                Native.KeepAlive(fd, keepAliveSeconds);
+            }
             catch (Win32Exception) { return -1; }
             admitted = true;
             return fd;
