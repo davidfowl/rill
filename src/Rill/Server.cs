@@ -230,11 +230,18 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
     internal List<string> DescribeLive(int limit)
     {
         var lines = new List<string>();
+        Span<byte> one = stackalloc byte[1];
         for (int key = 1; key <= config.MaxConnections && lines.Count < limit; key++)
             if (live.TryPeek(key, out var c))
-                lines.Add($"slot={key} home={c.Home} opened={c.Opened} armed={c.Armed} write={c.WatchingWrite} registered={c.Registered} " +
+            {
+                // Peek without consuming: 0 is end of stream, a positive count is
+                // unread data, a negative value is the socket error (would-block if nothing is there).
+                int peek = c.Fd == -1 || config.UseRio ? int.MinValue : Native.Read(c.Fd, one, 2);
+                string kernel = peek == int.MinValue ? "n/a" : peek >= 0 ? peek.ToString() : "error" + Native.Error;
+                lines.Add($"slot={key} home={c.Home} kernel_peek={kernel} opened={c.Opened} armed={c.Armed} write={c.WatchingWrite} registered={c.Registered} " +
                     $"dispatch={c.Dispatch} paused={c.Paused} closing={c.Closing} yielding={c.Yielding} timer_ready={c.TimerReady} " +
-                    $"timers={(c.TimerHead != 0)} pending={c.Pending.Length} buffered={c.End - c.Start}");
+                    $"timers={(c.TimerHead != 0)} pending={c.Pending.Length}");
+            }
         return lines;
     }
     // Diagnostic. Each worker updates its own total, so read it while idle.

@@ -191,7 +191,7 @@ internal static class ChaosTests
             if (command == "dump")
             {
                 // Group identical states so a few lines describe hundreds of stuck connections.
-                foreach (var group in server.DescribeLive(4096).Select(l => l[(l.IndexOf(' ') + 1)..]).GroupBy(l => l).OrderByDescending(g => g.Count()).Take(12))
+                foreach (var group in server.DescribeLive(4096).Select(l => l[(l.IndexOf("kernel_peek"))..]).GroupBy(l => l).OrderByDescending(g => g.Count()).Take(12))
                     Console.Error.WriteLine($"STUCK x{group.Count()} {group.Key}");
                 Console.WriteLine("dumped");
                 continue;

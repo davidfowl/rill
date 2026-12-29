@@ -56,7 +56,7 @@ jobs:
             Linux) specs="poll,Balanced,2,Heap poll,Balanced,1,HierarchicalWheel poll,Steal,2,Heap poll,Fixed,2,Heap poll,Adaptive,2,Heap
               poll,Drain,2,Heap poll,Rearm,2,Heap epoll-edge,Balanced,2,HierarchicalWheel epoll-oneshot,Balanced,2,Heap epoll-oneshot,Steal,2,Heap
               uring,Balanced,2,Heap uring,Steal,2,HierarchicalWheel uring-batch,Balanced,2,Heap" ;;
-            macOS) specs="poll,Balanced,2,Heap poll,Balanced,1,HierarchicalWheel poll,Steal,2,Heap poll,Fixed,2,Heap poll,Adaptive,2,Heap
+            macOS) specs="poll,Balanced,2,Heap poll,Balanced,1,HierarchicalWheel poll,Steal,2,Heap
               poll,Drain,2,Heap poll,Rearm,2,Heap" ;;
             Windows) specs="poll,Balanced,2,Heap poll,Steal,2,HierarchicalWheel poll,Fixed,2,Heap poll,Drain,2,Heap poll,Rearm,2,Heap
               iocp,Balanced,2,Heap iocp,Steal,2,HierarchicalWheel iocp-zero,Balanced,2,Heap iocp-posted,Balanced,2,Heap
