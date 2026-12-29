@@ -41,6 +41,12 @@ When a connection finishes with nothing outstanding, the worker calls `shutdown(
 | RIO, 10 ms delay | 292,480 | 292,480 | 0 | 0 |
 | RIO, 100 ms delay | 296,960 | 296,960 | 0 | 0 |
 
+## Later: the graceful close removes the cause
+
+[Stress run](https://github.com/davidfowl/rill/actions/runs/52564999442) at [04299c4](https://github.com/davidfowl/rill/commit/04299c4c949fce0a937a2159c2ef577095bbd7f2)
+
+`Close` now shuts down sending and waits for the peer's end of stream before closing the socket, on every backend ([reliability study](reliability.md#closing-with-input-unread)). With that in place the immediate RIO close recorded no reset in 302,208 closes, and neither did the 10 ms and 100 ms delays in 300,032 and 289,152. The delay stays as a second line for closes that do not linger, such as `LingerMs = 0`.
+
 ## Costs and limits
 
 * A closed socket keeps its handle and request queue for the delay. Each worker bounds these at 1,024 and sizes its completion queue for that many extra sockets. Past the bound the oldest closes early, with the old risk of a reset.

@@ -1,12 +1,12 @@
 # What happens when the OS misbehaves?
 
-[Fuzz run](https://github.com/davidfowl/rill/actions/runs/52505175726) at [173667d](https://github.com/davidfowl/rill/commit/173667dc12302303be5a468615e1160db758e004) · Records for [Linux x64](../benchmarks/results/chaos/linux-x64.txt), [Linux Arm64](../benchmarks/results/chaos/linux-arm64.txt), [macOS](../benchmarks/results/chaos/macos.txt) and [Windows](../benchmarks/results/chaos/windows.txt) · [Harness](../tests/Rill.Tests/ChaosTests.cs) · [Workflow](../.github/workflows/chaos.yml)
+[Fuzz run](https://github.com/davidfowl/rill/actions/runs/52567222247) at [65bc0e8](https://github.com/davidfowl/rill/commit/65bc0e85871f777bc175c835cc51a5d3a9fc2e1e) · Records for [Linux x64](../benchmarks/results/chaos/linux-x64.txt), [Linux Arm64](../benchmarks/results/chaos/linux-arm64.txt), [macOS](../benchmarks/results/chaos/macos.txt) and [Windows](../benchmarks/results/chaos/windows.txt) · [Harness](../tests/Rill.Tests/ChaosTests.cs) · [Workflow](../.github/workflows/chaos.yml)
 
-**Randomized clients and injected system call failures found five ways to stop the whole server and one way to leak connections. All six are fixed and every poller now passes.** The clean runs came after the fixes. Several limits remain and are listed at the end.
+**Randomized clients and injected system call failures found five ways to stop the whole server, one way to leak connections and one way to destroy a reply. All seven are fixed and every poller now passes.** The clean runs came after the fixes. Several limits remain and are listed at the end.
 
 ## What ran
 
-The server runs a small verification protocol in a child process. Clients in the parent process fragment and pipeline frames, ask for replies of up to 2 MiB and read them slowly, set timers, pause reads, half-close, reset, leave in the middle of a frame, send oversized lengths and trigger deliberate exceptions. Every reply is checked byte for byte. Each run ends with a ledger from the server:
+The server runs a small verification protocol in a child process. Clients in the parent process fragment and pipeline frames, ask for replies of up to 2 MiB and read them slowly, set timers, pause reads, half-close, reset, leave in the middle of a frame, send bytes the server will never read before it closes, send oversized lengths and trigger deliberate exceptions. Every reply is checked byte for byte. Each run ends with a ledger from the server:
 
 * no fatal error and the process still serves a fresh connection
 * exactly one isolated fault per deliberate exception
@@ -15,10 +15,10 @@ The server runs a small verification protocol in a child process. Clients in the
 
 | Host | Pollers | Runs | Connections | Bytes checked |
 |---|---|---:|---:|---:|
-| Linux x64 | epoll level, edge and one-shot, io_uring with and without batched receives, six scheduling policies | 63 | 1,375,173 | 105.9 GB |
-| Linux Arm64 | the same | 63 | 1,720,108 | 129.9 GB |
-| macOS Arm64 | kqueue, six scheduling policies | 19 | 255,518 | 36.0 GB |
-| Windows x64 | WSAPoll, IOCP in three modes, RIO in three shapes | 24 | 9,603 | 1.9 GB |
+| Linux x64 | epoll level, edge and one-shot, io_uring with and without batched receives, six scheduling policies | 63 | 1,298,910 | 104.3 GB |
+| Linux Arm64 | the same | 63 | 1,620,062 | 126.4 GB |
+| macOS Arm64 | kqueue, six scheduling policies | 19 | 256,290 | 36.1 GB |
+| Windows x64 | WSAPoll, IOCP in three modes, RIO in three shapes | 24 | 9,603 | 1.8 GB |
 
 Windows runs use 400 longer connections each. Thousands of short ones exhaust the client's ephemeral ports there, which says nothing about the server.
 
@@ -36,6 +36,7 @@ On Linux the server alone also runs under three kinds of stress.
 | The process reaches its descriptor limit | 96-descriptor limit in CI | The runtime threw `OutOfMemoryException` from a contended lock in the close path, which stopped the server | The server admits fewer connections than `MaxConnections` when the limit is low and keeps 32 descriptors free. Excess connections are rejected and counted |
 | `epoll_ctl` or `kevent` fails for one socket | Injection | Fatal | That connection closes with an isolated fault. Removal errors are ignored, as in libuv |
 | `io_uring_enter` returns EBUSY or EAGAIN | Injection | Fatal | Flush the overflow list and resubmit, up to 1,000 times |
+| The server closes while input it has not read is pending ([issue 2](https://github.com/davidfowl/rill/issues/2)) | Fuzz | The OS sent a reset and the client lost the reply or its clean end | `Close` shuts down sending, then discards input until the peer closes or `Options.LingerMs` passes |
 | A peer vanishes and no FIN or reset reaches the server | Fuzz on macOS, netem on Linux | The connection was held forever | New opt-in `Options.KeepAliveSeconds`. With 2 s it reaped every such connection |
 | A RIO client resets before `AcceptEx` completes | Audit against other event loops | Fatal for some error codes | Retried. Not reproduced by a test |
 | A socket option fails just after accept because the peer is gone | Audit | Fatal on macOS and Windows | That socket is dropped |
@@ -44,7 +45,7 @@ On Linux the server alone also runs under three kinds of stress.
 
 ### The descriptor limit
 
-Pausing `accept` was not enough. With the process at its limit the .NET runtime itself failed. The stack from CI was `Monitor.Enter` in the connection close path throwing `OutOfMemoryException`, on both Linux hosts, with epoll. It did not reproduce locally in three 20-second runs. A server cannot guard every runtime operation, so it now stays below the limit instead. At startup it reads the soft descriptor limit and the descriptors already open, and caps admissions at what remains minus 32. In the final run the 96-descriptor servers rejected 307,839 to 410,961 connections each, never paused and stayed up. The injected EMFILE runs still exercise the pause, 167 to 211 times per run.
+Pausing `accept` was not enough. With the process at its limit the .NET runtime itself failed. The stack from CI was `Monitor.Enter` in the connection close path throwing `OutOfMemoryException`, on both Linux hosts, with epoll. It did not reproduce locally in three 20-second runs. A server cannot guard every runtime operation, so it now stays below the limit instead. At startup it reads the soft descriptor limit and the descriptors already open, and caps admissions at what remains minus 32. In the final run the 96-descriptor servers rejected 275,240 to 366,622 connections each, never paused and stayed up. The injected EMFILE runs still exercise the pause, 153 to 221 times per run.
 
 ### Connections whose peer vanished
 
@@ -56,9 +57,19 @@ On macOS about 1% of connections were still held after every client had exited. 
 | Reset | 1,018 | 94 |
 | Reset after a 5 ms pause | 1,013 | 0 |
 
-These counts are from an earlier run. In the archived run the reset case held 152. No poller can report what the kernel does not know. The same happened on Linux once netem dropped packets, 1 or 2 connections per run. TCP keepalive is the remedy and it is off by default, as it is in nginx. Go enables it by default with a 15 s idle time.
+These counts are from an earlier run. In the archived run the reset case held 162. No poller can report what the kernel does not know. The same happened on Linux once netem dropped packets, 1 or 2 connections per run. TCP keepalive is the remedy and it is off by default, as it is in nginx. Go enables it by default with a 15 s idle time.
 
 A separate experiment, the `DEPART` lines in the same records, timed sixteen ways a client can leave, deterministically, and every host agreed. A clean close or a reset is noticed at once whether the server is writing, has replied, holds a partial frame or has just accepted. A client that shuts down sending or simply stops reading while the server is blocked in a write is held, on every poller. That is correct without a write timeout. A protocol that needs one must use a connection timer.
+
+### Closing with input unread
+
+A client that sends a request and then more bytes in the same write used to be reset when the server replied and closed. On Linux 586 of 751 such clients on epoll and 655 of 772 on io_uring got a reset instead of the reply followed by a clean end of stream. Those counts are from local runs before the fix.
+
+`Close` now shuts down sending as soon as the output is flushed, so the peer sees the end of the stream at once. The server then reads and discards input until the peer closes its side, or until `Options.LingerMs` passes (1 s by default, 0 restores the old behaviour). `Abort`, faults, shutdown and a close started by the peer still close at once. In the archived run 150,399 clients across the four hosts sent unread trailing bytes and every one received its full reply and a clean end of stream.
+
+The wait is bounded by time, not by bytes. On every backend a client that closed was released within 10 ms, one that stayed silent after 1.01 to 1.06 s and one that kept sending after 1.01 to 1.09 s. That makes 30 checks across epoll, io_uring, kqueue, WSAPoll, IOCP and RIO.
+
+The graceful close also removes the [RIO close reset](rio-close.md) at its source. With it, RIO's immediate close recorded no reset in 302,208 closes in a [stress run](https://github.com/davidfowl/rill/actions/runs/52564999442), where it had reset about one in ten thousand. The 100 ms RIO close delay remains as a second line for closes that do not linger.
 
 ### What the injection cannot test
 
@@ -85,13 +96,14 @@ Two research passes collected failures that libuv, mio and Tokio, Go, nginx, Net
 | `AcceptEx` fails when the client resets first ([Go issue 6987](https://github.com/golang/go/issues/6987)) | Fixed here | Not reproduced |
 | Skip-completion-on-success with layered providers | Not used. Every operation expects its packet | Read |
 | RIO completion queue too small for attached request queues ([docs](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nc-mswsock-lpfn_riocreaterequestqueue)) | Sized for every connection plus lingering closes | Fuzzed at low connection counts |
-| Closing with unread input resets the peer and can destroy the reply ([ASP.NET Core issue 13219](https://github.com/dotnet/aspnetcore/issues/13219)) | **Not handled on any backend** | Open |
+| Closing with unread input resets the peer and can destroy the reply ([ASP.NET Core issue 13219](https://github.com/dotnet/aspnetcore/issues/13219)) | Fixed here | Fuzzed on every backend |
 
-The research found no documentation for the [RIO close reset](rio-close.md). Microsoft's documented way to be sure the peer received everything is to shut down sending and read until end of stream before closing. Rill's 100 ms timer is a stopgap for that.
+The research found no documentation for the [RIO close reset](rio-close.md). Microsoft's documented way to be sure the peer received everything is to shut down sending and read until end of stream before closing, which is what the graceful close now does.
 
 ## Still open
 
-* **Lingering close.** Rill closes as soon as its output is written. If the client has sent bytes the server has not read, the OS answers the close with a reset and the client can lose the reply. The fix is to shut down sending, read to end of stream with a time and byte limit, then close. It would also replace the RIO timer. Untested and unimplemented.
+* **The linger has no byte limit.** A peer can make the server discard input at full speed for up to `LingerMs`.
+* **One Windows client connect timed out.** In one earlier IOCP run a client's `connect` failed after 15 s while the server's ledger was clean. A SYN that matches a connection still in TIME_WAIT is a plausible cause and it is unconfirmed. The harness now tolerates two per run and reports them. The archived run had none.
 * **Keepalive is off by default.** Without it or a protocol timer, half-open connections are held indefinitely.
 * **No built-in write timeout.** A peer that stops reading holds its connection and its pending output.
 * **Paused reads.** A connection with reads paused is not watched, so a peer that leaves is noticed only after reads resume. Inferred from the code, not tested.
