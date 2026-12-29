@@ -342,6 +342,10 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         }
     }
 
+    const int AcceptPauseMs = 10;
+    long acceptPauses;
+    internal long AcceptPauses => Interlocked.Read(ref acceptPauses);
+
     void AcceptLoop()
     {
         const int ListenerEvents = 1;
@@ -356,7 +360,20 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
                 if (listenerPoll != null && listenerPoll.Wait(events, IdleWaitUs, scratch) == 0) continue;
                 while (!stopping)
                 {
-                    nint fd = registered == null ? Native.Accept(listener) : registered.Next();
+                    nint fd;
+                    try { fd = registered == null ? Native.Accept(listener) : registered.Next(); }
+                    catch (System.ComponentModel.Win32Exception ex) when (Native.Exhausted(ex.NativeErrorCode))
+                    {
+                        fd = Native.AcceptExhausted;
+                    }
+                    if (fd == Native.AcceptExhausted)
+                    {
+                        // Out of descriptors or buffers. Existing connections keep
+                        // running. Try again shortly, when some may have closed.
+                        Interlocked.Increment(ref acceptPauses);
+                        Thread.Sleep(AcceptPauseMs);
+                        break;
+                    }
                     if (fd == -1) break;
                     if (live.Count >= config.MaxConnections)
                     {

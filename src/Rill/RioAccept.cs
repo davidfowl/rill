@@ -74,11 +74,15 @@ internal sealed class RioAccept : IDisposable
                 }
                 if (ptr != operation || key != 1) throw new IOException($"Unexpected AcceptEx packet ({error})");
                 pending = false;
-                if (stopping() || error == Aborted || Native.RetryAccept(error)) return -1;
+                // A client that resets before the accept completes surfaces as
+                // NETNAME_DELETED or CONNECTION_ABORTED through the port.
+                if (stopping() || error is Aborted or 64 or 1236 || Native.RetryAccept(error)) return -1;
                 if (error != 0) throw new Win32Exception(error);
             }
-            Native.Check(setsockopt(fd, 0xffff, 0x700B, listener, IntPtr.Size)); // SO_UPDATE_ACCEPT_CONTEXT
-            Native.Option(fd, 6, 1, 1); // TCP_NODELAY
+            // Both calls fail on this socket alone if its peer is already gone.
+            if (setsockopt(fd, 0xffff, 0x700B, listener, IntPtr.Size) != 0) return -1; // SO_UPDATE_ACCEPT_CONTEXT
+            try { Native.Option(fd, 6, 1, 1); } // TCP_NODELAY
+            catch (Win32Exception) { return -1; }
             admitted = true;
             return fd;
         }

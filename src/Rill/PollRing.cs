@@ -53,6 +53,7 @@ internal struct ReceiveBatch
         uint start = tail, end = unchecked(start + Count);
         Count = 0;
         Volatile.Write(ref tail, end);
+        int busy = 0;
         while (start != end)
         {
             uint left = unchecked(end - start);
@@ -65,6 +66,14 @@ internal struct ReceiveBatch
             if ((n > 0 && next != start) || (n < 0 && error == Native.PosixInterrupted))
             {
                 start = next;
+                continue;
+            }
+            // EBUSY (completions on the overflow list) and EAGAIN (short of
+            // memory) pass. Retry a bounded number of times before failing.
+            if (n < 0 && error is 16 or 11 && ++busy <= 1000)
+            {
+                start = next;
+                if (busy > 16) Thread.Sleep(1); else Thread.Yield();
                 continue;
             }
             // The caller has already returned from Start for these reads.

@@ -99,6 +99,19 @@ internal static class Native
     {
         if (Win) closesocket(s); else close((int)s);
     }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Linger { public int On, Seconds; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct WinLinger { public ushort On, Seconds; }
+    [DllImport(Lib, SetLastError = true)] static extern int setsockopt(nint s, int level, int key, in Linger value, int len);
+    [DllImport(Lib, SetLastError = true)] static extern int setsockopt(nint s, int level, int key, in WinLinger value, int len);
+    // Close with a reset. Zero linger discards unsent data. Test peers use this.
+    internal static void Abort(nint s)
+    {
+        if (Win) setsockopt(s, BsdSocketLevel, 0x80, new WinLinger { On = 1 }, 4);
+        else setsockopt(s, Mac ? BsdSocketLevel : LinuxSocketLevel, Mac ? 0x80 : 13, new Linger { On = 1 }, 8);
+        Close(s);
+    }
     static nint Handle(nint value) => Win ? value : (nint)(int)value;
     internal static bool Again(int code) => code == (Win ? WsaWouldBlock : Mac ? MacAgain : LinuxAgain);
     internal static void Option(nint fd, int level, int key, int value) =>
@@ -149,6 +162,16 @@ internal static class Native
             or 64 or 113 or 95 or 101;      // ENONET, EHOSTUNREACH, EOPNOTSUPP, ENETUNREACH
     }
 
+    // The process or system is out of descriptors or socket memory. The
+    // pending connection stays queued, so a level-triggered listener is ready
+    // again at once. The acceptor must pause instead of spinning or stopping.
+    internal static bool Exhausted(int code)
+    {
+        if (Win) return code is 10024 or 10055 or 8 or 1450; // WSAEMFILE, WSAENOBUFS, NOT_ENOUGH_MEMORY, NO_SYSTEM_RESOURCES
+        return code is 24 or 23 or 12 || code == (Mac ? 55 : 105); // EMFILE, ENFILE, ENOMEM, ENOBUFS
+    }
+    internal const nint AcceptExhausted = -2;
+
     internal static nint Accept(nint listener)
     {
         // Accepted sockets do not inherit O_NONBLOCK on Linux. Set both
@@ -160,6 +183,7 @@ internal static class Native
         {
             int code = Error;
             if (RetryAccept(code)) return -1;
+            if (Exhausted(code)) return AcceptExhausted;
             throw new Win32Exception(code);
         }
         if (OperatingSystem.IsLinux()) return fd;
@@ -169,7 +193,13 @@ internal static class Native
             Option(fd, Tcp, TcpNoDelay, 1);
             return fd;
         }
-        catch { Close(fd); throw; }
+        catch (Win32Exception)
+        {
+            // The peer can reset between accept and these calls, which then
+            // fail on that socket alone. Drop it and keep the listener.
+            Close(fd);
+            return -1;
+        }
     }
 
     // Blocking loopback peer for the external load generator and protocol tests.

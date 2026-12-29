@@ -112,7 +112,10 @@ internal abstract class Poller : IDisposable
             MemoryMarshal.Write(e[(stride - sizeof(long))..], in key);
             if (epoll_ctl(ep, first ? Add : Modify, (int)fd, ref e[0]) < 0) Check(-1);
         }
-        internal override void Disarm(nint fd, bool write) => Check(DeleteInterest(ep, Delete, (int)fd, 0));
+        // Removal needs no kernel memory. It fails only if the interest is
+        // already gone or the descriptor is closing, and close removes the
+        // interest anyway. Like libuv, treat every result as done.
+        internal override void Disarm(nint fd, bool write) => DeleteInterest(ep, Delete, (int)fd, 0);
         int WaitNative(Span<byte> batch, int length, int us)
         {
             if (us % UsPerMs != 0 && highResolution)

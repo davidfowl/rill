@@ -1,0 +1,113 @@
+name: Poller fuzzing and fault injection
+
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds per run
+        default: '15'
+  push:
+    branches: ['perf/**', 'claude/**']
+    paths:
+      - 'src/Rill/**'
+      - 'tests/Rill.Tests/ChaosTests.cs'
+      - '.github/workflows/chaos.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  chaos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      SECONDS_PER_RUN: ${{ inputs.seconds || '15' }}
+      T: tests/Rill.Tests/bin/Release/net11.0/Rill.Tests.dll
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: Build
+        run: |
+          dotnet build tests/Rill.Tests -c Release
+          mkdir records
+          { echo "source=$GITHUB_SHA os=${{ matrix.os }} seconds=$SECONDS_PER_RUN"; uname -a; dotnet --version; } > records/manifest.txt
+      - name: Fuzz every poller and scheduling policy
+        run: |
+          case "$RUNNER_OS" in
+            Linux) specs="poll,Balanced,2,Heap poll,Balanced,1,HierarchicalWheel poll,Steal,2,Heap poll,Fixed,2,Heap poll,Adaptive,2,Heap
+              poll,Drain,2,Heap poll,Rearm,2,Heap epoll-edge,Balanced,2,HierarchicalWheel epoll-oneshot,Balanced,2,Heap epoll-oneshot,Steal,2,Heap
+              uring,Balanced,2,Heap uring,Steal,2,HierarchicalWheel uring-batch,Balanced,2,Heap" ;;
+            macOS) specs="poll,Balanced,2,Heap poll,Balanced,1,HierarchicalWheel poll,Steal,2,Heap poll,Fixed,2,Heap poll,Adaptive,2,Heap
+              poll,Drain,2,Heap poll,Rearm,2,Heap" ;;
+            Windows) specs="poll,Balanced,2,Heap poll,Steal,2,HierarchicalWheel poll,Fixed,2,Heap poll,Drain,2,Heap poll,Rearm,2,Heap
+              iocp,Balanced,2,Heap iocp,Steal,2,HierarchicalWheel iocp-zero,Balanced,2,Heap iocp-posted,Balanced,2,Heap
+              rio,Balanced,2,Heap rio,Balanced,1,HierarchicalWheel rio-512,Balanced,2,Heap" ;;
+          esac
+          for seed in 1 2; do
+            for spec in $specs; do
+              dotnet "$T" chaos "$spec" "$SECONDS_PER_RUN" "$seed" 2>&1 | tail -1 | sed "s/^/plain /" | tee -a records/chaos.txt || true
+            done
+          done
+      - name: Inject system call failures into the server
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y strace
+          calls=epoll_wait,epoll_pwait2,epoll_ctl,recvfrom,sendto,accept4,io_uring_enter
+          inject() {
+            local name=$1 spec=$2 extra=$3; shift 3
+            CHAOS_EXTRA_FAULTS=$extra CHAOS_WRAP="strace -f -qq -o /dev/null -e trace=$calls $*" \
+              dotnet "$T" chaos "$spec" "$SECONDS_PER_RUN" 3 4 2>&1 | tail -1 | sed "s/^/$name /" | tee -a records/chaos.txt || true
+          }
+          for spec in poll,Balanced,2,Heap epoll-oneshot,Steal,2,Heap epoll-edge,Balanced,2,Heap; do
+            inject eintr-wait "$spec" 0 -e inject=epoll_wait,epoll_pwait2:error=EINTR:when=3+5
+            inject eintr-io "$spec" 0 -e inject=recvfrom,sendto:error=EINTR:when=5+7
+            inject accept-eintr "$spec" 0 -e inject=accept4:error=EINTR:when=2+3
+            inject accept-aborted "$spec" 0 -e inject=accept4:error=ECONNABORTED:when=2+3
+            inject accept-emfile "$spec" 0 -e inject=accept4:error=EMFILE:when=20+50
+            inject accept-enobufs "$spec" 0 -e inject=accept4:error=ENOBUFS:when=20+50
+            inject ctl-enomem "$spec" 1 -e inject=epoll_ctl:error=ENOMEM:when=40+200
+          done
+          # A false "would block" breaks the edge-triggered contract, so only level and one-shot get it.
+          for spec in poll,Balanced,2,Heap epoll-oneshot,Steal,2,Heap; do
+            inject eagain-io "$spec" 0 -e inject=recvfrom,sendto:error=EAGAIN:when=5+11
+          done
+          for spec in uring,Balanced,2,Heap uring-batch,Balanced,2,Heap; do
+            inject uring-eintr "$spec" 0 -e inject=io_uring_enter:error=EINTR:when=10+7
+            inject uring-ebusy "$spec" 0 -e inject=io_uring_enter:error=EBUSY:when=10+13
+            inject uring-eagain "$spec" 0 -e inject=io_uring_enter:error=EAGAIN:when=10+13
+          done
+      - name: Exhaust descriptors and degrade the loopback network
+        if: runner.os == 'Linux'
+        run: |
+          for spec in poll,Balanced,2,Heap uring,Balanced,2,Heap; do
+            CHAOS_WRAP="prlimit --nofile=96" dotnet "$T" chaos "$spec" "$SECONDS_PER_RUN" 5 64 2>&1 | tail -1 | sed "s/^/nofile-96 /" | tee -a records/chaos.txt || true
+          done
+          if sudo tc qdisc add dev lo root netem delay 1ms 1ms loss 0.5% reorder 5%; then
+            for spec in poll,Balanced,2,Heap epoll-edge,Balanced,2,Heap uring,Balanced,2,Heap; do
+              dotnet "$T" chaos "$spec" "$SECONDS_PER_RUN" 6 2>&1 | tail -1 | sed "s/^/netem /" | tee -a records/chaos.txt || true
+            done
+            sudo tc qdisc del dev lo root
+          else
+            echo "netem unavailable on this runner" | tee -a records/chaos.txt
+          fi
+      - name: Require every run to pass
+        run: |
+          cat records/chaos.txt | cut -c1-260
+          echo "passed=$(grep -c ' PASS ' records/chaos.txt) failed=$(grep -vc ' PASS ' records/chaos.txt)"
+          ! grep -v ' PASS ' records/chaos.txt | grep -v 'netem unavailable'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chaos-${{ matrix.os }}
+          path: records/

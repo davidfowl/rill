@@ -19,6 +19,7 @@ internal sealed class UringPoll : CompletionPoller, IReceiveIssuer
     const uint NoSignal = 0x4000; // MSG_NOSIGNAL
     const short Readable = 1, Writable = 4, PollErrors = 8 | 16 | 32;
     const int NoEntry = 2, WouldBlock = 11, Already = 114, Canceled = 125;
+    const int Busy = 16, MaxBusyRetries = 1000;
     const int MicrosecondsPerSecond = 1_000_000, NanosecondsPerMicrosecond = 1_000;
 
     // SQ size is independent of outstanding operations. Reserve CQ space
@@ -130,6 +131,7 @@ internal sealed class UringPoll : CompletionPoller, IReceiveIssuer
             ref uint head = ref Word(sq, offsets.Head);
             ref uint tail = ref Word(sq, offsets.Tail);
             uint start = PollRing.Publish(sq, in offsets, ring.Slots, in request);
+            int busy = 0;
             while (true)
             {
 #if RILL_RING_COUNTS
@@ -141,6 +143,15 @@ internal sealed class UringPoll : CompletionPoller, IReceiveIssuer
                 // Never submit the same operation twice after an interrupt.
                 if (Volatile.Read(ref head) != start) return;
                 if (n < 0 && error == PosixInterrupted) continue;
+                // EBUSY means completions wait on the overflow list and EAGAIN
+                // that the kernel is short of memory. Both pass. Flush the
+                // overflow, give the kernel a moment and submit again.
+                if (n < 0 && error is Busy or WouldBlock && ++busy <= MaxBusyRetries)
+                {
+                    Enter(EnterSyscall, ring.fd, 0, 0, GetEvents, 0, 0);
+                    if (busy > 16) Thread.Sleep(1); else Thread.Yield();
+                    continue;
+                }
                 // No SQPOLL and no other issuer can enter. Retract the
                 // unconsumed entry before the caller releases its pin.
                 Volatile.Write(ref tail, start);

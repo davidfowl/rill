@@ -205,7 +205,17 @@ public sealed partial class Server<TProtocol, TState>
             }
             if (c.Armed && write == c.WatchingWrite) return;
             if (c.Registered) Arms++;
-            Poll.Arm(c.Fd, write, !c.Registered, c.Tag(id));
+            try { Poll.Arm(c.Fd, write, !c.Registered, c.Tag(id)); }
+            catch (System.ComponentModel.Win32Exception ex) when (!server.stopping)
+            {
+                // The kernel refused interest for this socket, for example for
+                // lack of memory. Close this connection and keep the worker.
+                server.RecordFault(FaultSource.Turn, ex, c.Tag(id));
+                c.Pending = default;
+                c.Closing = true;
+                Append(id, ref c);
+                return;
+            }
             c.Registered = c.Armed = true;
             c.WatchingWrite = write;
         }
