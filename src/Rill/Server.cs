@@ -225,6 +225,18 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
     }
 
     internal Poller WorkerPoller(int worker) => shards[worker].Poll;
+
+    // Diagnostic. One line per live connection with its scheduling state.
+    internal List<string> DescribeLive(int limit)
+    {
+        var lines = new List<string>();
+        for (int key = 1; key <= config.MaxConnections && lines.Count < limit; key++)
+            if (live.TryPeek(key, out var c))
+                lines.Add($"slot={key} home={c.Home} opened={c.Opened} armed={c.Armed} write={c.WatchingWrite} registered={c.Registered} " +
+                    $"dispatch={c.Dispatch} paused={c.Paused} closing={c.Closing} yielding={c.Yielding} timer_ready={c.TimerReady} " +
+                    $"timers={(c.TimerHead != 0)} pending={c.Pending.Length} buffered={c.End - c.Start}");
+        return lines;
+    }
     // Diagnostic. Each worker updates its own total, so read it while idle.
     long IServerControl.RioRegisteredBytes => shards.Sum(s => (s.Completion as RioPoll)?.Queue.RegisteredBytes ?? 0L);
 

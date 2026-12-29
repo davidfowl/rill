@@ -111,6 +111,18 @@ public sealed partial class Server<TProtocol, TState>
             }
         }
 
+        // Diagnostic copy of one slot. Racy with its owner by design.
+        internal bool TryPeek(int key, out Connection value)
+        {
+            lock (pages)
+            {
+                int group = (key - 1) >> PageShift;
+                var data = group < allocated ? pages[group].Data : null;
+                value = data == null ? default : data[(key - 1) & SlotMask].Transport;
+                return value.Generation != 0;
+            }
+        }
+
         internal void Remove(int key)
         {
             lock (pages)

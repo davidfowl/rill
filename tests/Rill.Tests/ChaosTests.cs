@@ -188,6 +188,14 @@ internal static class ChaosTests
         while (Console.ReadLine() is { } command)
         {
             if (command == "stats") { Console.WriteLine(Ledger()); continue; }
+            if (command == "dump")
+            {
+                // Group identical states so a few lines describe hundreds of stuck connections.
+                foreach (var group in server.DescribeLive(4096).Select(l => l[(l.IndexOf(' ') + 1)..]).GroupBy(l => l).OrderByDescending(g => g.Count()).Take(12))
+                    Console.Error.WriteLine($"STUCK x{group.Count()} {group.Key}");
+                Console.WriteLine("dumped");
+                continue;
+            }
             if (command != "stop") break;
             server.Dispose();
             int outstanding = 0;
@@ -377,7 +385,12 @@ internal static class ChaosTests
                 Thread.Sleep(50);
             } while (wait.Elapsed.TotalSeconds < drainSeconds);
             drained = wait.Elapsed.TotalSeconds;
-            if (problem == null && ledger[2] != "0") problem = $"{ledger[2]} connections still live {drainSeconds} s after every client closed";
+            if (ledger[2] != "0")
+            {
+                problem ??= $"{ledger[2]} connections still live {drainSeconds} s after every client closed";
+                child.StandardInput.WriteLine("dump");
+                Line();
+            }
             if (problem == null)
             {
                 // The server must still serve a fresh connection.
