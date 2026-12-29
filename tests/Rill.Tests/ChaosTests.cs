@@ -123,7 +123,7 @@ internal static class ChaosTests
         {
             Policy = Enum.Parse<Scheduling>(policy), Workers = int.Parse(workers),
             ConnectionTimers = Enum.Parse<TimerIndex>(timers), MaxConnections = 1024,
-            MaxInputBytes = 2 * (MaxFrame + 2), Quantum = 4096, CaptureFaults = false
+            MaxInputBytes = 2 * (MaxFrame + 2), Quantum = 4096, CaptureFaults = true
         };
         return backend switch
         {
@@ -170,6 +170,18 @@ internal static class ChaosTests
         int before = Descriptors();
         var server = new Server<Protocol, State>(options);
         Console.WriteLine(server.Port);
+        // Name any isolated exception other than the deliberate one.
+        int reported = 0;
+        var watcher = new Thread(() =>
+        {
+            while (true)
+            {
+                if (server.TakeFault() is { } fault && fault.Exception is not ChaosException && Interlocked.Increment(ref reported) <= 5)
+                    Console.Error.WriteLine($"UNEXPECTED FAULT {fault.Source}: {fault.Exception.GetType().Name}: {fault.Exception.Message}");
+                Thread.Sleep(1);
+            }
+        }) { IsBackground = true, Name = "Fault watcher" };
+        watcher.Start();
         string Ledger() => string.Join(' ', server.Stats.Accepted, server.Stats.Rejected, server.Stats.Active, server.Stats.Faults,
             Interlocked.Read(ref opens), Interlocked.Read(ref closes), Interlocked.Read(ref closedUnopened),
             server.Failure == null ? "ok" : "failed:" + server.Failure.GetType().Name + ":" + server.Failure.Message.Replace(' ', '_'));
@@ -187,6 +199,75 @@ internal static class ChaosTests
             return;
         }
         server.Dispose();
+    }
+
+    // How long does the server hold a connection whose client left while a
+    // large reply was still being written? Each mode starts 32 such clients.
+    //   clean  close with the rest of the reply unread
+    //   reset  close with zero linger
+    //   half   shut down sending, keep the socket open and never read again
+    //   idle   keep the socket open and never read again (the control: must stay)
+    internal static int Departures(string spec)
+    {
+        Parse(spec);
+        var start = new ProcessStartInfo { RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false };
+        string host = Environment.ProcessPath!;
+        string[] command = Path.GetFileNameWithoutExtension(host).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
+            ? [host, typeof(ChaosTests).Assembly.Location, "chaos-serve", spec] : [host, "chaos-serve", spec];
+        start.FileName = command[0];
+        foreach (string argument in command[1..]) start.ArgumentList.Add(argument);
+        using var child = Process.Start(start)!;
+        string Line() => child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(60)).GetAwaiter().GetResult()
+            ?? throw new IOException("The server process ended early");
+        int port = int.Parse(Line());
+        int Live()
+        {
+            child.StandardInput.WriteLine("stats");
+            return int.Parse(Line().Split(' ')[2]);
+        }
+        const int Count = 32, WatchSeconds = 60;
+        var random = new Random(1);
+        var request = new byte[5];
+        BinaryPrimitives.WriteInt32LittleEndian(request, MaxBig);
+        var some = new byte[4096];
+        foreach (string mode in new[] { "clean", "reset", "half", "idle" })
+        {
+            var held = new List<nint>();
+            for (int i = 0; i < Count; i++)
+            {
+                nint fd = Native.Connect(port);
+                // Eight pipelined 2 MiB replies exceed any loopback buffering, so the
+                // server is blocked in a write when the client leaves.
+                for (int k = 0; k < 8; k++) Send(fd, random, Frame(Big, request), Fragments.Whole);
+                ReadExact(fd, some);
+                if (mode == "clean") Native.Close(fd);
+                else if (mode == "reset") Native.Abort(fd);
+                else
+                {
+                    if (mode == "half") Native.shutdown(fd, 1);
+                    held.Add(fd);
+                }
+            }
+            var clock = Stopwatch.StartNew();
+            int live = Live();
+            var samples = new List<string>();
+            double emptied = -1;
+            while (clock.Elapsed.TotalSeconds < (mode == "idle" ? 5 : WatchSeconds))
+            {
+                live = Live();
+                if (samples.Count == 0 || clock.Elapsed.TotalSeconds >= samples.Count * 5) samples.Add($"{clock.Elapsed.TotalSeconds:F0}s={live}");
+                if (live == 0) { emptied = clock.Elapsed.TotalSeconds; break; }
+                Thread.Sleep(100);
+            }
+            Console.WriteLine($"DEPART {spec} mode={mode} started={Count} live_at_end={live} emptied_s={(emptied < 0 ? "never" : emptied.ToString("F1"))} samples={string.Join(',', samples)}");
+            foreach (nint fd in held) Native.Abort(fd);
+            // Let the control and half-open sockets go before the next mode.
+            for (int i = 0; i < 100 && Live() != 0; i++) Thread.Sleep(100);
+        }
+        child.StandardInput.WriteLine("stop");
+        Line();
+        child.WaitForExit(30000);
+        return 0;
     }
 
     sealed class Tally
