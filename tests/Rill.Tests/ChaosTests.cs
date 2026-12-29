@@ -225,45 +225,67 @@ internal static class ChaosTests
             child.StandardInput.WriteLine("stats");
             return int.Parse(Line().Split(' ')[2]);
         }
-        const int Count = 32, WatchSeconds = 60;
+        const int Count = 32, WatchSeconds = 20;
         var random = new Random(1);
-        var request = new byte[5];
-        BinaryPrimitives.WriteInt32LittleEndian(request, MaxBig);
         var some = new byte[4096];
-        foreach (string mode in new[] { "clean", "reset", "half", "idle" })
+        byte[] BigRequest(int size)
         {
-            var held = new List<nint>();
-            for (int i = 0; i < Count; i++)
-            {
-                nint fd = Native.Connect(port);
-                // Eight pipelined 2 MiB replies exceed any loopback buffering, so the
-                // server is blocked in a write when the client leaves.
-                for (int k = 0; k < 8; k++) Send(fd, random, Frame(Big, request), Fragments.Whole);
-                ReadExact(fd, some);
-                if (mode == "clean") Native.Close(fd);
-                else if (mode == "reset") Native.Abort(fd);
-                else
-                {
-                    if (mode == "half") Native.shutdown(fd, 1);
-                    held.Add(fd);
-                }
-            }
-            var clock = Stopwatch.StartNew();
-            int live = Live();
-            var samples = new List<string>();
-            double emptied = -1;
-            while (clock.Elapsed.TotalSeconds < (mode == "idle" ? 5 : WatchSeconds))
-            {
-                live = Live();
-                if (samples.Count == 0 || clock.Elapsed.TotalSeconds >= samples.Count * 5) samples.Add($"{clock.Elapsed.TotalSeconds:F0}s={live}");
-                if (live == 0) { emptied = clock.Elapsed.TotalSeconds; break; }
-                Thread.Sleep(100);
-            }
-            Console.WriteLine($"DEPART {spec} mode={mode} started={Count} live_at_end={live} emptied_s={(emptied < 0 ? "never" : emptied.ToString("F1"))} samples={string.Join(',', samples)}");
-            foreach (nint fd in held) Native.Abort(fd);
-            // Let the control and half-open sockets go before the next mode.
-            for (int i = 0; i < 100 && Live() != 0; i++) Thread.Sleep(100);
+            var request = new byte[5];
+            BinaryPrimitives.WriteInt32LittleEndian(request, size);
+            return Frame(Big, request);
         }
+        // situation: what the server is doing when the client leaves.
+        //   writing   blocked in a write (eight pipelined 2 MiB replies, 4 KiB read)
+        //   replied   finished a 30,000-byte reply the client only partly read, now waiting to read
+        //   partial   waiting for the rest of a frame
+        //   fresh     accepted, nothing received
+        // departure: clean close, reset, half (shutdown of sending, socket kept), idle (kept, the control).
+        foreach (string situation in new[] { "writing", "replied", "partial", "fresh" })
+            foreach (string mode in new[] { "clean", "reset", "half", "idle" })
+            {
+                var held = new List<nint>();
+                for (int i = 0; i < Count; i++)
+                {
+                    nint fd = Native.Connect(port);
+                    switch (situation)
+                    {
+                        case "writing":
+                            for (int k = 0; k < 8; k++) Send(fd, random, BigRequest(MaxBig), Fragments.Whole);
+                            ReadExact(fd, some);
+                            break;
+                        case "replied":
+                            Send(fd, random, BigRequest(30000), Fragments.Whole);
+                            ReadExact(fd, some.AsSpan(0, 100));
+                            break;
+                        case "partial":
+                            Send(fd, random, Frame(Echo, new byte[500]).AsSpan(0, 200), Fragments.Whole);
+                            break;
+                    }
+                    if (situation != "writing") Thread.Sleep(2); // let the server reach its wait
+                    if (mode == "clean") Native.Close(fd);
+                    else if (mode == "reset") Native.Abort(fd);
+                    else
+                    {
+                        if (mode == "half") Native.shutdown(fd, 1);
+                        held.Add(fd);
+                    }
+                }
+                var clock = Stopwatch.StartNew();
+                int live = Live();
+                var samples = new List<string>();
+                double emptied = -1;
+                while (clock.Elapsed.TotalSeconds < (mode == "idle" ? 3 : WatchSeconds))
+                {
+                    live = Live();
+                    if (samples.Count == 0 || clock.Elapsed.TotalSeconds >= samples.Count * 5) samples.Add($"{clock.Elapsed.TotalSeconds:F0}s={live}");
+                    if (live == 0) { emptied = clock.Elapsed.TotalSeconds; break; }
+                    Thread.Sleep(100);
+                }
+                Console.WriteLine($"DEPART {spec} server={situation} client={mode} started={Count} live_at_end={live} emptied_s={(emptied < 0 ? "never" : emptied.ToString("F1"))} samples={string.Join(',', samples)}");
+                foreach (nint fd in held) Native.Abort(fd);
+                // Let held sockets go before the next case. Anything left is carried over and visible.
+                for (int i = 0; i < 50 && Live() != 0; i++) Thread.Sleep(100);
+            }
         child.StandardInput.WriteLine("stop");
         Line();
         child.WaitForExit(30000);

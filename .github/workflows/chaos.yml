@@ -42,6 +42,14 @@ jobs:
           dotnet build tests/Rill.Tests -c Release
           mkdir records
           { echo "source=$GITHUB_SHA os=${{ matrix.os }} seconds=$SECONDS_PER_RUN"; uname -a; dotnet --version; } > records/manifest.txt
+      - name: Time how long the server holds clients that left in each situation
+        run: |
+          case "$RUNNER_OS" in
+            Linux) specs="poll,Balanced,2,Heap uring,Balanced,2,Heap" ;;
+            macOS) specs="poll,Balanced,2,Heap" ;;
+            Windows) specs="poll,Balanced,2,Heap iocp,Balanced,2,Heap rio,Balanced,2,Heap" ;;
+          esac
+          for spec in $specs; do dotnet "$T" chaos-departures "$spec" 2>&1 | grep DEPART | tee -a records/departures.txt || true; done
       - name: Fuzz every poller and scheduling policy
         run: |
           case "$RUNNER_OS" in
@@ -55,21 +63,13 @@ jobs:
               rio,Balanced,2,Heap rio,Balanced,1,HierarchicalWheel rio-512,Balanced,2,Heap" ;;
           esac
           # A macOS peer that closes without reading is only noticed once TCP probes it.
-          if [[ $RUNNER_OS == macOS ]]; then export CHAOS_DRAIN_SECONDS=90; fi
+          if [[ $RUNNER_OS == macOS ]]; then export CHAOS_DRAIN_SECONDS=20; fi
           for seed in 1 2; do
             for spec in $specs; do
               dotnet "$T" chaos "$spec" "$SECONDS_PER_RUN" "$seed" 2>&1 | tail -1 | sed "s/^/plain /" | tee -a records/chaos.txt || true
               if [[ $RUNNER_OS == macOS && $seed == 2 ]]; then break; fi
             done
           done
-      - name: Time how long the server holds clients that left during a large reply
-        run: |
-          case "$RUNNER_OS" in
-            Linux) specs="poll,Balanced,2,Heap uring,Balanced,2,Heap" ;;
-            macOS) specs="poll,Balanced,2,Heap" ;;
-            Windows) specs="poll,Balanced,2,Heap iocp,Balanced,2,Heap rio,Balanced,2,Heap" ;;
-          esac
-          for spec in $specs; do dotnet "$T" chaos-departures "$spec" 2>&1 | grep DEPART | tee -a records/departures.txt || true; done
       - name: Inject system call failures into the server
         if: runner.os == 'Linux'
         run: |
