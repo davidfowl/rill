@@ -296,15 +296,48 @@ internal static class ChaosTests
                 // Let held sockets go before the next case. Anything left is carried over and visible.
                 for (int i = 0; i < 50 && Live() != 0; i++) Thread.Sleep(100);
             }
+        // After a graceful close the server waits for the peer, but only for
+        // Options.LingerMs (1 s by default).
+        //   closes   the client closes as soon as it has read the reply and the end of stream
+        //   silent   the client keeps its socket open and sends nothing
+        //   talking  the client keeps sending
+        int failures = 0;
+        foreach (string mode in new[] { "closes", "silent", "talking" })
+        {
+            var held = new List<nint>();
+            var frame = Frame(CloseAfter, new byte[40]);
+            for (int i = 0; i < Count; i++)
+            {
+                nint fd = Native.Connect(port);
+                Exchange(fd, random, frame, Fragments.Whole);
+                ExpectClosed(fd, cleanOnly: true);
+                if (mode == "closes") Native.Close(fd); else held.Add(fd);
+            }
+            var clock = Stopwatch.StartNew();
+            double emptied = -1;
+            var noise = new byte[512];
+            while (clock.Elapsed.TotalSeconds < 6)
+            {
+                if (Live() == 0) { emptied = clock.Elapsed.TotalSeconds; break; }
+                if (mode == "talking") foreach (nint fd in held) Native.Write(fd, noise);
+                Thread.Sleep(20);
+            }
+            // A client that closes is released at once. One that stays is held for
+            // about the linger time and no longer.
+            bool ok = mode == "closes" ? emptied is >= 0 and < 0.5 : emptied is > 0.5 and < 3;
+            if (!ok) failures++;
+            Console.WriteLine($"LINGER {spec} client={mode} started={Count} released_s={(emptied < 0 ? "never" : emptied.ToString("F2"))} {(ok ? "ok" : "UNEXPECTED")}");
+            foreach (nint fd in held) Native.Abort(fd);
+        }
         child.StandardInput.WriteLine("stop");
         Line();
         child.WaitForExit(30000);
-        return 0;
+        return failures;
     }
 
     sealed class Tally
     {
-        public long Connections, Frames, Bytes, Throws, Halves, Resets, Stalls, Drops, Walked, PortsExhausted, MidClean, MidReset;
+        public long Connections, Frames, Bytes, Throws, Halves, Resets, Stalls, Drops, Walked, PortsExhausted, MidClean, MidReset, Trailing, TrailingLost;
         public int MaxSteps = 10;
         public string? Failure;
     }
@@ -431,7 +464,7 @@ internal static class ChaosTests
         else problem ??= "short ledger: " + string.Join(' ', ledger);
         Console.WriteLine($"{(problem == null ? "PASS" : "FAIL")} {spec} seed={seed} seconds={seconds} clients={clients} " +
             $"connections={tally.Connections} frames={tally.Frames} bytes={tally.Bytes} throws={tally.Throws} halves={tally.Halves} " +
-            $"resets={tally.Resets} stalls={tally.Stalls} drops={tally.Drops} walked={tally.Walked} mid_clean={tally.MidClean} mid_reset={tally.MidReset} ports_exhausted={tally.PortsExhausted} drain_s={drained:F1} accept_pauses={(ledger.Length == 13 ? ledger[12] : "?")} rejected={(ledger.Length > 1 ? ledger[1] : "?")} ledger={string.Join('/', ledger)}{(problem == null ? "" : " problem=" + problem)}");
+            $"resets={tally.Resets} stalls={tally.Stalls} drops={tally.Drops} walked={tally.Walked} mid_clean={tally.MidClean} mid_reset={tally.MidReset} trailing={tally.Trailing} trailing_lost={tally.TrailingLost} ports_exhausted={tally.PortsExhausted} drain_s={drained:F1} accept_pauses={(ledger.Length == 13 ? ledger[12] : "?")} rejected={(ledger.Length > 1 ? ledger[1] : "?")} ledger={string.Join('/', ledger)}{(problem == null ? "" : " problem=" + problem)}");
         return problem == null ? 0 : 1;
     }
 
@@ -585,8 +618,35 @@ internal static class ChaosTests
                 {
                     var payload = new byte[random.Next(0, 300)];
                     random.NextBytes(payload);
-                    Exchange(fd, random, Frame(CloseAfter, payload), mode);
-                    ExpectClosed(fd, cleanOnly: true);
+                    var frame = Frame(CloseAfter, payload);
+                    if (random.Next(2) == 0)
+                    {
+                        // Bytes the server will never read follow the request in the
+                        // same send. The reply and a clean end of stream must still arrive.
+                        var trailing = new byte[random.Next(1, 20000)];
+                        random.NextBytes(trailing);
+                        byte[] stream = [.. frame, .. trailing];
+                        Send(fd, random, stream, Fragments.Whole);
+                        var reply = new byte[frame.Length];
+                        try
+                        {
+                            ReadExact(fd, reply);
+                            if (!reply.AsSpan().SequenceEqual(frame)) throw new IOException("echo mismatch");
+                            ExpectClosed(fd, cleanOnly: true);
+                        }
+                        catch (IOException ex)
+                        {
+                            // Count instead of failing when asked to measure how often the reply is lost.
+                            if (Environment.GetEnvironmentVariable("CHAOS_COUNT_TRAILING") != "1") throw new IOException("close with unread input: " + ex.Message);
+                            Interlocked.Increment(ref tally.TrailingLost);
+                        }
+                        Interlocked.Increment(ref tally.Trailing);
+                    }
+                    else
+                    {
+                        Exchange(fd, random, frame, mode);
+                        ExpectClosed(fd, cleanOnly: true);
+                    }
                     Interlocked.Increment(ref tally.Frames);
                     return;
                 }

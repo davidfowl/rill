@@ -51,6 +51,39 @@ public sealed partial class Server<TProtocol, TState>
             return Outcome.Runnable;
         }
 
+        // Output is flushed and the protocol asked to close. Closing now, with
+        // input the server has not read, makes the OS send a reset that can
+        // destroy the reply at the peer. Shut down sending so the peer sees the
+        // end of the stream, then discard input until it closes or time runs out.
+        const int LingerTimer = int.MinValue;
+        Outcome Linger(ref Connection c, int id, Shard home)
+        {
+            if (c.Abortive || config.LingerMs == 0 || server.stopping) return Outcome.Closed;
+            if (!c.Lingering)
+            {
+                c.Lingering = true;
+                c.Paused = false;
+                c.Start = c.End = 0; // buffered input is discarded with the rest
+                if (c.TimerHead != 0) home.Timers.CancelAll(ref c.TimerHead);
+                c.TimerReady = false;
+                // The peer may already be gone. Then there is nothing to wait for.
+                if (Native.shutdown(c.Fd, 1) != 0) return Outcome.Closed;
+                home.Timers.Schedule(ref c.TimerHead, c.Tag(id),
+                    Stopwatch.GetTimestamp() + config.LingerMs * Stopwatch.Frequency / 1000, LingerTimer);
+            }
+            else if (c.TimerReady) return Outcome.Closed; // the peer kept the connection open too long
+            var scratch = c.Tail(config.MaxInputBytes, ref spare);
+            for (int budget = config.Quantum; budget > 0;)
+            {
+                int read = home.Completion == null ? Native.Read(c.Fd, scratch) : home.Completion.Read(id, c.Fd, scratch);
+                if (read == CompletionPoller.Waiting) return Outcome.Read;
+                if (read == -1 && Native.Again(Native.Error)) return Outcome.Read;
+                if (read <= 0) return Outcome.Closed; // end of stream or an error: the peer is done
+                budget -= read;
+            }
+            return Outcome.Runnable;
+        }
+
         Outcome Service(ref Connection c, ref TState state, int id, Shard home)
         {
             if (Protocols)
@@ -109,7 +142,7 @@ public sealed partial class Server<TProtocol, TState>
                         return c.Paused ? Outcome.Paused : Outcome.Read;
                     continue;
                 }
-                if (c.Closing) return Outcome.Closed;
+                if (c.Closing) return Linger(ref c, id, home);
                 if (c.Paused) return Outcome.Paused;
                 if (c.Start != c.End)
                 {

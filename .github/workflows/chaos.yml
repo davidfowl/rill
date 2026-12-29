@@ -47,9 +47,9 @@ jobs:
           case "$RUNNER_OS" in
             Linux) specs="poll,Balanced,2,Heap uring,Balanced,2,Heap" ;;
             macOS) specs="poll,Balanced,2,Heap" ;;
-            Windows) specs="poll,Balanced,2,Heap iocp,Balanced,2,Heap rio,Balanced,2,Heap" ;;
+            Windows) specs="poll,Balanced,2,Heap iocp,Balanced,2,Heap iocp-posted,Balanced,2,Heap rio,Balanced,2,Heap rio-512,Balanced,2,Heap" ;;
           esac
-          for spec in $specs; do dotnet "$T" chaos-departures "$spec" 2>&1 | grep DEPART | tee -a records/departures.txt || true; done
+          for spec in $specs; do dotnet "$T" chaos-departures "$spec" 2>&1 | grep -E '^(DEPART|LINGER)' | tee -a records/departures.txt || true; done
       - name: Isolate which mid-frame departure the server fails to see
         if: runner.os == 'macOS'
         run: |
@@ -134,6 +134,9 @@ jobs:
           cat records/chaos.txt | cut -c1-260
           echo "passed=$(grep -c ' PASS ' records/chaos.txt) failed=$(grep -vc ' PASS ' records/chaos.txt)"
           ! grep -v ' PASS ' records/chaos.txt | grep -v 'netem unavailable\|UNEXPECTED FAULT\| STUCK '
+          # A graceful close must release a client that closes at once and cut off one that stays.
+          grep -q '^LINGER' records/departures.txt
+          ! grep '^LINGER.*UNEXPECTED' records/departures.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

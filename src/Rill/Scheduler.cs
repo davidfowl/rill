@@ -180,6 +180,7 @@ public sealed partial class Server<TProtocol, TState>
                 if (Completion!.Retire(id, c.Fd)) return true;
                 c.Pending = default;
                 c.Closing = true;
+                c.Abortive = true;
                 c.Dispatch = Dispatch.Idle;
                 return false;
             }
@@ -213,6 +214,7 @@ public sealed partial class Server<TProtocol, TState>
                 server.RecordFault(FaultSource.Turn, ex, c.Tag(id));
                 c.Pending = default;
                 c.Closing = true;
+                c.Abortive = true;
                 Append(id, ref c);
                 return;
             }

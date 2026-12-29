@@ -158,9 +158,11 @@ public sealed partial class Server<TProtocol, TState>
 internal enum Dispatch : byte { Idle, Queued, Owned, Repeat }
 
 [Flags]
-internal enum State : byte
+internal enum State : ushort
 {
     Opened = 1, Paused = 2, Yielding = 4, Registered = 8, Armed = 16, WatchingWrite = 32, TimerReady = 64,
+    // Abortive: close at once, never linger. Lingering: sends are shut down and input is being discarded.
+    Abortive = 256, Lingering = 512,
 #if RILL_POLL_PAIR
     RequireDrain = 128
 #endif
@@ -186,6 +188,8 @@ internal struct Connection(nint fd, int home)
     public bool Registered { readonly get => (state & State.Registered) != 0; set => Set(State.Registered, value); }
     public bool Armed { readonly get => (state & State.Armed) != 0; set => Set(State.Armed, value); }
     public bool WatchingWrite { readonly get => (state & State.WatchingWrite) != 0; set => Set(State.WatchingWrite, value); }
+    public bool Abortive { readonly get => (state & State.Abortive) != 0; set => Set(State.Abortive, value); }
+    public bool Lingering { readonly get => (state & State.Lingering) != 0; set => Set(State.Lingering, value); }
 #if RILL_POLL_PAIR
     public bool RequireDrain { readonly get => (state & State.RequireDrain) != 0; set => Set(State.RequireDrain, value); }
 #endif

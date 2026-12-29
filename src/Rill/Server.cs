@@ -86,6 +86,12 @@ public sealed record Options
     /// Balanced and Adaptive can scale it by queue depth. Drain ignores it.</summary>
     public int Quantum { get; init; } = 64 * 1024;
 
+    /// <summary>After a protocol calls Close and its output is flushed, the
+    /// longest the server waits for the peer to close its side, in milliseconds.
+    /// Until then it discards whatever the peer sends. Zero closes at once, which
+    /// lets unread input turn the close into a reset. 0 through 60000.</summary>
+    public int LingerMs { get; init; } = 1000;
+
     /// <summary>TCP keepalive for accepted connections. After this many silent
     /// seconds the OS probes the peer every third of that time and drops the
     /// connection after three unanswered probes. Zero (the default) disables it.
@@ -121,6 +127,8 @@ public sealed record Options
         if (options.RioBulkSendBytes != 0 && (options.RioBulkSendBytes is <= 4096 or > RioQueue.MaxBulkBytes ||
             options.RioBulkSendBytes % 4096 != 0))
             throw new ArgumentException("A RIO bulk send takes a multiple of 4096 bytes above one page, up to 1 MiB.");
+        if (options.LingerMs is < 0 or > 60_000)
+            throw new ArgumentException("The close linger ranges from 0 through 60000 ms.");
         if (options.KeepAliveSeconds is < 0 or > 86_400)
             throw new ArgumentException("Keepalive ranges from 0 (off) through 86400 seconds.");
         if (options.RioCloseDelayMs is < 0 or > 10_000)

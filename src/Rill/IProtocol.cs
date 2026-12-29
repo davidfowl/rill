@@ -95,14 +95,18 @@ public readonly ref struct ConnectionContext
     public void ResumeReads() => slot.Paused = false;
     public void Yield() => slot.Yielding = true;
 
-    /// <summary>Flush any pending write and then close.</summary>
+    /// <summary>Flush any pending write, then close gracefully. The peer sees
+    /// the end of the stream at once. The server discards further input until
+    /// the peer closes too or Options.LingerMs passes, so unread input cannot
+    /// turn the close into a reset that destroys the reply.</summary>
     public void Close() => slot.Closing = true;
 
-    /// <summary>Discard pending output and close.</summary>
+    /// <summary>Discard pending output and close at once.</summary>
     public void Abort()
     {
         slot.Pending = default;
         slot.Closing = true;
+        slot.Abortive = true;
     }
 
     /// <summary>Replace any outstanding timer of the same ID on this connection.</summary>
