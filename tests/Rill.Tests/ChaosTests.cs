@@ -198,6 +198,7 @@ internal static class ChaosTests
                 continue;
             }
             if (command != "stop") break;
+            if (server.Failure is { } fatal) Console.Error.WriteLine("SERVER FAILURE " + fatal);
             server.Dispose();
             int outstanding = 0;
             for (int i = 0; i < options.Workers; i++) outstanding += server.GetWorkerStatistics(i).OutstandingIo ?? 0;

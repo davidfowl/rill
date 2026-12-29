@@ -78,6 +78,24 @@ jobs:
               dotnet "$T" chaos "$spec" "$SECONDS_PER_RUN" "$seed" 2>&1 | grep -E '^(PASS|FAIL)|STUCK|UNEXPECTED' | sed "s/^/plain /" | tee -a records/chaos.txt || true
             done
           done
+      - name: Exhaust descriptors and degrade the loopback network
+        if: runner.os == 'Linux'
+        run: |
+          for spec in poll,Balanced,2,Heap uring,Balanced,2,Heap; do
+            CHAOS_EXTRA_FAULTS=1 CHAOS_WRAP="prlimit --nofile=96" dotnet "$T" chaos "$spec" "$SECONDS_PER_RUN" 5 64 > nofile.out 2>&1 || true
+            grep -E '^(PASS|FAIL)|UNEXPECTED' nofile.out | sed "s/^/nofile-96 /" | tee -a records/chaos.txt || true
+            # The server's own account of a fatal error, with its stack.
+            grep -A25 -E 'SERVER FAILURE|Unhandled exception|Out of memory' nofile.out | head -60 | tee -a records/nofile-errors.txt || true
+          done
+          if sudo tc qdisc add dev lo root netem delay 1ms 1ms loss 0.5% reorder 5%; then
+            for spec in poll,Balanced,2,Heap epoll-edge,Balanced,2,Heap uring,Balanced,2,Heap; do
+              dotnet "$T" chaos "$spec" "$SECONDS_PER_RUN" 6 2>&1 | grep -E '^(PASS|FAIL)|UNEXPECTED' | sed "s/^/netem /" | tee -a records/netem.txt || true
+              CHAOS_KEEPALIVE=2 CHAOS_DRAIN_SECONDS=30 dotnet "$T" chaos "$spec" "$SECONDS_PER_RUN" 6 2>&1 | grep -E '^(PASS|FAIL)|UNEXPECTED' | sed "s/^/netem-keepalive /" | tee -a records/chaos.txt || true
+            done
+            sudo tc qdisc del dev lo root
+          else
+            echo "netem unavailable on this runner" | tee -a records/chaos.txt
+          fi
       - name: Inject system call failures into the server
         if: runner.os == 'Linux'
         run: |
@@ -106,21 +124,6 @@ jobs:
             inject uring-ebusy "$spec" 0 -e inject=io_uring_enter:error=EBUSY:when=10+13
             inject uring-eagain "$spec" 0 -e inject=io_uring_enter:error=EAGAIN:when=10+13
           done
-      - name: Exhaust descriptors and degrade the loopback network
-        if: runner.os == 'Linux'
-        run: |
-          for spec in poll,Balanced,2,Heap uring,Balanced,2,Heap; do
-            CHAOS_EXTRA_FAULTS=1 CHAOS_WRAP="prlimit --nofile=96" dotnet "$T" chaos "$spec" "$SECONDS_PER_RUN" 5 64 2>&1 | grep -E '^(PASS|FAIL)|UNEXPECTED' | sed "s/^/nofile-96 /" | tee -a records/chaos.txt || true
-          done
-          if sudo tc qdisc add dev lo root netem delay 1ms 1ms loss 0.5% reorder 5%; then
-            for spec in poll,Balanced,2,Heap epoll-edge,Balanced,2,Heap uring,Balanced,2,Heap; do
-              dotnet "$T" chaos "$spec" "$SECONDS_PER_RUN" 6 2>&1 | grep -E '^(PASS|FAIL)|UNEXPECTED' | sed "s/^/netem /" | tee -a records/netem.txt || true
-              CHAOS_KEEPALIVE=2 CHAOS_DRAIN_SECONDS=30 dotnet "$T" chaos "$spec" "$SECONDS_PER_RUN" 6 2>&1 | grep -E '^(PASS|FAIL)|UNEXPECTED' | sed "s/^/netem-keepalive /" | tee -a records/chaos.txt || true
-            done
-            sudo tc qdisc del dev lo root
-          else
-            echo "netem unavailable on this runner" | tee -a records/chaos.txt
-          fi
       - name: Require every run to pass
         run: |
           # Lost resets under packet loss leave half-open connections that only a
