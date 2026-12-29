@@ -133,10 +133,13 @@ jobs:
           cat records/midframe.txt 2>/dev/null | cut -c1-260 || true
           cat records/chaos.txt | cut -c1-260
           echo "passed=$(grep -c ' PASS ' records/chaos.txt) failed=$(grep -vc ' PASS ' records/chaos.txt)"
-          ! grep -v ' PASS ' records/chaos.txt | grep -v 'netem unavailable\|UNEXPECTED FAULT\| STUCK '
+          # set -e ignores a negated command, so test each condition explicitly.
+          if grep -v ' PASS ' records/chaos.txt | grep -v 'netem unavailable\|UNEXPECTED FAULT\| STUCK '; then
+            echo "At least one run failed"; exit 1
+          fi
           # A graceful close must release a client that closes at once and cut off one that stays.
-          grep -q '^LINGER' records/departures.txt
-          ! grep '^LINGER.*UNEXPECTED' records/departures.txt
+          if ! grep -q '^LINGER' records/departures.txt; then echo "No linger checks ran"; exit 1; fi
+          if grep '^LINGER.*UNEXPECTED' records/departures.txt; then echo "A linger check failed"; exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -337,7 +337,7 @@ internal static class ChaosTests
 
     sealed class Tally
     {
-        public long Connections, Frames, Bytes, Throws, Halves, Resets, Stalls, Drops, Walked, PortsExhausted, MidClean, MidReset, Trailing, TrailingLost;
+        public long Connections, Frames, Bytes, Throws, Halves, Resets, Stalls, Drops, Walked, PortsExhausted, MidClean, MidReset, Trailing, TrailingLost, ConnectTimeouts;
         public int MaxSteps = 10;
         public string? Failure;
     }
@@ -386,6 +386,13 @@ internal static class ChaosTests
                             // The client ran out of local ports. That says nothing about the server.
                             Interlocked.Increment(ref tally.PortsExhausted);
                             return;
+                        }
+                        catch (IOException ex) when (OperatingSystem.IsWindows() && ex.Message.StartsWith("connect: ") &&
+                            ex.Message.Contains("did not properly respond") && Interlocked.Increment(ref tally.ConnectTimeouts) <= 2)
+                        {
+                            // Windows can ignore a SYN whose address pair matches a connection
+                            // still in TIME_WAIT. The server never sees it. Allow two per run
+                            // and report them. A server that stopped accepting would exceed that.
                         }
                         catch (IOException ex) when (tolerateDrops && Dropped(ex.Message))
                         {
@@ -464,7 +471,7 @@ internal static class ChaosTests
         else problem ??= "short ledger: " + string.Join(' ', ledger);
         Console.WriteLine($"{(problem == null ? "PASS" : "FAIL")} {spec} seed={seed} seconds={seconds} clients={clients} " +
             $"connections={tally.Connections} frames={tally.Frames} bytes={tally.Bytes} throws={tally.Throws} halves={tally.Halves} " +
-            $"resets={tally.Resets} stalls={tally.Stalls} drops={tally.Drops} walked={tally.Walked} mid_clean={tally.MidClean} mid_reset={tally.MidReset} trailing={tally.Trailing} trailing_lost={tally.TrailingLost} ports_exhausted={tally.PortsExhausted} drain_s={drained:F1} accept_pauses={(ledger.Length == 13 ? ledger[12] : "?")} rejected={(ledger.Length > 1 ? ledger[1] : "?")} ledger={string.Join('/', ledger)}{(problem == null ? "" : " problem=" + problem)}");
+            $"resets={tally.Resets} stalls={tally.Stalls} drops={tally.Drops} walked={tally.Walked} mid_clean={tally.MidClean} mid_reset={tally.MidReset} trailing={tally.Trailing} trailing_lost={tally.TrailingLost} ports_exhausted={tally.PortsExhausted} connect_timeouts={Math.Min(tally.ConnectTimeouts, 99)} drain_s={drained:F1} accept_pauses={(ledger.Length == 13 ? ledger[12] : "?")} rejected={(ledger.Length > 1 ? ledger[1] : "?")} ledger={string.Join('/', ledger)}{(problem == null ? "" : " problem=" + problem)}");
         return problem == null ? 0 : 1;
     }
 
