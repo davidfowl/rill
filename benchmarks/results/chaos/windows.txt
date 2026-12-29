@@ -1,0 +1,72 @@
+DEPART poll,Balanced,2,Heap server=writing client=clean started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART poll,Balanced,2,Heap server=writing client=reset started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART poll,Balanced,2,Heap server=writing client=half started=32 live_at_end=32 emptied_s=never samples=0s=32,5s=32,10s=32,15s=32
+DEPART poll,Balanced,2,Heap server=writing client=idle started=32 live_at_end=32 emptied_s=never samples=0s=32
+DEPART poll,Balanced,2,Heap server=replied client=clean started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART poll,Balanced,2,Heap server=replied client=reset started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART poll,Balanced,2,Heap server=replied client=half started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART poll,Balanced,2,Heap server=replied client=idle started=32 live_at_end=32 emptied_s=never samples=0s=32
+DEPART poll,Balanced,2,Heap server=partial client=clean started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART poll,Balanced,2,Heap server=partial client=reset started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART poll,Balanced,2,Heap server=partial client=half started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART poll,Balanced,2,Heap server=partial client=idle started=32 live_at_end=32 emptied_s=never samples=0s=32
+DEPART poll,Balanced,2,Heap server=fresh client=clean started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART poll,Balanced,2,Heap server=fresh client=reset started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART poll,Balanced,2,Heap server=fresh client=half started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART poll,Balanced,2,Heap server=fresh client=idle started=32 live_at_end=32 emptied_s=never samples=0s=32
+DEPART iocp,Balanced,2,Heap server=writing client=clean started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART iocp,Balanced,2,Heap server=writing client=reset started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART iocp,Balanced,2,Heap server=writing client=half started=32 live_at_end=32 emptied_s=never samples=0s=32,5s=32,10s=32,15s=32
+DEPART iocp,Balanced,2,Heap server=writing client=idle started=32 live_at_end=32 emptied_s=never samples=0s=32
+DEPART iocp,Balanced,2,Heap server=replied client=clean started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART iocp,Balanced,2,Heap server=replied client=reset started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART iocp,Balanced,2,Heap server=replied client=half started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART iocp,Balanced,2,Heap server=replied client=idle started=32 live_at_end=32 emptied_s=never samples=0s=32
+DEPART iocp,Balanced,2,Heap server=partial client=clean started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART iocp,Balanced,2,Heap server=partial client=reset started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART iocp,Balanced,2,Heap server=partial client=half started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART iocp,Balanced,2,Heap server=partial client=idle started=32 live_at_end=32 emptied_s=never samples=0s=32
+DEPART iocp,Balanced,2,Heap server=fresh client=clean started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART iocp,Balanced,2,Heap server=fresh client=reset started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART iocp,Balanced,2,Heap server=fresh client=half started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART iocp,Balanced,2,Heap server=fresh client=idle started=32 live_at_end=32 emptied_s=never samples=0s=32
+DEPART rio,Balanced,2,Heap server=writing client=clean started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART rio,Balanced,2,Heap server=writing client=reset started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART rio,Balanced,2,Heap server=writing client=half started=32 live_at_end=32 emptied_s=never samples=0s=32,5s=32,10s=32,15s=32
+DEPART rio,Balanced,2,Heap server=writing client=idle started=32 live_at_end=32 emptied_s=never samples=0s=32
+DEPART rio,Balanced,2,Heap server=replied client=clean started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART rio,Balanced,2,Heap server=replied client=reset started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART rio,Balanced,2,Heap server=replied client=half started=32 live_at_end=0 emptied_s=16.1 samples=0s=32,5s=32,10s=32,15s=32
+DEPART rio,Balanced,2,Heap server=replied client=idle started=32 live_at_end=32 emptied_s=never samples=0s=32
+DEPART rio,Balanced,2,Heap server=partial client=clean started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART rio,Balanced,2,Heap server=partial client=reset started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART rio,Balanced,2,Heap server=partial client=half started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART rio,Balanced,2,Heap server=partial client=idle started=32 live_at_end=32 emptied_s=never samples=0s=32
+DEPART rio,Balanced,2,Heap server=fresh client=clean started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART rio,Balanced,2,Heap server=fresh client=reset started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART rio,Balanced,2,Heap server=fresh client=half started=32 live_at_end=0 emptied_s=0.0 samples=0s=0
+DEPART rio,Balanced,2,Heap server=fresh client=idle started=32 live_at_end=32 emptied_s=never samples=0s=32
+plain PASS poll,Balanced,2,Heap seed=1 seconds=15 clients=8 connections=401 frames=2640 bytes=67465523 throws=57 halves=58 resets=59 stalls=18 drops=0 walked=11 mid_clean=21 mid_reset=21 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=402/0/0/57/402/402/0/ok/0/226/255/0/0
+plain PASS poll,Steal,2,HierarchicalWheel seed=1 seconds=15 clients=8 connections=401 frames=3379 bytes=98412238 throws=64 halves=52 resets=51 stalls=31 drops=0 walked=10 mid_clean=18 mid_reset=22 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=402/0/0/64/402/402/0/ok/0/226/254/0/0
+plain PASS poll,Fixed,2,Heap seed=1 seconds=15 clients=8 connections=400 frames=2912 bytes=71866092 throws=59 halves=57 resets=40 stalls=25 drops=0 walked=3 mid_clean=22 mid_reset=12 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=401/0/0/59/401/401/0/ok/0/226/255/0/0
+plain PASS poll,Drain,2,Heap seed=1 seconds=15 clients=8 connections=400 frames=3078 bytes=75042380 throws=54 halves=47 resets=57 stalls=24 drops=0 walked=8 mid_clean=22 mid_reset=20 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=401/0/0/54/401/401/0/ok/0/226/255/0/0
+plain PASS poll,Rearm,2,Heap seed=1 seconds=15 clients=8 connections=400 frames=3206 bytes=79351060 throws=52 halves=52 resets=51 stalls=18 drops=0 walked=10 mid_clean=23 mid_reset=16 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=401/0/0/52/401/401/0/ok/0/226/256/0/0
+plain PASS iocp,Balanced,2,Heap seed=1 seconds=15 clients=8 connections=401 frames=2730 bytes=94455975 throws=62 halves=64 resets=50 stalls=29 drops=0 walked=16 mid_clean=22 mid_reset=16 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=402/0/0/62/402/402/0/ok/0/226/253/0/0
+plain PASS iocp,Steal,2,HierarchicalWheel seed=1 seconds=15 clients=8 connections=400 frames=2711 bytes=85455471 throws=61 halves=45 resets=54 stalls=13 drops=0 walked=7 mid_clean=15 mid_reset=18 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=401/0/0/61/401/401/0/ok/0/226/254/0/0
+plain PASS iocp-zero,Balanced,2,Heap seed=1 seconds=15 clients=8 connections=400 frames=2947 bytes=68819260 throws=66 halves=59 resets=45 stalls=20 drops=0 walked=15 mid_clean=19 mid_reset=24 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=401/0/0/66/401/401/0/ok/0/226/253/0/0
+plain PASS iocp-posted,Balanced,2,Heap seed=1 seconds=15 clients=8 connections=400 frames=2912 bytes=66485594 throws=49 halves=65 resets=52 stalls=20 drops=0 walked=8 mid_clean=11 mid_reset=25 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=401/0/0/49/401/401/0/ok/0/226/253/0/0
+plain PASS rio,Balanced,2,Heap seed=1 seconds=15 clients=8 connections=400 frames=2754 bytes=79249023 throws=58 halves=46 resets=48 stalls=25 drops=0 walked=12 mid_clean=24 mid_reset=20 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=401/0/0/58/401/401/0/ok/0/226/253/0/0
+plain PASS rio,Balanced,1,HierarchicalWheel seed=1 seconds=15 clients=8 connections=400 frames=2998 bytes=75592811 throws=61 halves=54 resets=55 stalls=19 drops=0 walked=12 mid_clean=28 mid_reset=21 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=401/0/0/61/401/401/0/ok/0/226/251/0/0
+plain PASS rio-512,Balanced,2,Heap seed=1 seconds=15 clients=8 connections=400 frames=2930 bytes=98388956 throws=61 halves=47 resets=39 stalls=24 drops=0 walked=13 mid_clean=24 mid_reset=18 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=400/0/0/61/400/400/0/ok/0/226/253/0/0
+plain PASS poll,Balanced,2,Heap seed=2 seconds=15 clients=8 connections=400 frames=3162 bytes=92127547 throws=47 halves=65 resets=62 stalls=24 drops=0 walked=9 mid_clean=27 mid_reset=27 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=401/0/0/47/401/401/0/ok/0/226/255/0/0
+plain PASS poll,Steal,2,HierarchicalWheel seed=2 seconds=15 clients=8 connections=400 frames=2976 bytes=74688874 throws=47 halves=51 resets=62 stalls=27 drops=0 walked=13 mid_clean=31 mid_reset=15 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=401/0/0/47/401/401/0/ok/0/226/254/0/0
+plain PASS poll,Fixed,2,Heap seed=2 seconds=15 clients=8 connections=400 frames=2850 bytes=82809897 throws=56 halves=66 resets=50 stalls=28 drops=0 walked=7 mid_clean=25 mid_reset=19 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=401/0/0/56/401/401/0/ok/0/226/255/0/0
+plain PASS poll,Drain,2,Heap seed=2 seconds=15 clients=8 connections=400 frames=2987 bytes=78303260 throws=48 halves=55 resets=60 stalls=18 drops=0 walked=10 mid_clean=26 mid_reset=21 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=401/0/0/48/401/401/0/ok/0/226/255/0/0
+plain PASS poll,Rearm,2,Heap seed=2 seconds=15 clients=8 connections=400 frames=3055 bytes=92488290 throws=65 halves=42 resets=64 stalls=21 drops=0 walked=10 mid_clean=17 mid_reset=28 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=401/0/0/65/401/401/0/ok/0/226/255/0/0
+plain PASS iocp,Balanced,2,Heap seed=2 seconds=15 clients=8 connections=400 frames=2951 bytes=70405576 throws=55 halves=53 resets=61 stalls=22 drops=0 walked=21 mid_clean=19 mid_reset=26 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=401/0/0/55/401/401/0/ok/0/226/253/0/0
+plain PASS iocp,Steal,2,HierarchicalWheel seed=2 seconds=15 clients=8 connections=400 frames=3293 bytes=62481578 throws=58 halves=56 resets=56 stalls=18 drops=0 walked=7 mid_clean=17 mid_reset=27 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=401/0/0/58/401/401/0/ok/0/226/254/0/0
+plain PASS iocp-zero,Balanced,2,Heap seed=2 seconds=15 clients=8 connections=400 frames=3009 bytes=72949973 throws=53 halves=63 resets=54 stalls=25 drops=0 walked=12 mid_clean=21 mid_reset=23 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=401/0/0/53/401/401/0/ok/0/226/253/0/0
+plain PASS iocp-posted,Balanced,2,Heap seed=2 seconds=15 clients=8 connections=400 frames=2884 bytes=59049333 throws=51 halves=44 resets=65 stalls=24 drops=0 walked=13 mid_clean=21 mid_reset=28 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=401/0/0/51/401/401/0/ok/0/226/253/0/0
+plain PASS rio,Balanced,2,Heap seed=2 seconds=15 clients=8 connections=400 frames=2862 bytes=86293427 throws=70 halves=57 resets=52 stalls=20 drops=0 walked=8 mid_clean=12 mid_reset=18 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=401/0/0/70/401/401/0/ok/0/226/253/0/0
+plain PASS rio,Balanced,1,HierarchicalWheel seed=2 seconds=15 clients=8 connections=400 frames=3223 bytes=99334742 throws=53 halves=63 resets=45 stalls=29 drops=0 walked=7 mid_clean=25 mid_reset=23 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=400/0/0/53/400/400/0/ok/0/226/251/0/0
+plain PASS rio-512,Balanced,2,Heap seed=2 seconds=15 clients=8 connections=400 frames=2981 bytes=95761708 throws=54 halves=56 resets=55 stalls=15 drops=0 walked=9 mid_clean=21 mid_reset=25 ports_exhausted=0 drain_s=0.0 accept_pauses=0 rejected=0 ledger=400/0/0/54/400/400/0/ok/0/226/253/0/0
