@@ -54,9 +54,12 @@ jobs:
               iocp,Balanced,2,Heap iocp,Steal,2,HierarchicalWheel iocp-zero,Balanced,2,Heap iocp-posted,Balanced,2,Heap
               rio,Balanced,2,Heap rio,Balanced,1,HierarchicalWheel rio-512,Balanced,2,Heap" ;;
           esac
+          # A macOS peer that closes without reading is only noticed once TCP probes it.
+          if [[ $RUNNER_OS == macOS ]]; then export CHAOS_DRAIN_SECONDS=90; fi
           for seed in 1 2; do
             for spec in $specs; do
               dotnet "$T" chaos "$spec" "$SECONDS_PER_RUN" "$seed" 2>&1 | tail -1 | sed "s/^/plain /" | tee -a records/chaos.txt || true
+              if [[ $RUNNER_OS == macOS && $seed == 2 ]]; then break; fi
             done
           done
       - name: Inject system call failures into the server

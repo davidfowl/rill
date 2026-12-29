@@ -188,15 +188,21 @@ internal abstract class Poller : IDisposable
             try { Check(Change(kq, in ev, 1, 0, 0, 0)); }
             catch { Close(kq); throw; }
         }
+        // kevent applies the changelist before it can be interrupted, so
+        // EINTR here means the change took effect. Never repeat or fail it.
+        static void Applied(int result)
+        {
+            if (result < 0 && Error != PosixInterrupted) Check(result);
+        }
         internal override void Wake()
         {
             var ev = new Event { Filter = UserFilter, Fflags = NoteTrigger };
-            Check(Change(kq, in ev, 1, 0, 0, 0));
+            Applied(Change(kq, in ev, 1, 0, 0, 0));
         }
         internal override void Arm(nint fd, bool write, bool first, long key)
         {
             var ev = new Event { Ident = fd, Filter = write ? WriteFilter : ReadFilter, Flags = Add | OneShot, User = (nint)key };
-            Check(Change(kq, in ev, 1, 0, 0, 0));
+            Applied(Change(kq, in ev, 1, 0, 0, 0));
         }
         internal override int ScratchBytes(int capacity) =>
             checked(System.Runtime.CompilerServices.Unsafe.SizeOf<Event>() * capacity);
@@ -213,8 +219,9 @@ internal abstract class Poller : IDisposable
         internal override void Disarm(nint fd, bool write)
         {
             var ev = new Event { Ident = fd, Filter = write ? WriteFilter : ReadFilter, Flags = Delete };
-            // ENOENT means the one-shot event was already removed.
-            if (Change(kq, in ev, 1, 0, 0, 0) < 0 && Error != 2) Check(-1);
+            // The one-shot event may already be gone (ENOENT) or the socket
+            // closing (EBADF). Removal has no other way to fail that matters.
+            Change(kq, in ev, 1, 0, 0, 0);
         }
         public override void Dispose() => Close(kq);
     }

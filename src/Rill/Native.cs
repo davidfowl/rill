@@ -142,6 +142,9 @@ internal static class Native
             if (OperatingSystem.IsLinux()) Option(fd, Tcp, TcpNoDelay, 1);
             else if (!registered) Configure(fd, true);
             if (!Win) Option(fd, Mac ? BsdSocketLevel : LinuxSocketLevel, Mac ? 4 : 2, 1); // SO_REUSEADDR
+            // On Windows another process could bind the same port with
+            // SO_REUSEADDR and take connections. Claim the port exclusively.
+            else Option(fd, BsdSocketLevel, ~4, 1); // SO_EXCLUSIVEADDRUSE
             Check(bind(fd, ref addr, AddressBytes));
             Check(listen(fd, ListenBacklog));
             int len = AddressBytes;

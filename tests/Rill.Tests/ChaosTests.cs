@@ -191,7 +191,8 @@ internal static class ChaosTests
 
     sealed class Tally
     {
-        public long Connections, Frames, Bytes, Throws, Halves, Resets, Stalls, Drops;
+        public long Connections, Frames, Bytes, Throws, Halves, Resets, Stalls, Drops, Walked, PortsExhausted;
+        public int MaxSteps = 10;
         public string? Failure;
     }
 
@@ -212,6 +213,10 @@ internal static class ChaosTests
         int port = int.Parse(Line());
         var tally = new Tally();
         bool tolerateDrops = Environment.GetEnvironmentVariable("CHAOS_EXTRA_FAULTS") == "1";
+        // Windows keeps each closed client port in TIME_WAIT. Thousands of
+        // short connections exhaust the dynamic range, so use fewer, longer ones there.
+        long cap = long.Parse(Environment.GetEnvironmentVariable("CHAOS_CONNECTIONS") ?? (OperatingSystem.IsWindows() ? "400" : "0"));
+        if (cap > 0) tally.MaxSteps = 120;
         static bool Dropped(string message) => message.Contains("end of stream") || message.Contains(" with 0") ||
             message.Contains("with 104") || message.Contains("with 54") || message.Contains("with 32") || message.Contains("with 10054");
         var clock = Stopwatch.StartNew();
@@ -225,10 +230,17 @@ internal static class ChaosTests
                 long connection = 0;
                 try
                 {
-                    while (clock.Elapsed.TotalSeconds < seconds && Volatile.Read(ref tally.Failure) == null)
+                    while (clock.Elapsed.TotalSeconds < seconds && Volatile.Read(ref tally.Failure) == null &&
+                        (cap == 0 || Interlocked.Read(ref tally.Connections) < cap))
                     {
                         connection++;
                         try { Session(port, random, tally); }
+                        catch (IOException ex) when (ex.Message.StartsWith("connect: ") && (ex.Message.Contains("Only one usage") || ex.Message.Contains("10048")))
+                        {
+                            // The client ran out of local ports. That says nothing about the server.
+                            Interlocked.Increment(ref tally.PortsExhausted);
+                            return;
+                        }
                         catch (IOException ex) when (tolerateDrops && Dropped(ex.Message))
                         {
                             // An injected kernel failure may cost the server this one connection.
@@ -248,6 +260,8 @@ internal static class ChaosTests
 
         string[] ledger = [];
         string? problem = tally.Failure;
+        int drainSeconds = int.Parse(Environment.GetEnvironmentVariable("CHAOS_DRAIN_SECONDS") ?? "15");
+        double drained = 0;
         try
         {
             // Every client socket is closed. The server must notice all of them.
@@ -258,8 +272,9 @@ internal static class ChaosTests
                 ledger = Line().Split(' ');
                 if (ledger[2] == "0" && ledger[4] == ledger[5]) break;
                 Thread.Sleep(50);
-            } while (wait.Elapsed.TotalSeconds < 15);
-            if (problem == null && ledger[2] != "0") problem = $"{ledger[2]} connections still live 15 s after every client closed";
+            } while (wait.Elapsed.TotalSeconds < drainSeconds);
+            drained = wait.Elapsed.TotalSeconds;
+            if (problem == null && ledger[2] != "0") problem = $"{ledger[2]} connections still live {drainSeconds} s after every client closed";
             if (problem == null)
             {
                 // The server must still serve a fresh connection.
@@ -289,12 +304,14 @@ internal static class ChaosTests
             else if (opened != closed) problem = $"{opened} opens and {closed} closes";
             else if (opened + unopened + rejected != accepted) problem = $"{accepted} accepted, {opened} opened, {unopened} closed unopened, {rejected} rejected";
             else if (ledger[8] != "0") problem = ledger[8] + " operations outstanding after disposal";
-            else if (int.Parse(ledger[10]) > int.Parse(ledger[9])) problem = $"descriptors grew from {ledger[9]} to {ledger[10]}";
+            // A Windows handle count includes runtime threads and events. A leak per connection would dwarf the slack.
+            else if (int.Parse(ledger[10]) > int.Parse(ledger[9]) + (OperatingSystem.IsWindows() ? 64 : 0))
+                problem = $"descriptors grew from {ledger[9]} to {ledger[10]}";
         }
         else problem ??= "short ledger: " + string.Join(' ', ledger);
         Console.WriteLine($"{(problem == null ? "PASS" : "FAIL")} {spec} seed={seed} seconds={seconds} clients={clients} " +
             $"connections={tally.Connections} frames={tally.Frames} bytes={tally.Bytes} throws={tally.Throws} halves={tally.Halves} " +
-            $"resets={tally.Resets} stalls={tally.Stalls} drops={tally.Drops} accept_pauses={(ledger.Length == 13 ? ledger[12] : "?")} ledger={string.Join('/', ledger)}{(problem == null ? "" : " problem=" + problem)}");
+            $"resets={tally.Resets} stalls={tally.Stalls} drops={tally.Drops} walked={tally.Walked} ports_exhausted={tally.PortsExhausted} drain_s={drained:F1} accept_pauses={(ledger.Length == 13 ? ledger[12] : "?")} ledger={string.Join('/', ledger)}{(problem == null ? "" : " problem=" + problem)}");
         return problem == null ? 0 : 1;
     }
 
@@ -365,7 +382,7 @@ internal static class ChaosTests
         try
         {
             var mode = (Fragments)random.Next(3);
-            int steps = random.Next(1, 10);
+            int steps = random.Next(1, tally.MaxSteps);
             for (int step = 0; step < steps; step++)
             {
                 int roll = random.Next(100);
@@ -420,7 +437,12 @@ internal static class ChaosTests
                     Interlocked.Add(ref tally.Bytes, position);
                     Interlocked.Increment(ref tally.Frames);
                     // Walk away from a reply the server is still writing.
-                    if (behaviour == 1) { aborted = random.Next(2) == 0; return; }
+                    if (behaviour == 1)
+                    {
+                        aborted = random.Next(2) == 0;
+                        if (!aborted) Interlocked.Increment(ref tally.Walked);
+                        return;
+                    }
                 }
                 else if (roll < 70)
                 {
