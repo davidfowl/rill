@@ -69,7 +69,9 @@ public sealed record Options
     public int Workers { get; init; } = Math.Clamp(Environment.ProcessorCount, 1, AutomaticWorkerCeiling);
 
     /// <summary>Maximum live connections across all workers. Must be positive.
-    /// At capacity, the acceptor closes new sockets and increments Rejected.</summary>
+    /// At capacity, the acceptor closes new sockets and increments Rejected.
+    /// On Linux and macOS the effective limit is lower when the process
+    /// descriptor limit could not hold this many connections with 32 to spare.</summary>
     public int MaxConnections { get; init; } = 8_192;
 
     /// <summary>Maximum unconsumed input per connection, 1 byte through 64 MiB.
@@ -315,6 +317,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         live = new Slots(config.MaxConnections);
 #endif
         listener = Native.Listen(config.Port, config.ListenOnAllInterfaces, out int port, config.UseRio, config.KeepAliveSeconds);
+        admissionLimit = (int)Math.Clamp(Native.FreeDescriptors() - DescriptorReserve, 1, config.MaxConnections);
         Port = port;
         try
         {
@@ -370,6 +373,13 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
         }
     }
 
+    // A process that runs out of descriptors cannot be relied on. The runtime
+    // itself then fails, for example with OutOfMemoryException from a contended
+    // lock. Keep this many descriptors free for it and for the application by
+    // admitting fewer connections than MaxConnections when the limit is low.
+    const int DescriptorReserve = 32;
+    readonly int admissionLimit;
+    internal int AdmissionLimit => admissionLimit;
     const int AcceptPauseMs = 10;
     long acceptPauses;
     internal long AcceptPauses => Interlocked.Read(ref acceptPauses);
@@ -403,7 +413,7 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
                         break;
                     }
                     if (fd == -1) break;
-                    if (live.Count >= config.MaxConnections)
+                    if (live.Count >= admissionLimit)
                     {
                         Interlocked.Increment(ref rejected);
                         Native.Close(fd);

@@ -179,6 +179,21 @@ internal static class Native
     }
     internal const nint AcceptExhausted = -2;
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct ResourceLimit { public ulong Soft, Hard; }
+    [DllImport(Lib, SetLastError = true)] static extern int getrlimit(int resource, out ResourceLimit limit);
+
+    // Descriptors this process may still open, or long.MaxValue where there
+    // is no per-process descriptor limit to respect (Windows).
+    internal static long FreeDescriptors()
+    {
+        if (Win) return long.MaxValue;
+        if (getrlimit(Mac ? 8 : 7, out var limit) != 0 || limit.Soft > int.MaxValue) return long.MaxValue; // RLIMIT_NOFILE
+        try { return (long)limit.Soft - Directory.GetFileSystemEntries(Mac ? "/dev/fd" : "/proc/self/fd").Length; }
+        catch (IOException) { return long.MaxValue; }
+        catch (UnauthorizedAccessException) { return long.MaxValue; }
+    }
+
     // Probe a connection that has been silent for the given number of seconds,
     // then every few seconds, and drop it after three unanswered probes. This
     // is the only way to notice a peer that vanished without a FIN or reset

@@ -417,7 +417,8 @@ internal static class ChaosTests
             if (ledger[7] != "ok") problem = "server failure " + ledger[7];
             else if (ledger[2] != "0") problem = "live connections after disposal";
             // Injected kernel failures add isolated faults of their own.
-            else if (Environment.GetEnvironmentVariable("CHAOS_EXTRA_FAULTS") == "1" ? faults < tally.Throws : faults != tally.Throws)
+            // A rejected connection also looks closed to a client that sent the throwing frame.
+            else if (Environment.GetEnvironmentVariable("CHAOS_EXTRA_FAULTS") == "1" ? rejected == 0 && faults < tally.Throws : faults != tally.Throws)
                 problem = $"{faults} faults for {tally.Throws} deliberate exceptions";
             else if (opened != closed) problem = $"{opened} opens and {closed} closes";
             else if (opened + unopened + rejected != accepted) problem = $"{accepted} accepted, {opened} opened, {unopened} closed unopened, {rejected} rejected";
@@ -429,7 +430,7 @@ internal static class ChaosTests
         else problem ??= "short ledger: " + string.Join(' ', ledger);
         Console.WriteLine($"{(problem == null ? "PASS" : "FAIL")} {spec} seed={seed} seconds={seconds} clients={clients} " +
             $"connections={tally.Connections} frames={tally.Frames} bytes={tally.Bytes} throws={tally.Throws} halves={tally.Halves} " +
-            $"resets={tally.Resets} stalls={tally.Stalls} drops={tally.Drops} walked={tally.Walked} mid_clean={tally.MidClean} mid_reset={tally.MidReset} ports_exhausted={tally.PortsExhausted} drain_s={drained:F1} accept_pauses={(ledger.Length == 13 ? ledger[12] : "?")} ledger={string.Join('/', ledger)}{(problem == null ? "" : " problem=" + problem)}");
+            $"resets={tally.Resets} stalls={tally.Stalls} drops={tally.Drops} walked={tally.Walked} mid_clean={tally.MidClean} mid_reset={tally.MidReset} ports_exhausted={tally.PortsExhausted} drain_s={drained:F1} accept_pauses={(ledger.Length == 13 ? ledger[12] : "?")} rejected={(ledger.Length > 1 ? ledger[1] : "?")} ledger={string.Join('/', ledger)}{(problem == null ? "" : " problem=" + problem)}");
         return problem == null ? 0 : 1;
     }
 
