@@ -50,6 +50,12 @@ jobs:
             Windows) specs="poll,Balanced,2,Heap iocp,Balanced,2,Heap rio,Balanced,2,Heap" ;;
           esac
           for spec in $specs; do dotnet "$T" chaos-departures "$spec" 2>&1 | grep DEPART | tee -a records/departures.txt || true; done
+      - name: Isolate which mid-frame departure the server fails to see
+        if: runner.os == 'macOS'
+        run: |
+          for forced in clean reset clean-delay reset-delay; do
+            CHAOS_MIDFRAME=$forced CHAOS_DRAIN_SECONDS=10 dotnet "$T" chaos poll,Balanced,2,Heap 15 1 2>&1 | grep -E '^(PASS|FAIL)' | sed "s/^/midframe-$forced /" | tee -a records/midframe.txt || true
+          done
       - name: Fuzz every poller and scheduling policy
         run: |
           case "$RUNNER_OS" in

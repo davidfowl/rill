@@ -302,7 +302,7 @@ internal static class ChaosTests
 
     sealed class Tally
     {
-        public long Connections, Frames, Bytes, Throws, Halves, Resets, Stalls, Drops, Walked, PortsExhausted;
+        public long Connections, Frames, Bytes, Throws, Halves, Resets, Stalls, Drops, Walked, PortsExhausted, MidClean, MidReset;
         public int MaxSteps = 10;
         public string? Failure;
     }
@@ -427,7 +427,7 @@ internal static class ChaosTests
         else problem ??= "short ledger: " + string.Join(' ', ledger);
         Console.WriteLine($"{(problem == null ? "PASS" : "FAIL")} {spec} seed={seed} seconds={seconds} clients={clients} " +
             $"connections={tally.Connections} frames={tally.Frames} bytes={tally.Bytes} throws={tally.Throws} halves={tally.Halves} " +
-            $"resets={tally.Resets} stalls={tally.Stalls} drops={tally.Drops} walked={tally.Walked} ports_exhausted={tally.PortsExhausted} drain_s={drained:F1} accept_pauses={(ledger.Length == 13 ? ledger[12] : "?")} ledger={string.Join('/', ledger)}{(problem == null ? "" : " problem=" + problem)}");
+            $"resets={tally.Resets} stalls={tally.Stalls} drops={tally.Drops} walked={tally.Walked} mid_clean={tally.MidClean} mid_reset={tally.MidReset} ports_exhausted={tally.PortsExhausted} drain_s={drained:F1} accept_pauses={(ledger.Length == 13 ? ledger[12] : "?")} ledger={string.Join('/', ledger)}{(problem == null ? "" : " problem=" + problem)}");
         return problem == null ? 0 : 1;
     }
 
@@ -612,6 +612,13 @@ internal static class ChaosTests
                     var frame = Frame(Echo, new byte[random.Next(8, 2000)]);
                     Send(fd, random, frame.AsSpan(0, random.Next(1, frame.Length)), mode);
                     aborted = random.Next(2) == 0;
+                    // Diagnostic overrides: force one kind of departure, optionally after a pause.
+                    if (Environment.GetEnvironmentVariable("CHAOS_MIDFRAME") is { } forced)
+                    {
+                        aborted = forced.StartsWith("reset");
+                        if (forced.EndsWith("-delay")) Thread.Sleep(5);
+                    }
+                    Interlocked.Increment(ref aborted ? ref tally.MidReset : ref tally.MidClean);
                     return;
                 }
                 else
