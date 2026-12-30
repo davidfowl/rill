@@ -7,16 +7,21 @@ using var server = new AsyncServer(Echo, new Options { Port = 8080 });
 
 static async Task Echo(AsyncConnection c)
 {
-    var reply = new byte[4096];
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
     while (await c.ReadAsync(timeout.Token))
     {
         int length = c.Input.IndexOf((byte)'\n') + 1;
-        if (length == 0) continue;
-        c.Input[..length].CopyTo(reply);
-        c.Consume(length);
-        timeout.CancelAfter(TimeSpan.FromSeconds(30)); // Restart the idle timeout.
-        await c.WriteAsync(reply.AsMemory(0, length), timeout.Token);
+        if (length == 0) continue; // Wait for the rest of the line.
+        // Rent after the read, so a connection waiting for input holds no buffer.
+        byte[] reply = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            c.Input[..length].CopyTo(reply);
+            c.Consume(length);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30)); // Restart the idle timeout.
+            await c.WriteAsync(reply.AsMemory(0, length), timeout.Token);
+        }
+        finally { ArrayPool<byte>.Shared.Return(reply); }
     }
 }
 ```
@@ -78,6 +83,17 @@ Measured on GitHub's 4-CPU Linux runners at revisions `7ba3791` and `9bc5ac7`, w
 | HTTP, 128 KB bodies | +3%, -3% | +3%, +1% |
 | Echo after reusable thread pool work | +9%, +14% | +17%, +23% |
 | Echo after `Task.Run` | +9%, +3% | +17%, +18% |
+
+With tokens, the connection handle and the cheaper pause, two later runs at `2cb9e85` and `d39f462` measured:
+
+| Workload | x64 | Arm64 |
+|---|---:|---:|
+| 16-byte echo | +4%, +4% | +8%, +6% |
+| Redis, 16 commands per batch | +5%, +4% | +6%, +8% |
+| HTTP, 128 KB bodies | +2%, -2% | +1%, +1% |
+| Echo after reusable thread pool work | +6%, +15% | 0%, 0% |
+
+The last row is noisy. Single rounds on x64 ranged from -13% to +26%.
 
 ### Part of the pattern
 
