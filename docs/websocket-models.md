@@ -13,7 +13,45 @@ callback -> WebSocket -> async     The WebSocket code is callbacks. Only whole m
 
 **The core did not have to change.** `Rill.Async` needed one fix. A supported way to write from another thread is the core feature most worth adding next. See [what had to change](#what-had-to-change).
 
-These are benchmark prototypes, not a package. The code is in [WebSocketCallback.cs](../benchmarks/Rill.Benchmarks/WebSocketCallback.cs), [WebSocketOverAsync.cs](../benchmarks/Rill.Benchmarks/WebSocketOverAsync.cs) and [AsyncOverWebSocket.cs](../benchmarks/Rill.Benchmarks/AsyncOverWebSocket.cs). Each stack has its own read loop and buffers, tuned for its order. They share only small functions such as reading a frame header, unmasking and encoding a frame.
+## What the app sees
+
+The second order can hide Rill completely. The [chat sample](../samples/Rill.WebSockets.Async/Program.cs) gets .NET's own `WebSocket`:
+
+```csharp
+using var server = new WebSocketServer(Echo, new Options { Port = 8082 });
+Console.ReadLine();
+
+static async Task Echo(WebSocket socket)
+{
+    var buffer = new byte[4096];
+    while (true)
+    {
+        var message = await socket.ReceiveAsync(buffer.AsMemory(), CancellationToken.None);
+        if (message.MessageType == WebSocketMessageType.Close) return;
+        await socket.SendAsync(buffer.AsMemory(0, message.Count), message.MessageType, message.EndOfMessage, CancellationToken.None);
+    }
+}
+```
+
+| The handler can | callback → WebSocket → async | callback → async → WebSocket |
+|---|---|---|
+| Block a thread | Yes | No, it stalls every client on that worker |
+| Use `ConfigureAwait(false)` | Yes | No, using the connection afterward throws |
+| Send to another client's socket | Yes | No, only that client's own handler can |
+| Send while waiting to receive | Yes | Only from its own handler's context |
+
+```text
+Your handler           thread pool   System.Net.WebSockets.WebSocket
+RillWebSocket          thread pool   Adapts the standard type
+MessageWebSocket       both          Hands batches of messages over and merges sends
+IProtocol callbacks    Rill worker   Frames, pings and closes
+```
+
+An app that awaits every send does not pay for it when messages arrive together. A send that Rill has not started yet is taken back and extended, so a burst still leaves in few writes.
+
+## Where the code is
+
+The [sample](../samples/Rill.WebSockets.Async) holds the app, the server and the [callback → WebSocket → async layer](../samples/Rill.WebSockets.Async/MessageWebSocket.cs). The other two stacks are in the benchmarks: [callbacks only](../benchmarks/Rill.Benchmarks/WebSocketCallback.cs) and [callback → async → WebSocket](../benchmarks/Rill.Benchmarks/WebSocketOverAsync.cs). None of this is a package. Each stack has its own read loop and buffers, tuned for its order. They share only small functions such as reading a frame header, unmasking and encoding a frame.
 
 ## How each one works
 
@@ -78,7 +116,7 @@ Work on the two workers is limited to two cores. The pool can use the rest, so p
 
 **Core: nothing.** Two rules shaped the code.
 
-- **Only the worker can write.** A pool handler hands its reply over and wakes the worker, which costs another thread switch. The fastest version avoids this by calling `send` on the raw socket from the pool, using about a quarter less CPU at one message in flight. It bypasses Rill's byte counts and turn budget, and it needs its own protection against the socket closing during the call. It relies on `DangerousGetSocketHandle` and an internal function, and it would not work with registered I/O on Windows. A supported cross-thread write would give every pool-based layer this gain.
+- **Only the worker can write.** A pool handler hands its reply over and wakes the worker, which costs another thread switch. The fastest version avoids this by calling `send` on the raw socket from the pool, using about a quarter less CPU at one message in flight. It bypasses Rill's byte counts and turn budget, and it needs its own protection against the socket closing during the call. It relies on `DangerousGetSocketHandle` and an internal function, and it would not work with registered I/O on Windows. The sample does without it, so it performs like the plain "Pool" rows above. A supported cross-thread write would give every pool-based layer this gain.
 - **`OnRead` cannot write unless it consumes input.** Another thread can queue a reply just as half a frame arrives. The layer has to leave that reply for the `OnWake` that follows. This is easy to get wrong, and relaxing it would help.
 
 **`Rill.Async`: one fix, now in the package.** A library between a handler and its connection often completes its own `ValueTask` through the handler's context. That used to wait for another turn, by which time the input was gone. It now runs before the same turn ends. With eight messages in flight, CPU for such a helper fell by about 75% on x64 and Arm64, because replies can share a write again. A plain echo and an echo after pool work did not change measurably.

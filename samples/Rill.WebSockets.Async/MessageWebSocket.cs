@@ -1,14 +1,16 @@
 using System.Buffers;
 using System.Text.Unicode;
 using System.Threading.Tasks.Sources;
-using Rill;
-using Rill.Samples;
 using static System.Buffers.Binary.BinaryPrimitives;
 
-namespace Lab;
+namespace Rill.Samples;
 
-// Where the handler runs. PoolDirect also sends from the pool thread.
-internal enum Dispatch { Worker, Pool, PoolDirect }
+// Where the handler runs.
+internal enum HandlerThread { Worker, Pool }
+
+// Sends from the handler's thread instead of waking the worker. Rill has no public function
+// for this, so only the benchmark passes one. It must not block, and returns -1 on error.
+internal delegate int DirectSend(nint socket, ReadOnlySpan<byte> data);
 
 internal readonly struct MessageState(MessageWebSocket socket) { internal readonly MessageWebSocket Socket = socket; }
 
@@ -32,7 +34,7 @@ internal readonly struct MessageProtocol : IProtocol<MessageState>
 //
 // Like System.Net.WebSockets it allows one receive and one write or flush at a time. They
 // can overlap each other and run on different threads.
-internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Dispatch dispatch)
+internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, HandlerThread thread, DirectSend? direct = null)
 {
     // Length and type before each message in a batch.
     const int Prefix = sizeof(int) + 1;
@@ -45,7 +47,8 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Dis
         Outbox = 4, // outbox is full and belongs to the worker.
         Parked = 8, // The handler waits for outbox, and output belongs to the worker.
         Control = 16, // The worker has a control frame for whoever owns the socket now.
-        Finished = 32, Closed = 64;
+        Finished = 32, Closed = 64,
+        Taking = 128; // The worker is copying outbox, which takes a moment.
 
     sealed class Batch
     {
@@ -76,20 +79,14 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Dis
     Batch? mailbox, spare;
     FrameBuffer outbox;
     int send;
+    volatile bool aborted;
     byte[]? closeReply; // Written before the batch that ends the input is published.
     Exception? fault; // Written before Finished.
 
-    internal static async Task Echo(MessageWebSocket socket)
-    {
-        while (true)
-        {
-            var message = await socket.ReceiveAsync();
-            if (message.Closed) return;
-            AppWork.Run();
-            socket.Write(message.Type, message.Data.Span);
-            await socket.FlushWhenIdleAsync();
-        }
-    }
+    /// <summary>The client's close payload. Null if the input ended in another way.</summary>
+    internal byte[]? PeerClose { get; private set; }
+    /// <summary>Set by a handler that has written its own close frame.</summary>
+    internal bool CloseWritten { get; set; }
 
     // ---- handler, any thread
 
@@ -138,7 +135,7 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Dis
     }
 
     /// <summary>Add a message to the output for the next flush. The data is copied.</summary>
-    internal void Write(Opcode kind, ReadOnlySpan<byte> data) => output.AppendFrame(kind, data);
+    internal void Write(Opcode kind, ReadOnlySpan<byte> data, bool final = true) => output.AppendFrame(kind, data, final: final);
 
     internal ValueTask SendAsync(Opcode kind, ReadOnlySpan<byte> data)
     {
@@ -148,7 +145,7 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Dis
 
     /// <summary>Flush unless more messages have already arrived, so that one send can carry
     /// all of the replies. Call this after each reply, from the code that receives.</summary>
-    internal ValueTask FlushWhenIdleAsync() => output.Length < WebSocketModels.Window &&
+    internal ValueTask FlushWhenIdleAsync() => output.Length < WebSocketWire.Window &&
         (reading != null && reading.Data.Length != 0 || Volatile.Read(ref mailbox) != null) ? default : FlushAsync();
 
     /// <summary>Hand over what was written. This waits only while the client is so far behind
@@ -156,6 +153,7 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Dis
     internal ValueTask FlushAsync()
     {
         if (output.Length == 0) return default;
+        var spin = new SpinWait();
         while (true)
         {
             int state = Volatile.Read(ref send);
@@ -164,12 +162,12 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Dis
                 output.Release();
                 return ValueTask.FromException(new WebSocketClosedException());
             }
-            if (state == 0 && dispatch == Dispatch.PoolDirect)
+            if (state == 0 && direct != null)
             {
                 if (Interlocked.CompareExchange(ref send, HandlerOwns, 0) != 0) continue;
                 // OnClose waits for this before Rill can close the socket. The worker
                 // sends the rest, and it is the one to notice an error.
-                int sent = Native.Write(socket, output.Data);
+                int sent = direct(socket, output.Data);
                 if (sent > 0) output.Start += sent;
                 if (output.Length == 0)
                 {
@@ -185,7 +183,7 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Dis
                 waker.Wake();
                 return default;
             }
-            if ((state & Outbox) == 0)
+            if ((state & (Outbox | Taking)) == 0)
             {
                 // Only this side sets Outbox, so outbox is ours until the exchange.
                 outbox = output;
@@ -195,9 +193,27 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Dis
                 if ((state & WorkerOwns) == 0 && turnThread != Environment.CurrentManagedThreadId) waker.Wake();
                 return default;
             }
+            if ((state & Taking) != 0) { spin.SpinOnce(); continue; }
+            // The worker has not started on the last flush. Take it back and add to it, so
+            // that a burst of sends leaves in one write and none of them waits.
+            if (outbox.Length + output.Length <= WebSocketWire.Window)
+            {
+                if (Interlocked.CompareExchange(ref send, state & ~Outbox, state) != state) continue;
+                output.Data.CopyTo(outbox.Append(output.Length));
+                output.Release();
+                (output, outbox) = (outbox, default);
+                continue;
+            }
             var wait = (drained ??= new()).ArmVoid();
             if (Interlocked.CompareExchange(ref send, state | Parked, state) == state) return wait;
         }
+    }
+
+    /// <summary>Drop the connection.</summary>
+    internal void Abort()
+    {
+        aborted = true;
+        waker.Wake();
     }
 
     int Change(int clear, int set)
@@ -214,7 +230,8 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Dis
         try
         {
             await handler(this);
-            if (closeReply != null && reading is { Ended: true }) closeReply.CopyTo(output.Append(closeReply.Length));
+            if (CloseWritten) { }
+            else if (closeReply != null && reading is { Ended: true }) closeReply.CopyTo(output.Append(closeReply.Length));
             else output.AppendClose(1000);
             await FlushAsync();
         }
@@ -246,7 +263,7 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Dis
         bool start = false;
         if (!open)
         {
-            at = WebSocketModels.Upgrade(input, out var reply, out open);
+            at = WebSocketWire.Upgrade(input, out var reply, out open);
             if (at == 0) return;
             // Own the socket before the handler exists, or it could send ahead of this.
             Change(clear: 0, set: open ? WorkerOwns : WorkerOwns | Finished);
@@ -258,13 +275,13 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Dis
         turnThread = Environment.CurrentManagedThreadId;
         if (start)
         {
-            if (dispatch == Dispatch.Worker) _ = Run();
+            if (thread == HandlerThread.Worker) _ = Run();
             else ThreadPool.UnsafeQueueUserWorkItem(static socket => _ = socket.Run(), this, preferLocal: false);
         }
         Batch? batch = null;
         bool waiting = false;
         int error = 0;
-        while (!ended && (batch == null || batch.Data.Length < WebSocketModels.Window))
+        while (!ended && (batch == null || batch.Data.Length < WebSocketWire.Window))
         {
             var rest = input[at..];
             error = WebSocketFrame.Read(rest, false, out var frame);
@@ -311,13 +328,14 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Dis
             // Goes out after the handler has answered the messages before it.
             var reply = new FrameBuffer();
             reply.AppendFrame(Opcode.Close, payload, frame.Mask);
+            PeerClose = reply.Data[2..].ToArray();
             End(reply.Data.ToArray());
             reply.Release();
         }
         if (frame.Code >= Opcode.Close) return 0;
         if ((frame.Code == Opcode.Continue) != fragmented) return 1002;
         if (!fragmented) type = frame.Code;
-        if (fragments.Length + payload.Length > WebSocketModels.MaxMessage) return 1009;
+        if (fragments.Length + payload.Length > WebSocketWire.MaxMessage) return 1009;
         WebSocketFrame.Decode(payload, fragments.Append(payload.Length), frame.Mask);
         fragmented = !frame.Final;
         if (fragmented) return 0;
@@ -353,7 +371,7 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Dis
     // False when the handler has to catch up before more input is read.
     bool Publish(Batch batch, bool waiting)
     {
-        bool full = batch.Data.Length >= WebSocketModels.Window && !batch.Ended;
+        bool full = batch.Data.Length >= WebSocketWire.Window && !batch.Ended;
         if (!waiting)
         {
             batch.Stalled = full;
@@ -370,7 +388,7 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Dis
         reading = batch;
         TryRead(batch, out var next);
         Volatile.Write(ref receiving, false);
-        message.Complete(next, onPool: dispatch != Dispatch.Worker);
+        message.Complete(next, onPool: thread != HandlerThread.Worker);
         return true;
     }
 
@@ -383,6 +401,7 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Dis
 
     internal void OnWake(ref ConnectionContext c)
     {
+        if (aborted) { c.Abort(); return; }
         // The handler took the full batch, unless this wake is about output.
         if (stalled != null && !ReferenceEquals(Volatile.Read(ref mailbox), stalled))
         {
@@ -411,21 +430,19 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Dis
             }
             if ((state & Outbox) != 0)
             {
+                if (Interlocked.CompareExchange(ref send, (state & ~Outbox) | Taking, state) != state) continue;
                 sending = outbox;
-                bool resume = false;
-                // The handler can hand over the next output while this one is written.
-                while ((state & Parked) == 0 && Interlocked.CompareExchange(ref send, state & ~Outbox, state) != state)
-                    state = Volatile.Read(ref send);
-                if ((state & Parked) != 0)
+                bool resume = (state & Parked) != 0;
+                if (resume)
                 {
                     outbox = output;
                     output = default;
-                    Change(clear: Parked, set: 0);
-                    resume = true;
                 }
+                // The handler can hand over the next output while this one is written.
+                Change(clear: Taking | Parked, set: resume ? Outbox : 0);
                 writing = true;
                 c.Write(sending.Array!, sending.Start, sending.Length);
-                if (resume) drained!.Complete(true, onPool: dispatch != Dispatch.Worker);
+                if (resume) drained!.Complete(true, onPool: thread != HandlerThread.Worker);
                 return;
             }
             if (control.Length != 0)

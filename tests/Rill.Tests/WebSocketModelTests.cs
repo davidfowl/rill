@@ -62,7 +62,9 @@ static class WebSocketModelTests
             if (OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("RILL_TEST_RING") == "1")
                 Behaviour(model, new() { Workers = 2, UseIoUring = true, CaptureFaults = true });
         });
-        foreach (var dispatch in Enum.GetValues<Lab.Dispatch>()) Messages(dispatch);
+        Messages(HandlerThread.Worker);
+        Messages(HandlerThread.Pool);
+        Messages(HandlerThread.Pool, Native.Write);
         Console.WriteLine("WebSocket models: framing, control frames, closes, backpressure, disconnects and handlers on any thread passed");
     }
 
@@ -144,14 +146,14 @@ static class WebSocketModelTests
         peer.Goodbye();
     }
 
-    static Server<MessageProtocol, MessageState> Start(Lab.Dispatch dispatch, Func<MessageWebSocket, Task> handler) =>
-        new(new() { Workers = 2, CaptureFaults = true }, () => new(new(handler, dispatch)));
+    static Server<MessageProtocol, MessageState> Start(HandlerThread thread, DirectSend? send, Func<MessageWebSocket, Task> handler) =>
+        new(new() { Workers = 2, CaptureFaults = true }, () => new(new(handler, thread, send)));
 
-    static void Messages(Lab.Dispatch dispatch)
+    static void Messages(HandlerThread thread, DirectSend? send = null)
     {
         // Several threads push while the client talks. Frames have to stay whole and in order.
         const int Pushes = 4000;
-        using (var server = Start(dispatch, async socket =>
+        using (var server = Start(thread, send, async socket =>
         {
             var gate = new SemaphoreSlim(1);
             async Task Push(int from)
@@ -198,7 +200,7 @@ static class WebSocketModelTests
 
         // Closing while the handler waits ends its receive. So does a disconnect.
         int ends = 0;
-        using (var server = Start(dispatch, async socket =>
+        using (var server = Start(thread, send, async socket =>
         {
             Check((await socket.ReceiveAsync()).Closed, "a close is a closed message");
             Check((await socket.ReceiveAsync()).Closed, "a close repeats");
@@ -211,20 +213,20 @@ static class WebSocketModelTests
         }
 
         // A failed handler is reported and drops the client.
-        using (var server = Start(dispatch, async socket => { await socket.ReceiveAsync(); throw new FormatException(); }))
+        using (var server = Start(thread, send, async socket => { await socket.ReceiveAsync(); throw new FormatException(); }))
         using (var peer = Connect(server.Port))
         {
             peer.Send(Frame(Opcode.Text, "x"u8));
             Ended(peer);
             Wait(() => server.Stats is { Faults: 1, Active: 0 }, "handler fault");
         }
-        if (dispatch == Lab.Dispatch.Worker) return;
+        if (thread == HandlerThread.Worker) return;
 
         // A blocked handler does not stop pings or other clients on its worker, and learns
         // about a disconnect when it next sends.
         using var release = new ManualResetEventSlim();
         Exception? seen = null;
-        using (var server = Start(dispatch, async socket =>
+        using (var server = Start(thread, send, async socket =>
         {
             var message = await socket.ReceiveAsync();
             if (message.Closed || message.Data.Length != 4) return;

@@ -79,7 +79,7 @@ internal sealed class StreamWebSocket(AsyncConnection c)
     ValueTask<WebSocketMessage> Receive()
     {
         if (!fragmented) message.End = message.Start;
-        if (open && !ended && output.Length < WebSocketModels.Window && Next()) return new(new WebSocketMessage(type, message.Memory));
+        if (open && !ended && output.Length < WebSocketWire.Window && Next()) return new(new WebSocketMessage(type, message.Memory));
         return Wait();
     }
 
@@ -109,7 +109,7 @@ internal sealed class StreamWebSocket(AsyncConnection c)
 
     void Upgrade()
     {
-        int used = WebSocketModels.Upgrade(c.Input, out var reply, out open);
+        int used = WebSocketWire.Upgrade(c.Input, out var reply, out open);
         if (used == 0) return;
         c.Consume(used);
         reply.CopyTo(output.Append(reply!.Length));
@@ -131,7 +131,7 @@ internal sealed class StreamWebSocket(AsyncConnection c)
             {
                 if ((frame.Code == Opcode.Continue) != fragmented) return Fail(1002);
                 if (!fragmented) type = frame.Code;
-                if (message.Length + payload.Length > WebSocketModels.MaxMessage) return Fail(1009);
+                if (message.Length + payload.Length > WebSocketWire.MaxMessage) return Fail(1009);
                 WebSocketFrame.Decode(payload, message.Append(payload.Length), frame.Mask);
                 c.Consume(end);
                 fragmented = !frame.Final;

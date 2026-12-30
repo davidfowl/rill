@@ -40,8 +40,9 @@ Each [server below](samples/README.md) accepts a port, scheduling policy and wor
 | [HTTP/1.1](samples/Rill.Http/HttpProtocol.cs) | `dotnet run --project samples/Rill.Http -c Release` | A 1 MiB response, short writes and keep-alive |
 | [Redis GET](samples/Rill.Redis/RedisProtocol.cs) | `dotnet run --project samples/Rill.Redis -c Release` | Incremental RESP parsing and pipelined replies |
 | [WebSocket](samples/Rill.WebSockets/WebSocketProtocol.cs) | `dotnet run --project samples/Rill.WebSockets -c Release` | Stateful updates, streaming echo, fragmentation and idle timers |
+| [WebSocket chat](samples/Rill.WebSockets.Async/Program.cs) | `dotnet run --project samples/Rill.WebSockets.Async -c Release` | An ordinary async app on .NET's `WebSocket` type, running on the thread pool |
 
-Type `stats` in any of these four server terminals to [inspect each worker](samples/README.md#inspect-a-running-sample) while requests are in flight.
+Type `stats` in any of the first four server terminals to [inspect each worker](samples/README.md#inspect-a-running-sample) while requests are in flight.
 
 ## A connection protocol
 

@@ -5,4 +5,5 @@ else if (args is ["chaos", var spec, var seconds, var seed, .. var rest])
 else if (args is ["--inspect-worker"]) WorkerStall.Run(inspect: true);
 else if (args is ["async"]) AsyncTests.Run();
 else if (args is ["ws-models"]) WebSocketModelTests.Run();
+else if (args is ["ws-apps"]) WebSocketAppTests.Run();
 else Tests.Run();

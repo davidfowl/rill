@@ -173,7 +173,8 @@ ws)
     file=echo-depth$depth bench wsecho "callback|$app|RILL_API=ws-callback $env" "callback-again|$app|RILL_API=ws-callback $env" \
       "over-async|$app|RILL_API=ws-over-async $env" "async-over|$app|RILL_API=async-over-ws $env" \
       "over-async-pool|$app|RILL_API=ws-over-async-pool $env" "async-over-pool|$app|RILL_API=async-over-ws-pool $env" \
-      "async-over-direct|$app|RILL_API=async-over-ws-direct $env"
+      "async-over-direct|$app|RILL_API=async-over-ws-direct $env" \
+      "app-pool|$app|RILL_API=async-over-ws-app $env" "app-direct|$app|RILL_API=async-over-ws-app-direct $env"
   done
   ;;
 ws-work)

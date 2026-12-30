@@ -112,6 +112,16 @@ socket.onmessage = ({ data }) => {
 }
 ```
 
+## WebSocket chat
+
+A [hello world chat](Rill.WebSockets.Async/Program.cs) written against .NET's standard `System.Net.WebSockets.WebSocket`. The handler runs on the thread pool, so it can block, use any library and send to other clients. Rill's callbacks handle frames, pings and closes underneath.
+
+```sh
+dotnet run --project samples/Rill.WebSockets.Async -c Release
+```
+
+Then open [chat.html](Rill.WebSockets.Async/chat.html) in two browser tabs. To write your own app, change the handler in `Program.cs`. [WebSocketServer.cs](Rill.WebSockets.Async/WebSocketServer.cs) is the programming model and [MessageWebSocket.cs](Rill.WebSockets.Async/MessageWebSocket.cs) is the layer below it. A message has to fit in 1 MiB and a frame in `MaxInputBytes`. There is no compression, no idle timeout and no choice of URL path yet: only `/`, `/echo` and `/state` connect. See [the comparison](../docs/websocket-models.md) for what this costs.
+
 ## Run the sample checks
 
 For WebSocket conformance on Linux, build the sample and run `bash scripts/autobahn.sh` with Docker and Node.js 24. The suite runs against an ephemeral loopback port.

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Rill.WebSockets/WebSocketFrame.cs;../Rill.WebSockets/WebSocketHandshake.cs;../Rill.WebSockets/WebSocketDeflate.cs" Link="WebSockets/%(Filename)%(Extension)" />
+    <ProjectReference Include="../../src/Rill/Rill.csproj" />
+  </ItemGroup>
+</Project>

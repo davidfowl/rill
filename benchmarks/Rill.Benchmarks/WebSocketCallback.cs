@@ -19,7 +19,7 @@ internal readonly struct CallbackEcho : IProtocol<CallbackEchoState>
     {
         if (!s.Open)
         {
-            int used = WebSocketModels.Upgrade(input, out var reply, out s.Open);
+            int used = WebSocketWire.Upgrade(input, out var reply, out s.Open);
             if (used == 0) return;
             c.Consume(used);
             c.Write(reply!, 0, reply!.Length);
@@ -28,7 +28,7 @@ internal readonly struct CallbackEcho : IProtocol<CallbackEchoState>
         }
         int at = 0, error = 0;
         bool close = false;
-        while (s.Output.Length < WebSocketModels.Window)
+        while (s.Output.Length < WebSocketWire.Window)
         {
             var rest = input[at..];
             error = WebSocketFrame.Read(rest, false, out var frame);
@@ -64,7 +64,7 @@ internal readonly struct CallbackEcho : IProtocol<CallbackEchoState>
         if (frame.Code >= Opcode.Close) return 0;
         if ((frame.Code == Opcode.Continue) != s.Fragmented) return 1002;
         if (!s.Fragmented) s.Type = frame.Code;
-        if (s.Fragments.Length + payload.Length > WebSocketModels.MaxMessage) return 1009;
+        if (s.Fragments.Length + payload.Length > WebSocketWire.MaxMessage) return 1009;
         WebSocketFrame.Decode(payload, s.Fragments.Append(payload.Length), frame.Mask);
         s.Fragmented = !frame.Final;
         if (s.Fragmented) return 0;

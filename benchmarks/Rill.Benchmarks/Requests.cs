@@ -16,7 +16,7 @@ static partial class Load
             // Set RILL_WS_BYTES for a larger message.
             var data = new byte[int.TryParse(Environment.GetEnvironmentVariable("RILL_WS_BYTES"), out int size) ? size : size = 16];
             new Random(id).NextBytes(data);
-            var frame = new Lab.FrameBuffer();
+            var frame = new Rill.Samples.FrameBuffer();
             frame.AppendFrame(Rill.Samples.Opcode.Binary, data);
             byte[] answer = frame.Array.AsSpan(0, frame.Length).ToArray();
             int header = answer.Length - data.Length;
