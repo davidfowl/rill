@@ -87,7 +87,7 @@ One GET pipeline sends 352 bytes, so the first 64 bytes alone cannot cover the p
 
 ## How does RIO compare?
 
-This branch also has a [registered server and a paired client/server study](windows-rio.md). Set `UseRio = true` alone with Balanced scheduling on Windows x64. It uses a separate AcceptEx port and one registered completion queue per worker. The earlier serial probe below measures only clients.
+Rill also has an experimental [registered server and a paired client/server study](windows-rio.md). Set `UseRio = true` alone with Balanced scheduling on Windows x64. It uses a separate AcceptEx port and one registered completion queue per worker. The earlier serial probe below measures only clients.
 
 The [client comparison](../benchmarks/Rill.Benchmarks/WindowsRioLab.cs) uses the same Rill one-worker IOCP echo server for both clients. One client posts overlapped WSASend and WSARecv. The other uses RIOSend and RIOReceive on a registered page, requests IOCP notification and dequeues the RIO result. Both serialize send and receive, validate every byte and use one socket. Each run warms 4,096 frames and measures 65,536 64-byte echoes.
 

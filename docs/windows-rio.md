@@ -16,7 +16,7 @@ using var server = new Server<MyProtocol, MyState>(new Options
 });
 ```
 
-This branch adds an opt-in Winsock Registered I/O (RIO) transport to the existing generic server. The protocol callbacks, connection limits, turn budgets, timer semantics and output lifetime stay the same. Use Windows x64 and select a single backend. The default stays WSAPoll. The experiment rejects stealing because submission, dequeue, registration reuse and cancellation need one owner. Failure to create registered sockets or queues surfaces as an error.
+Rill has an opt-in Winsock Registered I/O (RIO) transport for the existing generic server. The protocol callbacks, connection limits, turn budgets, timer semantics and output lifetime stay the same. Use Windows x64 and select a single backend. The default stays WSAPoll. The experiment rejects stealing because submission, dequeue, registration reuse and cancellation need one owner. Failure to create registered sockets or queues surfaces as an error.
 
 ```mermaid
 flowchart TD
@@ -35,10 +35,10 @@ flowchart TD
     W[Admission, deadline change or stop] -->|Control key| I
 ```
 
-* [Accept](../src/Rill/RioAccept.cs) uses registered listener and destination sockets with no FIONBIO. The acceptor owns one pending AcceptEx, updates the accept context and sets TCP_NODELAY. It checks for shutdown every 50 ms while waiting and drains a canceled accept. This path does not use WSAPoll.
+* [Accept](../src/Rill/RioAccept.cs) uses registered listener and destination sockets with no FIONBIO. The acceptor owns one pending AcceptEx, updates the accept context and sets TCP_NODELAY and any configured keepalive. A client that resets before the accept completes, or whose socket options fail because it has already gone, is dropped and the acceptor continues. It checks for shutdown every 50 ms while waiting and drains a canceled accept. This path does not use WSAPoll.
 * [Submit](../src/Rill/RioPoll.cs) creates one request queue on the first operation for each socket. At most one receive and one send per socket are in flight. The queue's socket context identifies the slot. The request token carries the slot, direction and generation. Immediate rejection owes no native completion and retires locally.
 * [Wait](../src/Rill/RioQueue.cs) polls the completion queue in bounded batches. Before sleeping with targets pending, it calls RIONotify once and waits on the worker's IOCP. A control packet or timeout leaves the previous notification armed. The worker consumes its own notification before reusing the OVERLAPPED. The port packet signals the queue. A result in that queue identifies the actual operation.
-* [Finished sockets](rio-close.md) get a send shutdown at once and closesocket 100 ms later. An immediate close reset about one connection in ten thousand.
+* A protocol `Close` is [graceful on every backend](reliability.md#closing-with-input-unread). The worker shuts down sending and discards input until the peer closes or `LingerMs` passes. For closes that do not linger, a [finished socket](rio-close.md) still gets a send shutdown at once and closesocket 100 ms later. Before the graceful close, an immediate closesocket reset about one connection in ten thousand.
 * [Cancel and retire](../src/Rill/Server.cs) closes a registered socket once, then keeps its storage until all submitted targets retire. A protocol cannot borrow a canceled handle from OnClose. Shutdown joins issuing threads, closes sockets, drains completions and only then deregisters memory. The [Windows tests](../tests/Rill.Tests/CompletionTests.cs) exercise split input, duplex timer writes, slot reuse, a stalled reader, forced GC, FIN, cancellation bursts and shutdown.
 
 ### What memory is reserved?

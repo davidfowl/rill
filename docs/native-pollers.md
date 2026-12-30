@@ -28,13 +28,9 @@ After moving the new path into the library, the [admission run](https://github.c
 | [x64](../benchmarks/results/pollers/admission/x64/summary.md) | 3.774 | 3.011 | 20.2% |
 | [Arm64](../benchmarks/results/pollers/admission/arm64/summary.md) | 2.217 | 1.635 | 26.3% |
 
-Linux can surface pending network errors from a new connection at accept time. [AcceptLoop](../src/Rill/Server.cs) rearms the listener on would-block, interruption, aborted or reset connections and the pending network errors in the [Linux manual](https://github.com/mkerrisk/man-pages/blob/man-pages-5.13/man2/accept.2#L183-L205). The [tests](../tests/Rill.Tests/InlineTests.cs) check the flags, exercise an empty listener and test the error classification directly. They do not inject every kernel fault. Descriptor exhaustion still stops the server.
+Linux can surface pending network errors from a new connection at accept time. [AcceptLoop](../src/Rill/Server.cs) rearms the listener on would-block, interruption, aborted or reset connections and the pending network errors in the [Linux manual](https://github.com/mkerrisk/man-pages/blob/man-pages-5.13/man2/accept.2#L183-L205). The [tests](../tests/Rill.Tests/InlineTests.cs) check the flags, exercise an empty listener and test the error classification directly. The [fuzz and fault injection study](reliability.md) later injected these errors into a running server, along with EMFILE, ENOBUFS and a real 96-descriptor limit.
 
-Further work on overload handling remains.
-
-- Count failed admissions by reason and bound the rate of repeated retries.
-- For EMFILE or ENFILE, keep current sessions alive and back off acceptance. [nginx](https://github.com/nginx/nginx/blob/release-1.28.0/src/event/ngx_event_accept.c#L112-L130) disables admission and can schedule a retry. [libuv](https://github.com/libuv/libuv/blob/v1.51.0/src/unix/stream.c#L473-L497) documents why a spare descriptor alone is unreliable in a multithreaded process.
-- Test with a low descriptor limit in a child process. Verify that established sessions and timers keep progressing, the accept thread stays bounded and new connections succeed after descriptors return.
+That study closed the overload items once listed here. Descriptor or buffer exhaustion at accept no longer stops the server. The acceptor pauses 10 ms and retries, and [established sessions keep running](reliability.md#what-broke). The server also admits fewer connections than `MaxConnections` when the process descriptor limit is low, so it stays 32 descriptors below the limit. One item remains: rejected and paused admissions are counted in total, not by reason.
 
 ### What to measure on established connections
 

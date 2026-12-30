@@ -26,7 +26,7 @@ The context is a borrowed `readonly ref struct`. Both references are valid only 
 - A read callback that responds should consume the corresponding input. One pending write suspends additional read callbacks. Timers can still run. `CanWrite`, `PendingBytes` and `TryWrite` allow a timer to skip or coalesce a push under backpressure. A second `Write` while busy throws. Empty or oversized buffers throw even with `TryWrite`.
 - `PauseReads()` stops input processing and can leave bytes buffered. Arrange a timer or a write completion that calls `ResumeReads()`. With no pending output or timers a paused connection can remain idle until shutdown, even if the peer has disconnected. `ReadsPaused` reports the explicit pause flag.
 - `Yield()` ends this turn and requeues the connection. A callback that repeatedly yields without progress can keep a worker busy.
-- `Close()` flushes pending output and closes without another write callback. `Abort()` drops unsent application output. Neither can retract bytes already accepted by the OS.
+- `Close()` flushes pending output and then closes gracefully, without another write callback. The server shuts down sending so the peer sees the end of the stream at once. It then discards any further input until the peer closes its side or `LingerMs` passes. Connection timers are cancelled and no callback but `OnClose` runs during that wait. Closing at once with unread input would make the OS send a reset that can [destroy the reply](reliability.md#closing-with-input-unread). `Abort()` drops unsent application output and closes immediately. Neither can retract bytes already accepted by the OS.
 
 ### When a field is incomplete
 
@@ -93,7 +93,9 @@ See the [worker handoff diagram](architecture.md#a-timer-fires-during-a-stolen-t
 | Setting | Default | What it controls |
 |---|---|---|
 | `Workers` | Processor count capped at 8 | 1–128 worker threads, plus a separate acceptor |
-| `MaxConnections` | 8,192 | Live sessions across workers. At capacity, new sockets are closed and counted in `Rejected`. |
+| `MaxConnections` | 8,192 | Live sessions across workers. At capacity, new sockets are closed and counted in `Rejected`. On Linux and macOS the effective limit is lower when the process descriptor limit could not hold this many with 32 to spare. |
+| `LingerMs` | 1,000 | Longest wait for the peer to close after `Close()`, 0 to 60,000 ms. Zero closes at once. |
+| `KeepAliveSeconds` | 0 (off) | TCP keepalive idle time, up to 86,400 s. The OS probes every third of that and drops the connection after three unanswered probes. Without it or a protocol timer, a peer that [vanishes silently](reliability.md#connections-whose-peer-vanished) holds its slot. |
 | `MaxInputBytes` | 64 KiB | Unconsumed bytes per connection, 1 byte to 64 MiB |
 | `MaxResponseBytes` | 4 MiB | Bytes per write, any positive `int` |
 | `Quantum` | 64 KiB | Base read and write budget per turn, 1 KiB to 16 MiB. Balanced and Adaptive scale it with queue depth. Drain ignores this byte budget. |
@@ -102,7 +104,7 @@ Several independent constants happen to be 64. [Admissions per pass](../src/Rill
 
 Dispose the server from a control thread. Shutdown stops admission, joins the workers, discards pending output and timers and closes all remaining sessions. Cleanup may run on the disposing thread after workers stop. A connection admitted just before shutdown can receive cleanup before its first worker turn. Do not assume an established protocol state in cleanup.
 
-The [completion backends](completions.md) work with the generic server and the compatibility facade. Select `UseIocp` on Windows or `UseIoUring` on Linux. This branch also supports [`UseRio`](windows-rio.md) on Windows x64 with Balanced scheduling. Select one backend at a time. Timers may write while a receive remains outstanding. Cancellation starts only on final close or shutdown. A slot cannot be reused until its target completions have retired. RIO cancels by closing the socket. Once canceled, `DangerousGetSocketHandle()` throws `ObjectDisposedException` even during `OnClose`.
+The [completion backends](completions.md) work with the generic server and the compatibility facade. Select `UseIocp` on Windows or `UseIoUring` on Linux. [`UseRio`](windows-rio.md) is an experimental third choice on Windows x64 with Balanced scheduling. Select one backend at a time. Timers may write while a receive remains outstanding. Cancellation starts only on final close or shutdown. A slot cannot be reused until its target completions have retired. RIO cancels by closing the socket. Once canceled, `DangerousGetSocketHandle()` throws `ObjectDisposedException` even during `OnClose`.
 
 ## Compatibility
 

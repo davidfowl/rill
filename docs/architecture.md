@@ -65,7 +65,7 @@ The ID matches `ConnectionContext.Id` during that connection's lifetime. Two rea
 
 Capture is off by default. Enabling it retains the exception and its referenced objects until taken or the server is collected. Only exception handlers check the option. They never format or export the sample. Inspect the full exception in a trusted location because messages and stack traces can contain application data. The [worker allocation checks](../benchmarks/results/monitoring/README.md#fault-capture-on-successful-requests) cover successful requests with capture enabled in the samples.
 
-Ordinary disconnects, protocol closes and socket errors returned as status codes do not pass through these exception handlers. Record the ID and protocol phase in application state if you need to investigate them. A fatal worker or listener failure remains in `server.Failure` even after a take.
+Ordinary disconnects, protocol closes and socket errors returned as status codes do not pass through these exception handlers. Record the ID and protocol phase in application state if you need to investigate them. A fatal worker or listener failure remains in `server.Failure` even after a take. Running out of descriptors at accept, a refused interest change for one socket and a busy io_uring submission are no longer fatal. The [reliability study](reliability.md#what-broke) lists what the server now survives and how each case was tested.
 
 ## Follow one turn
 
@@ -90,6 +90,8 @@ stateDiagram-v2
 3. At the start of a [turn](../src/Rill/Transport.cs), the worker handles an initial open or claims expired timers. A pending output buffer takes priority over another read. Actual send and receive results determine progress.
 4. `TProtocol.OnRead` receives the connection context, a reference to the slot's state and the unconsumed input span. Protocol code decides what to consume and whether to write or yield. The transport retains partial frames and unwritten output.
 5. The worker publishes the next interest or requeues the connection when it reaches a budget. Only one owner is allowed to publish. After publication that worker must stop touching the slot.
+
+A protocol `Close` does not release the slot at once. The worker shuts down sending, then discards input until the peer closes or `LingerMs` passes. `Stats.Active` includes connections in that wait.
 
 An explicit pause with no timer or pending write leaves the connection parked until server shutdown. Shutdown can reclaim slots from any state after all workers stop. It may call `OnClose` for an admitted connection that never got its first turn.
 

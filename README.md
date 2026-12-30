@@ -133,20 +133,21 @@ Across three Linux hosts the server recorded **zero managed bytes allocated duri
 
 A timer can expire while another worker owns a connection. Rill records the wakeup and gives the connection another turn when the owner finishes. The [TLA+ model](model/README.md) checks this handoff, cancellation and slot reuse under bounded concurrency. The native tests exercise the implementation.
 
-After building the solution, run the test suite and the independent HTTP and WebSocket clients. The clients require Node.js 24.
+After building the solution, run the test suite and the independent HTTP and WebSocket clients. The clients require Node.js 24. The last command fuzzes the platform's default poller for 15 seconds. The [reliability study](docs/reliability.md#reproduce) lists the other backends and the fault injection runs.
 
 ```sh
 dotnet run --project tests/Rill.Tests -c Release --no-build
 RILL_API=inline-timed node tests/interop.mjs
+dotnet tests/Rill.Tests/bin/Release/net11.0/Rill.Tests.dll chaos poll,Balanced,2,Heap 15 1
 ```
 
 ## Platform status
 
 | Platform | Native I/O | Validation |
 |---|---|---|
-| Linux x64 and Arm64, glibc | epoll, eventfd, high-resolution waits when supported | Tested on both architectures |
-| macOS | kqueue and EVFILT_USER | Experimental |
-| Windows x64 | WSAPoll by default, opt-in [IOCP](docs/completions.md) and experimental [RIO](docs/windows-rio.md) | Compare both TCP endpoints, registered memory and three application workloads |
-| Linux, optional | [io_uring](docs/completions.md) | Native receive, send, timers and shutdown tested on x64. Requires kernel support and permission |
+| Linux x64 and Arm64, glibc | epoll, eventfd, high-resolution waits when supported | Tested and fuzzed on both architectures |
+| macOS | kqueue and EVFILT_USER | Experimental. Tested and fuzzed on Arm64 |
+| Windows x64 | WSAPoll by default, opt-in [IOCP](docs/completions.md) and experimental [RIO](docs/windows-rio.md) | Tested and fuzzed. Compare both TCP endpoints, registered memory and three application workloads |
+| Linux, optional | [io_uring](docs/completions.md) | Native receive, send, timers and shutdown tested and fuzzed on x64 and Arm64. Requires kernel support and permission |
 
-See [native polling behavior](docs/polling.md) and the [cross-platform study of native waits and wakeups](docs/native-pollers.md). Rill is experimental, IPv4 only and bound to loopback by default. The benchmark protocols implement a narrow subset of their wire formats. Keep them local. Rill does not provide TLS, authentication, graceful draining or preemption of application code.
+See [native polling behavior](docs/polling.md) and the [cross-platform study of native waits and wakeups](docs/native-pollers.md). The [reliability study](docs/reliability.md) fuzzes every poller with randomized clients and injected system call failures and lists the limits that remain. Rill is experimental, IPv4 only and bound to loopback by default. The benchmark protocols implement a narrow subset of their wire formats. Keep them local. Rill does not provide TLS, authentication, graceful draining at shutdown or preemption of application code. A protocol `Close` is graceful for that one connection.
