@@ -48,14 +48,43 @@ static async Task Echo(AsyncConnection c)
 - Nothing times out by default. `SetDeadline` aborts the connection unless it is refreshed. It covers idle peers, stalled writes and slow handler work.
 - After the connection closes there are no more turns. If the handler is still waiting on other work, the rest of it runs on the thread pool. An exception thrown there reaches `TaskScheduler.UnobservedTaskException`, not `Stats.Faults`.
 
-## What it adds
+## What it costs
 
-These costs follow from the code. They have not been measured.
+Measured on GitHub's 4-CPU Linux runners at revisions `7ba3791` and `9bc5ac7`, with two workers. Each cell gives the median change in server CPU per operation for the two runs. An identical callback build moved by up to 3% (one 6% outlier), so treat smaller differences as noise.
 
-- Each connection has objects for the connection, its scheduler, two reusable operations and the handler's state machine.
-- Each callback sets and restores the `SynchronizationContext`. A read or write that waits suspends and resumes the handler.
-- Reads and writes reuse their completion objects.
-- An await on outside work crosses threads. It takes a queue entry and, unless one is already pending, a wake of the worker. Reads pause meanwhile, so readiness polling also has to remove and restore the socket's interest.
+| Workload | Async against callbacks, x64 | Arm64 |
+|---|---:|---:|
+| 16-byte echo | +9%, +3% | +8%, +7% |
+| Redis, 16 commands per batch | +4%, +4% | +8%, +9% |
+| HTTP, 128 KB bodies | +3%, -3% | +3%, +1% |
+| Echo after reusable thread pool work | +9%, +14% | +17%, +23% |
+| Echo after `Task.Run` | +9%, +3% | +17%, +18% |
+
+### Part of the pattern
+
+A minimal adapter with none of the layer's safety shows what `await` itself costs. Without the kernel, one read and one write take:
+
+| | x64 | Arm64 | Heap per idle connection |
+|---|---:|---:|---:|
+| Callbacks | 3-4 ns | 4 ns | 159 B |
+| Minimal adapter | 73-102 ns | 141-148 ns | 432 B |
+| `Rill.Async` | 105-140 ns | 197-203 ns | 895 B |
+
+- Suspending and resuming a handler takes 37-47 ns on x64 and 64-70 ns on Arm64. An echo does it twice.
+- Reads and writes allocate nothing. The echo ran no collections in either model.
+- `await` on outside work allocates. The runtime creates a 64-byte delegate to post a reusable completion, or a 48-byte continuation for a `Task`. At 100,000 waits a second that was about two to four gen 0 collections a second and 0.5-1.5 ms of pause.
+- Outside work crosses threads twice in either model. The echo made two system calls per request. With thread pool work it made about eight, mostly `futex` and `epoll_ctl`.
+
+Building with .NET 11 runtime-async was slower here. The echo handler took 127-208 ns on x64 and 269-271 ns on Arm64, because every await really suspends.
+
+### Part of this layer
+
+The gap between the last two rows of the table, 32-56 ns and about 460 bytes, can be reduced without touching the core. The connection, its scheduler, lock, queue, two operations and a wrapper state machine are separate objects.
+
+### Part of the core
+
+- **`OnWake`** is the one feature the pattern needed. Existing callback protocols did not get measurably slower.
+- **Pausing reads** costs two `epoll_ctl` calls per outside wait in either model. The internal `LazyPause` prototype leaves interest armed and removes it only if input arrives during the pause. It cut CPU per request by 11-17% for callbacks and 10-17% for async handlers. It is off by default. The test clients never send while a request is waiting, so this is its best case.
 
 ## Compare the models
 
@@ -65,3 +94,5 @@ The benchmark server hosts the same HTTP, Redis and WebSocket parsers under eith
 RILL_API=async-timed node tests/interop.mjs
 RILL_API=async-timed dotnet benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll bench 1 2 3 2 all Balanced
 ```
+
+`scripts/async-cost.sh <part>` runs the comparison. The **Async handler cost** workflow runs every part and prints its records in the job logs.
