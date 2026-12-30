@@ -9,6 +9,11 @@
 #   sources  Task, the runtime's IValueTaskSource core and a hand-written source
 #   layer    Rill.Async at an older revision (LAYER) against this one
 #   handle   Rill.Async on a stack pointer (POINTER) against ConnectionHandle
+#   ws       a WebSocket echo with the layers stacked in both orders
+#   ws-work  the same with application work and with a handler that sometimes blocks
+#   ws-turn  a helper between the handler and Rill.Async, before and after it could
+#            continue in the same turn
+#   ws-detail  syscalls, context switches and idle memory of each stack
 #   tools    GC, allocation, thread, syscall and CPU detail from external tools
 # The timed parts alternate variants and run one of them twice as a noise control.
 set -euo pipefail
@@ -161,6 +166,50 @@ nospin)
   off=DOTNET_ThreadPool_UnfairSemaphoreSpinLimit=0
   bench hop "callback|$app|RILL_API=inline-timed RILL_LAZY_PAUSE=0 $off" "callback-again|$app|RILL_API=inline-timed RILL_LAZY_PAUSE=0 $off" "async|$app|RILL_API=async-timed RILL_LAZY_PAUSE=0 $off" \
     "callback-lazy|$app|RILL_API=inline-timed RILL_LAZY_PAUSE=1 $off" "async-lazy|$app|RILL_API=async-timed RILL_LAZY_PAUSE=1 $off"
+  ;;
+ws)
+  for depth in 1 8; do
+    env=RILL_PIPELINE=$depth
+    file=echo-depth$depth bench wsecho "callback|$app|RILL_API=ws-callback $env" "callback-again|$app|RILL_API=ws-callback $env" \
+      "over-async|$app|RILL_API=ws-over-async $env" "async-over|$app|RILL_API=async-over-ws $env" \
+      "over-async-pool|$app|RILL_API=ws-over-async-pool $env" "async-over-pool|$app|RILL_API=async-over-ws-pool $env" \
+      "async-over-direct|$app|RILL_API=async-over-ws-direct $env"
+  done
+  ;;
+ws-work)
+  for env in RILL_WS_SPIN=20 RILL_WS_SPIN=100 RILL_WS_STALL=256; do
+    file=${env#RILL_WS_} bench wsecho "callback|$app|RILL_API=ws-callback $env" "over-async|$app|RILL_API=ws-over-async $env" \
+      "over-async-pool|$app|RILL_API=ws-over-async-pool $env" "async-over-pool|$app|RILL_API=async-over-ws-pool $env" \
+      "async-over-direct|$app|RILL_API=async-over-ws-direct $env"
+  done
+  ;;
+ws-turn)
+  # This tree with only the async layer taken back to an earlier revision.
+  worktree turn HEAD > /dev/null
+  git -C artifacts/async-turn checkout "${TURN:-b22ebe5}" -- src/Rill.Async
+  old=$(worktree turn HEAD)
+  for spec in "wsecho 1" "wsecho 8" "ping 1" "hop 1"; do
+    read -r work depth <<< "$spec"
+    api=async; [[ $work == wsecho ]] && api=ws-over-async-helper
+    env="RILL_API=$api RILL_PIPELINE=$depth"
+    file=$work-depth$depth bench "$work" "before|$old|$env" "before-again|$old|$env" "after|$app|$env"
+  done
+  ;;
+ws-detail)
+  models="ws-callback ws-over-async async-over-ws ws-over-async-pool async-over-ws-pool async-over-ws-direct"
+  for api in $models; do
+    RILL_API=$api dotnet "$app" async-cost idle wsecho 2000 < /dev/null | sed "s/^/$api,/" >> "$out/idle.csv"
+    RILL_REPORT_PID=1 RILL_API=$api dotnet "$app" bench 1 4 1 2 wsecho Balanced > "$out/$api.row" 2> "$out/$api.log" &
+    load=$!
+    server "$out/$api.log"
+    sleep 2
+    switches() { cat /proc/"$pid"/task/*/status | awk -v api="$api" -v at="$1" '/ctxt_switches/ {n+=$2} END {print api "," at "," n}'; }
+    switches start >> "$out/switches.csv"; sleep 1; switches end >> "$out/switches.csv"
+    # Counts per message hold even though tracing slows the server.
+    "${elevate[@]}" timeout -s INT 1.5 strace -f -c -o "$out/$api.strace" -p "$pid" 2> /dev/null || true
+    wait $load
+    rm "$out/$api.log"
+  done
   ;;
 tools)
   DOTNET_ROOT=$(dirname "$(readlink -f "$(command -v dotnet)")")

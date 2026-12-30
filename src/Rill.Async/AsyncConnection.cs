@@ -217,12 +217,13 @@ public sealed class AsyncConnection
                     if (delay is { Waiting: true }) delay.Complete(true);
                     break;
                 case TurnKind.Wake:
-                    scheduler.Drain();
+                    scheduler.Drain(last: false);
                     break;
                 case TurnKind.Close:
                     Close();
                     break;
             }
+            if (scheduler.Posted) scheduler.Drain(last: true);
             Settle();
             if (error is { } fault)
             {

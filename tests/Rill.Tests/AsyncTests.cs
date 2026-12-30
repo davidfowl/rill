@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using Lab;
 using Rill;
@@ -36,6 +37,7 @@ static class AsyncTests
     {
         Framing(options);
         ForeignAwaits(options);
+        Helpers(options);
         LargeWrite(options);
         Cancellation(options);
         Handles();
@@ -146,6 +148,37 @@ static class AsyncTests
         // An unfinished frame that fills the buffer closes the session.
         using (var peer = new Peer(server.Port)) { peer.Send(new byte[4096]); Tests.Closed(peer); }
         Wait(() => server.Stats.Active == 0, "echo did not close");
+        Healthy(server);
+    }
+
+    // A helper whose ValueTask posts its continuation finishes in the turn that completed
+    // its read, so the handler still has the input and no other turn is needed.
+    static void Helpers(Options options)
+    {
+        [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+        static async ValueTask<bool> Fill(AsyncConnection c) => await c.ReadAsync();
+        int lost = 0, yields = 0;
+        using var server = new AsyncServer(async c =>
+        {
+            while (await Fill(c))
+            {
+                if (c.Input.IsEmpty) { Interlocked.Increment(ref lost); continue; }
+                byte value = c.Input[0];
+                c.Consume(1);
+                await c.WriteAsync(new[] { value });
+                // Yielding for a long time must not keep the worker.
+                while (value == (byte)'y' && Interlocked.Increment(ref yields) < 1_000_000) await Task.Yield();
+            }
+        }, options);
+        using (var spinner = new Peer(server.Port))
+        using (var peer = new Peer(server.Port))
+        {
+            spinner.Send("y"u8);
+            for (int i = 0; i < 200; i++) { peer.Send("a"u8); peer.Expect("a"u8); }
+            Check(lost == 0, $"{lost} helpers lost the input");
+        }
+        Interlocked.Add(ref yields, 1_000_000);
+        Wait(() => server.Stats.Active == 0, "helpers did not close");
         Healthy(server);
     }
 
@@ -459,28 +492,28 @@ static class AsyncTests
                 case (byte)'n': await Task.Delay(1).ConfigureAwait(false); throw new ApplicationException("off the context");
                 case (byte)'a': c.Abort(); Check(!await c.ReadAsync(), "read after abort"); return;
                 case (byte)'i': // An idle timeout that escapes the handler is not a fault.
-                {
-                    using var timeout = new CancellationTokenSource(5);
-                    await c.ReadAsync(timeout.Token);
-                    return;
-                }
+                    {
+                        using var timeout = new CancellationTokenSource(5);
+                        await c.ReadAsync(timeout.Token);
+                        return;
+                    }
                 case (byte)'c':
-                {
-                    // Finished waits leave nothing behind on their token.
-                    using var timeout = new CancellationTokenSource();
-                    await c.DelayAsync(TimeSpan.FromMilliseconds(1), timeout.Token);
-                    timeout.Cancel();
-                    await c.DelayAsync(TimeSpan.FromMilliseconds(5));
-                    await c.WriteAsync("ok"u8.ToArray());
-                    return;
-                }
+                    {
+                        // Finished waits leave nothing behind on their token.
+                        using var timeout = new CancellationTokenSource();
+                        await c.DelayAsync(TimeSpan.FromMilliseconds(1), timeout.Token);
+                        timeout.Cancel();
+                        await c.DelayAsync(TimeSpan.FromMilliseconds(5));
+                        await c.WriteAsync("ok"u8.ToArray());
+                        return;
+                    }
                 case (byte)'s':
-                {
-                    using var timeout = new CancellationTokenSource(50);
-                    try { await c.WriteAsync(body, timeout.Token); }
-                    catch (OperationCanceledException ex) when (ex.CancellationToken == timeout.Token) { Interlocked.Increment(ref stalled); throw; }
-                    return;
-                }
+                    {
+                        using var timeout = new CancellationTokenSource(50);
+                        try { await c.WriteAsync(body, timeout.Token); }
+                        catch (OperationCanceledException ex) when (ex.CancellationToken == timeout.Token) { Interlocked.Increment(ref stalled); throw; }
+                        return;
+                    }
                 case (byte)'u': // Return with a write the peer never drains.
                     _ = c.WriteAsync(body, new CancellationTokenSource(50).Token);
                     return;

@@ -76,6 +76,7 @@ static class Tests
         ProtocolTests.Run();
         InlineTests.Run();
         AsyncTests.Run();
+        WebSocketModelTests.Run();
         SharedPayloadTests.Run();
         HttpTests.Run();
         BulkTests.Run();

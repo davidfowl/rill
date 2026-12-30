@@ -11,6 +11,22 @@ static partial class Load
             new Random(id).NextBytes(echo);
             return (echo, echo);
         }
+        if (work == "wsecho")
+        {
+            // Set RILL_WS_BYTES for a larger message.
+            var data = new byte[int.TryParse(Environment.GetEnvironmentVariable("RILL_WS_BYTES"), out int size) ? size : size = 16];
+            new Random(id).NextBytes(data);
+            var frame = new Lab.FrameBuffer();
+            frame.AppendFrame(Rill.Samples.Opcode.Binary, data);
+            byte[] answer = frame.Array.AsSpan(0, frame.Length).ToArray();
+            int header = answer.Length - data.Length;
+            var request = new byte[answer.Length + 4];
+            answer.AsSpan(0, header).CopyTo(request);
+            request[1] |= 0x80;
+            new Random(~id).NextBytes(request.AsSpan(header, 4));
+            for (int i = 0; i < size; i++) request[header + 4 + i] = (byte)(data[i] ^ request[header + (i & 3)]);
+            return (request, answer);
+        }
         if (work != "redis") throw new ArgumentException(work);
         var req = new StringBuilder();
         var result = new MemoryStream();
