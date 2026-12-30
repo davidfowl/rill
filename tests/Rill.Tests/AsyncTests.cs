@@ -276,13 +276,25 @@ static class AsyncTests
                     c.SetDeadline(TimeSpan.FromMilliseconds(50));
                     _ = c.WriteAsync(body);
                     return;
+                case (byte)'r': // Return off the context while something else waits on a read.
+                    _ = c.ReadAsync().AsTask();
+                    await Task.Delay(1).ConfigureAwait(false);
+                    return;
+                case (byte)'h': // Suspend inside a helper, then return.
+                    await Helper(c);
+                    return;
             }
         }, options);
         foreach (var command in "tfn")
             using (var peer = new Peer(server.Port)) { peer.Send([(byte)command]); Tests.Closed(peer); }
         Wait(() => server.Stats.Active == 0, "faulted handlers did not close");
         Healthy(server, 3);
-        foreach (var command in "ai")
+        static async Task Helper(AsyncConnection c)
+        {
+            await c.DelayAsync(TimeSpan.FromMilliseconds(1));
+            await Task.Delay(1).ConfigureAwait(false);
+        }
+        foreach (var command in "airh")
             using (var peer = new Peer(server.Port)) { peer.Send([(byte)command]); Tests.Closed(peer); }
         using (var peer = new Peer(server.Port)) { peer.Send("c"u8); peer.Expect("ok"u8); Tests.Closed(peer); }
         foreach (var command in "su")
@@ -318,10 +330,16 @@ static class AsyncTests
             await c.WriteAsync("x"u8.ToArray());
             Check(!await pending, "expected end of stream");
         }, options);
-        // Combinators and direct callbacks can wait on an operation too.
+        // Awaiting a pending operation from another thread would race with its completion.
+        // Combinators and direct callbacks register in the turn, so they still work.
         using var combined = new AsyncServer(async c =>
         {
             var pending = c.ReadAsync();
+            await Task.Run(async () =>
+            {
+                try { await pending; }
+                catch (InvalidOperationException) { Interlocked.Increment(ref rejected); }
+            });
             var local = new AsyncLocal<int> { Value = 7 };
             int seen = 0;
             var input = pending.AsTask();
@@ -344,13 +362,14 @@ static class AsyncTests
         Wait(() => server.Stats.Active == 0, "misuse did not close");
         using (var peer = new Peer(combined.Port))
         {
+            Wait(() => Volatile.Read(ref rejected) == 4, "off-turn await was accepted");
             peer.Send("1"u8);
             peer.Expect("y"u8);
             peer.Send("2"u8);
             peer.Expect("z"u8);
         }
         Wait(() => combined.Stats.Active == 0, "combined awaits did not close");
-        Check(rejected == 3, $"rejected={rejected}");
+        Check(rejected == 4, $"rejected={rejected}");
         Healthy(server);
         Healthy(combined);
     }
@@ -376,6 +395,47 @@ static class AsyncTests
         gate.SetResult();
         Wait(() => Volatile.Read(ref finished) == 1, "handler stranded after close");
         Healthy(server);
+
+        // Late failures have no connection to fault. Only the unexpected one is reported.
+        int expected = 0, unexpected = 0, left = 0;
+        EventHandler<UnobservedTaskExceptionEventArgs> watch = (_, e) =>
+        {
+            foreach (var ex in e.Exception.InnerExceptions)
+                if (ex is ApplicationException { Message: "late" }) Interlocked.Increment(ref unexpected);
+                else if (ex is ConnectionClosedException or OperationCanceledException) Interlocked.Increment(ref expected);
+        };
+        TaskScheduler.UnobservedTaskException += watch;
+        try
+        {
+            var late = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int next = 0;
+            using (var failing = new AsyncServer(async c =>
+            {
+                int kind = Interlocked.Increment(ref next);
+                await late.Task;
+                Interlocked.Increment(ref left);
+                if (kind == 1) throw new ApplicationException("late");
+                if (kind == 2) await c.WriteAsync(new byte[1]);
+                c.Closed.ThrowIfCancellationRequested();
+            }, options))
+            {
+                for (int i = 0; i < 3; i++) new Peer(failing.Port).Dispose();
+                // Accepting and dropping a peer does not close a handler that is not reading.
+                Wait(() => Volatile.Read(ref next) == 3, "late handlers did not start");
+                failing.Dispose();
+                late.SetResult();
+                Wait(() => Volatile.Read(ref left) == 3, "late handlers stranded");
+                Healthy(failing);
+            }
+            Wait(() =>
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                return Volatile.Read(ref unexpected) == 1;
+            }, "a late failure was lost");
+            Check(expected == 0, "an expected ending was reported");
+        }
+        finally { TaskScheduler.UnobservedTaskException -= watch; }
     }
 
     static void Shutdown(Options options)

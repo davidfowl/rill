@@ -21,6 +21,21 @@ static async Task Echo(AsyncConnection c)
 }
 ```
 
+## Tradeoffs
+
+Rill chose these. Each has a cost.
+
+| Choice | What it buys | What it costs |
+|---|---|---|
+| Handlers run on the worker thread | No thread hop for socket work. No locks for connection state | Blocking code stalls every connection on that worker |
+| Reads stop while a write is stalled | Bounded memory per connection. Ordered replies. One kernel interest per socket | A peer's cancel or close is not seen until it drains. If both sides only send, both can stall |
+| Reads happen only when the handler asks | A slow handler slows its own client | A handler waiting on outside work does not see the peer leave |
+| Input is borrowed until the next await | No copy | Copy what you need to keep |
+| Output is borrowed until `WriteAsync` completes | No copy | The buffer cannot be reused earlier |
+| Completions are reused | Reads and writes allocate nothing | Await each `ValueTask` once, and only from the handler |
+
+Reading and writing can both be pending, so a handler can push data while it waits for input. Only a stalled write holds reads back.
+
 ## How callbacks map to awaits
 
 | Protocol | Async handler |
@@ -42,7 +57,7 @@ static async Task Echo(AsyncConnection c)
 - **Do not block.** The handler runs on the worker thread, so blocking stalls every connection there. Use `Task.Run` for slow synchronous work.
 - `c.Input` is valid until the next await. The compiler stops you from keeping the span across one. Consume bytes before awaiting anything else.
 - The buffer passed to `WriteAsync` is borrowed, not copied. Leave it unchanged until the await completes. Writes above `MaxResponseBytes` are sent in chunks.
-- `ConfigureAwait(false)` in the handler leaves the connection. Using the connection from there throws `InvalidOperationException`. Libraries that use it internally are fine.
+- `ConfigureAwait(false)` in the handler leaves the connection. Using the connection from there, or awaiting one of its pending operations, throws `InvalidOperationException`. Libraries that use it internally are fine.
 - One read, one write and one delay can be pending at a time. Await each `ValueTask` once.
 - A handler waiting on something other than the socket does not read, so it does not notice that the peer has left until its next read or write.
 - Nothing times out by default. `SetDeadline` aborts the connection unless it is refreshed. It covers idle peers, stalled writes and slow handler work.

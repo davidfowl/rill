@@ -7,6 +7,7 @@
 #   nospin   the same with thread pool idle spinning off, to remove its CPU
 #   pause    read interest kept across a pause, with clients that send during it
 #   sources  Task, the runtime's IValueTaskSource core and a hand-written source
+#   layer    Rill.Async at an older revision (LAYER) against this one
 #   tools    GC, allocation, thread, syscall and CPU detail from external tools
 # The timed parts alternate variants and run one of them twice as a noise control.
 set -euo pipefail
@@ -125,6 +126,18 @@ sources)
     "source|$app|RILL_API=floor-source"
   bench hop "task|$app|RILL_API=async-timed|task" "core|$app|RILL_API=async-timed|hop" "core-again|$app|RILL_API=async-timed|hop" \
     "source|$app|RILL_API=async-timed|hop-source"
+  ;;
+layer)
+  old=$(worktree layer "${LAYER:-46893dc}")
+  for name in before after; do
+    if [[ $name == before ]]; then dll=$old; else dll=$app; fi
+    dotnet "$dll" async-cost callbacks > "$out/callbacks-$name.csv"
+    RILL_API=async-timed dotnet "$dll" async-cost idle ping 2000 | sed "s/^/$name,/" >> "$out/idle.csv"
+  done
+  for work in ping redis hop; do
+    bench $work "before|$old|RILL_API=async-timed" "before-again|$old|RILL_API=async-timed" \
+      "after|$app|RILL_API=async-timed" "callback|$app|RILL_API=inline-timed"
+  done
   ;;
 nospin)
   off=DOTNET_ThreadPool_UnfairSemaphoreSpinLimit=0

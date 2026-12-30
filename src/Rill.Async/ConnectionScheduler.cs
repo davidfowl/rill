@@ -5,8 +5,12 @@ namespace Rill.Async;
 // more turns, so the rest of the handler runs on the thread pool, still one at a time.
 internal sealed class ConnectionScheduler : SynchronizationContext
 {
-    readonly Lock gate = new();
-    readonly Queue<(SendOrPostCallback Callback, object? State)> queue = new();
+    // Locks this object, which nothing outside this file locks, instead of allocating
+    // another. Usually one continuation is queued at a time. Only more need a queue.
+    SendOrPostCallback? first;
+    object? firstState;
+    Queue<(SendOrPostCallback Callback, object? State)>? more;
+    int count;
     ConnectionWaker waker;
     bool scheduled, detached;
 
@@ -15,15 +19,33 @@ internal sealed class ConnectionScheduler : SynchronizationContext
     public override void Post(SendOrPostCallback callback, object? state)
     {
         bool pool;
-        lock (gate)
+        lock (this)
         {
-            queue.Enqueue((callback, state));
+            Enqueue(callback, state);
             if (scheduled) return;
             scheduled = true;
             pool = detached;
         }
         if (pool) ThreadPool.UnsafeQueueUserWorkItem(static s => s.DrainDetached(), this, preferLocal: false);
         else waker.Wake();
+    }
+
+    // The slot holds the oldest item. It is only filled when nothing else is queued.
+    void Enqueue(SendOrPostCallback callback, object? state)
+    {
+        if (count++ == 0) (first, firstState) = (callback, state);
+        else (more ??= new()).Enqueue((callback, state));
+    }
+
+    bool TryDequeue(out (SendOrPostCallback Callback, object? State) item)
+    {
+        if (count == 0) { item = default; return false; }
+        count--;
+        if (first == null) { item = more!.Dequeue(); return true; }
+        item = (first, firstState);
+        first = null;
+        firstState = null;
+        return true;
     }
 
     public override void Send(SendOrPostCallback callback, object? state) =>
@@ -35,36 +57,36 @@ internal sealed class ConnectionScheduler : SynchronizationContext
     // Task.Yield, waits for another turn so other connections make progress.
     internal void Drain()
     {
-        int count;
-        lock (gate)
+        int batch;
+        lock (this)
         {
             if (!scheduled) return; // Wakes can be spurious.
-            count = queue.Count;
+            batch = count;
         }
         try
         {
-            while (count-- > 0)
+            while (batch-- > 0)
             {
                 (SendOrPostCallback Callback, object? State) item;
-                lock (gate) item = queue.Dequeue();
+                lock (this) TryDequeue(out item);
                 item.Callback(item.State);
             }
         }
         finally
         {
-            bool more;
-            lock (gate) more = scheduled = queue.Count != 0;
-            if (more) waker.Wake();
+            bool again;
+            lock (this) again = scheduled = count != 0;
+            if (again) waker.Wake();
         }
     }
 
     // Called at the end of the close turn. Nothing queued can run in a turn again.
     internal void Detach()
     {
-        lock (gate)
+        lock (this)
         {
             detached = true;
-            scheduled = queue.Count != 0;
+            scheduled = count != 0;
             if (!scheduled) return;
         }
         ThreadPool.UnsafeQueueUserWorkItem(static s => s.DrainDetached(), this, preferLocal: false);
@@ -79,9 +101,9 @@ internal sealed class ConnectionScheduler : SynchronizationContext
             while (true)
             {
                 (SendOrPostCallback Callback, object? State) item;
-                lock (gate)
+                lock (this)
                 {
-                    if (!queue.TryDequeue(out item)) { scheduled = false; return; }
+                    if (!TryDequeue(out item)) { scheduled = false; return; }
                 }
                 item.Callback(item.State);
             }

@@ -28,9 +28,8 @@ public sealed class AsyncConnection
     readonly Func<AsyncConnection, Task> handler;
     readonly int maxWrite;
     readonly ConnectionScheduler scheduler = new();
-    readonly Operation<bool> read = new();
-    readonly Operation<bool> write = new();
-    Operation<bool>? delay;
+    readonly Operation read, write;
+    Operation? delay;
     CancellationTokenSource? closing;
 
     unsafe void* turn;
@@ -40,7 +39,8 @@ public sealed class AsyncConnection
     int examined;
     bool progressed;
     ReadOnlyMemory<byte> unsent;
-    bool opened, aborted, finished;
+    Task? running;
+    bool opened, aborted, finished, observed;
     volatile bool closed;
     Exception? error;
 
@@ -48,6 +48,8 @@ public sealed class AsyncConnection
     {
         this.handler = handler;
         this.maxWrite = maxWrite;
+        read = new(this);
+        write = new(this);
     }
 
     /// <summary>Identifies one connection lifetime, as in ConnectionContext.Id.</summary>
@@ -166,7 +168,7 @@ public sealed class AsyncConnection
         if (closed) return default;
         ref var current = ref Turn;
         if (aborted) return default;
-        delay ??= new();
+        delay ??= new(this);
         if (delay.Waiting) throw new InvalidOperationException("A delay is already pending.");
         current.Context.ScheduleAfter(duration, DelayTimer);
         return delay.StartVoid();
@@ -217,7 +219,7 @@ public sealed class AsyncConnection
                     opened = true;
                     Id = context.Id;
                     scheduler.Attach(context.GetWaker());
-                    _ = RunHandler();
+                    Start();
                     break;
                 case TurnKind.Read:
                     if (read.Waiting && input.Length > examined) read.Complete(true);
@@ -237,6 +239,13 @@ public sealed class AsyncConnection
                     Close();
                     break;
             }
+            Settle();
+            if (error is { } fault)
+            {
+                // Rill records the fault and closes this connection.
+                error = null;
+                ExceptionDispatchInfo.Throw(fault);
+            }
             if (kind != TurnKind.Close) Publish(ref current.Context);
         }
         finally
@@ -251,13 +260,6 @@ public sealed class AsyncConnection
     // Tell the protocol what the handler is now waiting for.
     void Publish(ref ConnectionContext c)
     {
-        if (error != null)
-        {
-            // Rill records the fault and closes this connection.
-            var fault = error;
-            error = null;
-            ExceptionDispatchInfo.Throw(fault);
-        }
         if (aborted) return;
         if (finished)
         {
@@ -283,48 +285,135 @@ public sealed class AsyncConnection
             if (delay is { Waiting: true }) delay.Complete(true);
             if (read.Waiting) read.Complete(false);
         }
-        if (error is { } fault)
+    }
+
+    void Start()
+    {
+        try { running = handler(this) ?? throw new InvalidOperationException("The handler returned no task."); }
+        // A handler that is not an async method can throw before it returns a task.
+        catch (Exception ex) { error = ex; finished = true; }
+    }
+
+    // Called at the end of every turn. A handler suspended on one of this connection's
+    // own operations can only finish in a later turn, which ends here too. Only one that
+    // waits on something else, or inside a helper method, needs a continuation.
+    void Settle()
+    {
+        if (finished) return;
+        if (running!.IsCompleted) Finish();
+        else if (!observed && !read.Resumes(running) && !write.Resumes(running) && delay?.Resumes(running) != true)
         {
-            error = null;
-            ExceptionDispatchInfo.Throw(fault);
+            observed = true;
+            // Captures this connection's context, so it runs in a turn while there are any.
+            running.GetAwaiter().UnsafeOnCompleted(HandlerEnded);
         }
     }
 
-    async Task RunHandler()
+    void HandlerEnded()
     {
-        try { await handler(this); }
-        catch (ConnectionClosedException) when (closed || aborted) { }
-        catch (OperationCanceledException ex) when (closed && ex.CancellationToken == Closed) { }
-        // In a turn, Publish or Close rethrows this to Rill. If the connection is gone,
-        // the exception stays in this task and reaches UnobservedTaskException.
-        catch (Exception ex) when (turnThread == Environment.CurrentManagedThreadId) { error = ex; }
-        finished = true;
+        // In a turn, Settle does the work when the turn ends.
+        if (finished || turnThread == Environment.CurrentManagedThreadId) return;
+        // The connection is gone, so there is no turn to report a fault. Finish observed
+        // the exception. Leave an unexpected one in a task nobody watches, which raises
+        // TaskScheduler.UnobservedTaskException.
+        Finish();
+        if (error != null) _ = Task.FromException(error);
     }
 
-    // Reusable completion. Continuations run inline because Complete is only called in
-    // a turn, which is where the handler's context would send them anyway.
-    sealed class Operation<T> : IValueTaskSource<T>, IValueTaskSource
+    void Finish()
     {
-        ManualResetValueTaskSourceCore<T> core;
+        finished = true;
+        if (running!.IsCompletedSuccessfully) return;
+        try { running.GetAwaiter().GetResult(); }
+        catch (Exception ex) when (Expected(ex)) { }
+        // The end of the turn rethrows this to Rill.
+        catch (Exception ex) { error = ex; }
+    }
+
+    bool Expected(Exception ex) =>
+        ex is ConnectionClosedException ? closed || aborted :
+        ex is OperationCanceledException canceled && closed && closing is { } source && canceled.CancellationToken == source.Token;
+
+    // Reusable completion. Awaiting and completing both happen in turns, which never
+    // overlap, so this needs none of ManualResetValueTaskSourceCore's synchronization.
+    // Continuations run inline, which is where the handler's context would send them.
+    sealed class Operation(AsyncConnection owner) : IValueTaskSource<bool>, IValueTaskSource
+    {
+        Action<object?>? continuation;
+        object? state;
+        Exception? error;
+        short version;
+        bool result;
         internal bool Waiting { get; private set; }
 
         short Begin()
         {
-            core.Reset();
             Waiting = true;
-            return core.Version;
+            continuation = null;
+            error = null;
+            return ++version;
         }
-        internal ValueTask<T> Start() => new(this, Begin());
+        // An async method registers itself, and the task it returned is the same object.
+        // If a runtime ever passes something else, Settle only does more work.
+        internal bool Resumes(Task task) => Waiting && ReferenceEquals(state, task);
+
+        internal ValueTask<bool> Start() => new(this, Begin());
         internal ValueTask StartVoid() => new(this, Begin());
 
-        // Clear Waiting first. The continuation usually starts the next operation.
-        internal void Complete(T result) { Waiting = false; core.SetResult(result); }
-        internal void Fail(Exception ex) { Waiting = false; core.SetException(ex); }
+        internal void Complete(bool value)
+        {
+            result = value;
+            // Clear these first. The continuation usually starts the next operation.
+            Waiting = false;
+            var next = continuation;
+            var argument = state;
+            state = null;
+            next?.Invoke(argument);
+        }
+        internal void Fail(Exception ex) { error = ex; Complete(false); }
 
-        T IValueTaskSource<T>.GetResult(short token) => core.GetResult(token);
-        void IValueTaskSource.GetResult(short token) => core.GetResult(token);
-        public ValueTaskSourceStatus GetStatus(short token) => core.GetStatus(token);
-        public void OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags) =>
-            core.OnCompleted(continuation, state, token, flags & ~ValueTaskSourceOnCompletedFlags.UseSchedulingContext);
+        void Check(short token)
+        {
+            if (token != version) throw new InvalidOperationException("Await each ValueTask once.");
+        }
+
+        public bool GetResult(short token)
+        {
+            Check(token);
+            if (Waiting) throw new InvalidOperationException("The operation has not completed.");
+            if (error != null) ExceptionDispatchInfo.Throw(error);
+            return result;
+        }
+        void IValueTaskSource.GetResult(short token) => GetResult(token);
+
+        // Every await asks this before it registers. Refuse here, where the exception
+        // reaches the handler, if a turn could complete the operation meanwhile.
+        public ValueTaskSourceStatus GetStatus(short token)
+        {
+            Check(token);
+            if (Waiting)
+            {
+                if (owner.turnThread != Environment.CurrentManagedThreadId) ThrowOutsideTurn();
+                return ValueTaskSourceStatus.Pending;
+            }
+            return error == null ? ValueTaskSourceStatus.Succeeded : ValueTaskSourceStatus.Faulted;
+        }
+
+        public void OnCompleted(Action<object?> action, object? value, short token, ValueTaskSourceOnCompletedFlags flags)
+        {
+            Check(token);
+            if (continuation != null) throw new InvalidOperationException("Await each ValueTask once.");
+            // await flows the context itself. Only a direct OnCompleted asks for it.
+            if ((flags & ValueTaskSourceOnCompletedFlags.FlowExecutionContext) != 0) action = Flow(action);
+            if (!Waiting) { action(value); return; }
+            state = value;
+            continuation = action;
+        }
+
+        static Action<object?> Flow(Action<object?> action)
+        {
+            var context = ExecutionContext.Capture();
+            return context == null ? action : value => ExecutionContext.Run(context, new ContextCallback(action), value);
+        }
     }
 }
