@@ -1,0 +1,73 @@
+# Rill.Async
+
+**Write a TCP server as one async method per connection.** Rill.Async runs ordinary `async`/`await` handlers on [Rill](https://github.com/davidfowl/rill), an experimental TCP runtime for .NET 11. You get sequential code and automatic backpressure. Reads and writes allocate nothing.
+
+```csharp
+using Rill;
+using Rill.Async;
+
+using var server = new AsyncServer(Echo, new Options { Port = 8080 });
+Console.ReadLine();
+
+static async Task Echo(AsyncConnection c)
+{
+    var reply = new byte[4096];
+    c.SetDeadline(TimeSpan.FromSeconds(30));
+    while (await c.ReadAsync())
+    {
+        int length = c.Input.IndexOf((byte)'\n') + 1;
+        if (length == 0) continue; // Wait for the rest of the line.
+        c.Input[..length].CopyTo(reply);
+        c.Consume(length);
+        c.SetDeadline(TimeSpan.FromSeconds(30));
+        await c.WriteAsync(reply.AsMemory(0, length));
+    }
+}
+```
+
+## What you get
+
+- **Plain C#.** Loops, locals and `try`/`finally` instead of a state machine written by hand. Return from the method to close the connection.
+- **Backpressure by default.** Rill reads only while the handler has a read pending. `WriteAsync` completes when the kernel has taken every byte.
+- **No locks for connection state.** One piece of a handler runs at a time. `await` a database call or `Task.Run` and the handler still resumes on its connection.
+- **Borrowed buffers.** Input is parsed in place. The compiler stops a span from crossing an `await`.
+- **Deadlines without extra timers.** `SetDeadline` covers idle clients, stalled writes and slow work.
+
+## Why the layer below is leaner
+
+Rill itself has no tasks, continuations or handler objects. A protocol is a struct with static callbacks. Rill.Async is one such protocol and uses only the public API.
+
+| | Callbacks | Rill.Async needs |
+|---|---|---|
+| **Waiting** | Return from the callback. Nothing is suspended | A suspended method, resumed through a stored continuation |
+| **State** | A struct stored inline in the connection's slot | A state machine and connection objects on the heap |
+| **Calls** | Static methods on a struct type, which the JIT compiles for each protocol and can inline | Delegate calls to resume the handler |
+| **Outside work** | The protocol asks for a wake and gets `OnWake` | A `SynchronizationContext` that brings any `await` back to the connection |
+
+Measured on GitHub's 4-CPU Linux runners:
+
+| | Callbacks | Rill.Async |
+|---|---:|---:|
+| One read and one write without the kernel, x64 | 5 ns | 145 ns |
+| The same on Arm64 | 4 ns | 172 ns |
+| Heap per idle connection | about 160 B | about 615 B |
+| Server CPU, 16-byte echo over TCP | baseline | +2% x64, +7% Arm64 |
+| Server CPU, Redis pipeline | baseline | +2% x64, +5% Arm64 |
+| Server CPU, echo after thread pool work | baseline | +13% x64, +20% Arm64 |
+
+System calls dominate a real request, so a large gap in the first rows becomes a small one over TCP. Most of the difference is the price of `await`, which a minimal adapter also pays. Callback servers never load this package or pay for its objects. The core gained only a way to wake a connection and a cheaper read pause, which callbacks benefit from too.
+
+## Tradeoffs
+
+- **Do not block.** Handlers run on a worker thread. Blocking one stalls every connection on that worker. Use `Task.Run` for slow synchronous work.
+- **A stalled write stops reads.** A client that does not drain its replies cannot send more work, which bounds memory. Its cancel or close also goes unseen until it drains.
+- **A handler busy with outside work does not see its client leave.** The next read or write reports the close. A deadline bounds the wait.
+- **Outside work allocates.** `await` on a pending `Task` or thread pool completion costs a small allocation and two thread hops.
+- **Use the connection only from its handler.** `ConfigureAwait(false)` in the handler leaves the connection, and touching it afterward throws. Libraries that use it internally are fine.
+- **Await each operation once.** Completions are reused.
+
+## Which one should I use?
+
+Start with **Rill.Async** for request and response protocols, anything that calls a database or another service, and code a team has to maintain. Use **[callbacks](https://github.com/davidfowl/rill/blob/main/docs/protocol.md)** when every request is answered from memory, when you hold very large numbers of idle connections, or when you need precise control of each turn.
+
+Read [the rules and measurements](https://github.com/davidfowl/rill/blob/main/docs/async.md) or run the [sample](https://github.com/davidfowl/rill/blob/main/samples/Rill.Async/Program.cs).

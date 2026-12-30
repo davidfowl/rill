@@ -6,8 +6,10 @@
     <RepositoryUrl>https://github.com/davidfowl/rill</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <Version>0.5.0</Version>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
     <!-- Deliberately no InternalsVisibleTo from Rill. The public protocol API must be enough. -->
     <ProjectReference Include="../Rill/Rill.csproj" />
   </ItemGroup>
