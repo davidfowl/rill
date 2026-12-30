@@ -80,7 +80,7 @@ stateDiagram-v2
     Owned --> Paused: PauseReads with no pending output
     Reading --> Queued: readable or timer
     Writing --> Queued: writable or timer
-    Paused --> Queued: timer
+    Paused --> Queued: timer or wake
     Owned --> Closed: EOF, error, abort or final flush
     Closed --> [*]: cancel timers and release slot
 ```
@@ -92,6 +92,8 @@ stateDiagram-v2
 5. The worker publishes the next interest or requeues the connection when it reaches a budget. Only one owner is allowed to publish. After publication that worker must stop touching the slot.
 
 A protocol `Close` does not release the slot at once. The worker shuts down sending, then discards input until the peer closes or `LingerMs` passes. `Stats.Active` includes connections in that wait.
+
+On level-triggered epoll, a pause keeps the socket's read interest. If input arrives, the worker removes the interest without running a turn and adds it back when reads resume.
 
 An explicit pause with no timer or pending write leaves the connection parked until server shutdown. Shutdown can reclaim slots from any state after all workers stop. It may call `OnClose` for an admitted connection that never got its first turn.
 

@@ -84,7 +84,40 @@ The gap between the last two rows of the table, 32-56 ns and about 460 bytes, ca
 ### Part of the core
 
 - **`OnWake`** is the one feature the pattern needed. Existing callback protocols did not get measurably slower.
-- **Pausing reads** costs two `epoll_ctl` calls per outside wait in either model. The internal `LazyPause` prototype leaves interest armed and removes it only if input arrives during the pause. It cut CPU per request by 11-17% for callbacks and 10-17% for async handlers. It is off by default. The test clients never send while a request is waiting, so this is its best case.
+- **Pausing reads** used to cost two `epoll_ctl` calls per outside wait in either model. Now Rill leaves level-triggered interest in place and removes it only if input arrives during the pause. The other pollers did not change.
+
+Change in callback CPU per request from the cheaper pause, at `2e1265e`. The async handlers changed by similar amounts.
+
+| Client | x64 | Arm64 | `epoll_ctl` per request |
+|---|---:|---:|---:|
+| One request at a time, thread pool work | -13% | -15% | |
+| One request at a time, 1 ms delay | -14% | -13% | 2 to 0 |
+| Two outstanding, thread pool work | -8% | -6% | 1 to 0.13 |
+| Two outstanding, 1 ms delay | +1% | +1% | 1 to 1 |
+
+In the last row input arrives during every pause. That is the worst case, and the change is within noise. The third row varied widely between rounds on x64. The table above this section was measured with the old pause in both models.
+
+## Does `IValueTaskSource` help?
+
+It removes allocation. It does not measurably change server CPU for socket reads and writes. These are minimal echo adapters that differ only in what the handler awaits:
+
+| Awaited | x64 | Arm64 | Allocated per echo | Server CPU against `Task` |
+|---|---:|---:|---:|---:|
+| A new `Task` for each operation | 123 ns | 240 ns | 192 B | |
+| Reused `ManualResetValueTaskSourceCore` | 94 ns | 158 ns | 0 | 0%, -1% |
+| Reused source written for turns | 82 ns | 109 ns | 0 | -1%, -5% |
+
+`Rill.Async` uses the second form. The third needs no synchronization because one thread at a time awaits and completes. Putting it in `Rill.Async` saved 16 bytes per connection and up to 32 ns on Arm64, but server CPU stayed within 1%. The runtime's version is less code and safe to await from another thread, so it stayed.
+
+It matters more for outside work. This changes only what completes the wait:
+
+| Awaited | Allocated per request | CPU against `Task.Run`, x64 | Arm64 |
+|---|---:|---:|---:|
+| `Task.Run` | 109 B | | |
+| `ManualResetValueTaskSourceCore` | 52 B | -5%, -7% | -7%, -3% |
+| Source that posts one cached delegate | under 1 B | -8% | -4% |
+
+A library that completes work for these handlers can avoid the allocation the way [`PoolSource`](../benchmarks/Rill.Benchmarks/AsyncFloor.cs) does. No core or layer change is needed.
 
 ## Compare the models
 

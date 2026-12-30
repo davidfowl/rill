@@ -93,9 +93,9 @@ apps)
   done
   ;;
 foreign)
-  bench hop "callback|$app|RILL_API=inline-timed" "callback-again|$app|RILL_API=inline-timed" "async|$app|RILL_API=async-timed" \
+  bench hop "callback|$app|RILL_API=inline-timed RILL_LAZY_PAUSE=0" "callback-again|$app|RILL_API=inline-timed RILL_LAZY_PAUSE=0" "async|$app|RILL_API=async-timed RILL_LAZY_PAUSE=0" \
     "callback-lazy|$app|RILL_API=inline-timed RILL_LAZY_PAUSE=1" "async-lazy|$app|RILL_API=async-timed RILL_LAZY_PAUSE=1"
-  bench task "callback|$app|RILL_API=inline-timed" "async|$app|RILL_API=async-timed"
+  bench task "callback|$app|RILL_API=inline-timed RILL_LAZY_PAUSE=0" "async|$app|RILL_API=async-timed RILL_LAZY_PAUSE=0"
   ;;
 pause)
   # With two requests outstanding the next one is usually sent during the pause. The
@@ -120,22 +120,15 @@ pause)
   done
   ;;
 sources)
-  old=$(worktree layer "${LAYER:-9bc5ac773c45bbb278a2287be968428dad0d710f}")
   dotnet "$app" async-cost callbacks > "$out/callbacks.csv"
-  dotnet "$old" async-cost callbacks > "$out/callbacks-core.csv"
-  bench ping "layer-core|$old|RILL_API=async-timed" "layer-core-again|$old|RILL_API=async-timed" "layer-source|$app|RILL_API=async-timed" \
-    "floor-task|$app|RILL_API=floor-task" "floor-core|$app|RILL_API=floor-timed" "floor-source|$app|RILL_API=floor-source"
-  bench redis "layer-core|$old|RILL_API=async-timed" "layer-core-again|$old|RILL_API=async-timed" "layer-source|$app|RILL_API=async-timed"
+  bench ping "task|$app|RILL_API=floor-task" "core|$app|RILL_API=floor-timed" "core-again|$app|RILL_API=floor-timed" \
+    "source|$app|RILL_API=floor-source"
   bench hop "task|$app|RILL_API=async-timed|task" "core|$app|RILL_API=async-timed|hop" "core-again|$app|RILL_API=async-timed|hop" \
     "source|$app|RILL_API=async-timed|hop-source"
-  for name in core source; do
-    if [[ $name == core ]]; then dll=$old; else dll=$app; fi
-    RILL_API=async-timed dotnet "$dll" async-cost idle ping 2000 | sed "s/^/$name,/" >> "$out/idle.csv"
-  done
   ;;
 nospin)
   off=DOTNET_ThreadPool_UnfairSemaphoreSpinLimit=0
-  bench hop "callback|$app|RILL_API=inline-timed $off" "callback-again|$app|RILL_API=inline-timed $off" "async|$app|RILL_API=async-timed $off" \
+  bench hop "callback|$app|RILL_API=inline-timed RILL_LAZY_PAUSE=0 $off" "callback-again|$app|RILL_API=inline-timed RILL_LAZY_PAUSE=0 $off" "async|$app|RILL_API=async-timed RILL_LAZY_PAUSE=0 $off" \
     "callback-lazy|$app|RILL_API=inline-timed RILL_LAZY_PAUSE=1 $off" "async-lazy|$app|RILL_API=async-timed RILL_LAZY_PAUSE=1 $off"
   ;;
 tools)

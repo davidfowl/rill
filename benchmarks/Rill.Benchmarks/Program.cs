@@ -66,7 +66,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
 #endif
         PollBatch = int.Parse(Environment.GetEnvironmentVariable("RILL_POLL_BATCH") ?? "64"),
         FinishReadyBatch = Environment.GetEnvironmentVariable("RILL_FINISH_BATCH") == "1",
-        LazyPause = Environment.GetEnvironmentVariable("RILL_LAZY_PAUSE") == "1",
+        LazyPause = Environment.GetEnvironmentVariable("RILL_LAZY_PAUSE") != "0",
         BalancedPoll = Enum.Parse<EpollMode>(Environment.GetEnvironmentVariable("RILL_EPOLL") ?? "Level"),
         UseIoUring = Environment.GetEnvironmentVariable("RILL_RING") == "1",
         UseIocp = Environment.GetEnvironmentVariable("RILL_IOCP") == "1",

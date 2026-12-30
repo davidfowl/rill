@@ -21,11 +21,10 @@ static class AsyncTests
     {
         foreach (var policy in Enum.GetValues<Scheduling>())
             RunBackend(new() { Workers = 3, Policy = policy, CaptureFaults = true });
-        foreach (var policy in Enum.GetValues<Scheduling>())
-            RunBackend(new() { Workers = 3, Policy = policy, LazyPause = true, CaptureFaults = true });
-        RunBackend(new() { Workers = 2, LazyPause = true, FinishReadyBatch = true, CaptureFaults = true });
+        RunBackend(new() { Workers = 3, LazyPause = false, CaptureFaults = true });
+        RunBackend(new() { Workers = 2, FinishReadyBatch = true, CaptureFaults = true });
         if (OperatingSystem.IsLinux())
-            RunBackend(new() { Workers = 2, LazyPause = true, BalancedPoll = EpollMode.Edge, CaptureFaults = true });
+            RunBackend(new() { Workers = 2, BalancedPoll = EpollMode.Edge, CaptureFaults = true });
         RunBackend(new() { Workers = 2, ConnectionTimers = TimerIndex.HierarchicalWheel, CaptureFaults = true });
         if (OperatingSystem.IsWindows()) RunBackend(new() { Workers = 2, UseIocp = true, CaptureFaults = true });
         if (OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("RILL_TEST_RING") == "1")
@@ -319,16 +318,10 @@ static class AsyncTests
             await c.WriteAsync("x"u8.ToArray());
             Check(!await pending, "expected end of stream");
         }, options);
-        // Awaiting a pending operation from another thread would race with its completion.
-        using var elsewhere = new AsyncServer(async c =>
+        // Combinators and direct callbacks can wait on an operation too.
+        using var combined = new AsyncServer(async c =>
         {
             var pending = c.ReadAsync();
-            await Task.Run(async () =>
-            {
-                try { await pending; }
-                catch (InvalidOperationException) { Interlocked.Increment(ref rejected); }
-            });
-            // Combinators and direct callbacks register in the turn, so they still work.
             var local = new AsyncLocal<int> { Value = 7 };
             int seen = 0;
             var input = pending.AsTask();
@@ -349,18 +342,17 @@ static class AsyncTests
         }
         using (var peer = new Peer(server.Port)) { peer.Send("1"u8); peer.Expect("x"u8); }
         Wait(() => server.Stats.Active == 0, "misuse did not close");
-        using (var peer = new Peer(elsewhere.Port))
+        using (var peer = new Peer(combined.Port))
         {
-            Wait(() => Volatile.Read(ref rejected) == 4, "off-turn await was accepted");
             peer.Send("1"u8);
             peer.Expect("y"u8);
             peer.Send("2"u8);
             peer.Expect("z"u8);
         }
-        Wait(() => elsewhere.Stats.Active == 0, "off-turn await did not close");
-        Check(rejected == 4, $"rejected={rejected}");
+        Wait(() => combined.Stats.Active == 0, "combined awaits did not close");
+        Check(rejected == 3, $"rejected={rejected}");
         Healthy(server);
-        Healthy(elsewhere);
+        Healthy(combined);
     }
 
     // The connection is gone while the handler waits. The rest still runs, off the worker.
