@@ -35,6 +35,9 @@ jobs:
       - run: node tests/interop.mjs
         env:
           RILL_API: inline-timed
+      - run: node tests/interop.mjs
+        env:
+          RILL_API: async-timed
       - name: Exercise real completion backends on HTTP, Redis and WebSockets
         if: runner.os == 'Windows' || runner.os == 'Linux'
         run: |

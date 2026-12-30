@@ -10,12 +10,15 @@
                  if (tag != 0) { Notify(tag, true); continue; }
                  if (callback == null) return;
                  try { callback(); }
-@@ -258,7 +260,9 @@
+@@ -258,10 +260,12 @@
                              empty = false;
                          }
  #endif
+                         // A full pass of stale wakes leaves no runnable slot and may
+                         // already have consumed the signal for the rest of the queue.
+                         bool sleep = empty && admissions is not { IsEmpty: false };
 +                        WorkerMeter.Mark(Region.Other);
-                         int n = Poll.Wait(events, empty ? Timers.Timeout(maxWaitUs) : 0, scratch);
+                         int n = Poll.Wait(events, sleep ? Timers.Timeout(maxWaitUs) : 0, scratch);
 +                        WorkerMeter.Mark(Region.Poll);
                          Events += n;
                          turns = 0;

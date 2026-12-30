@@ -155,7 +155,7 @@ public sealed partial class Server<TProtocol, TState>
     internal static int SlotBytes => Unsafe.SizeOf<Slot>();
 }
 
-internal enum Dispatch : byte { Idle, Queued, Owned, Repeat }
+internal enum Dispatch : byte { Idle, Queued, Owned, RepeatWake, Repeat }
 
 [Flags]
 internal enum State : ushort
@@ -163,6 +163,7 @@ internal enum State : ushort
     Opened = 1, Paused = 2, Yielding = 4, Registered = 8, Armed = 16, WatchingWrite = 32, TimerReady = 64,
     // Abortive: close at once, never linger. Lingering: sends are shut down and input is being discarded.
     Abortive = 256, Lingering = 512,
+    Woken = 1024,
 #if RILL_POLL_PAIR
     RequireDrain = 128
 #endif
@@ -190,6 +191,10 @@ internal struct Connection(nint fd, int home)
     public bool WatchingWrite { readonly get => (state & State.WatchingWrite) != 0; set => Set(State.WatchingWrite, value); }
     public bool Abortive { readonly get => (state & State.Abortive) != 0; set => Set(State.Abortive, value); }
     public bool Lingering { readonly get => (state & State.Lingering) != 0; set => Set(State.Lingering, value); }
+    public bool Woken { readonly get => (state & State.Woken) != 0; set => Set(State.Woken, value); }
+    public readonly bool Notified => (state & (State.TimerReady | State.Woken)) != 0;
+    // One test covers the first turn, expired timers and requested wakes.
+    public readonly bool NeedsStart => (state & (State.Opened | State.TimerReady | State.Woken)) != State.Opened;
 #if RILL_POLL_PAIR
     public bool RequireDrain { readonly get => (state & State.RequireDrain) != 0; set => Set(State.RequireDrain, value); }
 #endif

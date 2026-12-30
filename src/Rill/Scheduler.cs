@@ -58,14 +58,16 @@ public sealed partial class Server<TProtocol, TState>
         internal readonly Thread Thread;
         internal long Events, Repeats;
         internal long Turns, Polls, Arms, Steals, Blocks, ReadBytes, WrittenBytes;
-        readonly bool canSteal, adaptive;
+        readonly bool canSteal, adaptive, lazyPause;
         readonly object gate = new();
         // The linked part of the FIFO. count also includes ready events
         // kept at its front in the owner's poll buffer.
         int first, last;
         byte[]? spare;
         internal readonly Timers Timers;
-        readonly ConcurrentQueue<int>? admissions;
+        // New slots carry a plain index. A requested wake carries the full tag,
+        // whose generation is never zero.
+        readonly ConcurrentQueue<long>? admissions;
         int count;
 
         internal WorkerStatistics Sample() => new(Volatile.Read(ref count), Completion?.Outstanding, Timers.Next,
@@ -93,7 +95,11 @@ public sealed partial class Server<TProtocol, TState>
             canSteal = config.Policy == Scheduling.Steal;
             adaptive = canSteal || config.Policy == Scheduling.Adaptive;
             Thread = new Thread(Loop) { IsBackground = true, Name = $"Rill {index}" };
-            Timers = new Timers(Poll, Thread, config.ConnectionTimers, ownerOnly: !canSteal);
+            // Level-triggered interest repeats until the input is read, so an event
+            // ignored during a pause is reported again. An edge would be lost, and
+            // one-shot interest is already spent when the pause begins.
+            lazyPause = config.LazyPause && Poll.Persistent && !Poll.Edge;
+            Timers = new Timers(Poll, Thread, config.ConnectionTimers, ownerOnly: !canSteal) { Wakes = admissions };
         }
 
         // Open on a worker even if the client is waiting for a greeting.
@@ -127,7 +133,15 @@ public sealed partial class Server<TProtocol, TState>
         }
 #endif
 
-        void NotifyOwned(long tag, bool timer)
+        void NotifyWake(long tag)
+        {
+            if (canSteal) { lock (gate) NotifyOwned(tag, true, true); }
+            else NotifyOwned(tag, true, true);
+        }
+
+        // A requested wake follows the timer path. Both must revoke one-shot
+        // interest before the slot becomes runnable.
+        void NotifyOwned(long tag, bool timer, bool wake = false)
         {
 #if RILL_POLL_PAIR
             var slot = ResolveTrial(ref tag, out bool terminal);
@@ -143,12 +157,16 @@ public sealed partial class Server<TProtocol, TState>
             int id = (int)tag;
             // A stolen turn may still be executing. Only the dispatch byte is
             // shared with that owner, and both sides update it under the home gate.
-            if (c.Dispatch is Dispatch.Owned or Dispatch.Repeat)
+            // Keep a plain wake distinct. TimerReady also ends a graceful close.
+            if (c.Dispatch >= Dispatch.Owned)
             {
-                c.Dispatch = Dispatch.Repeat;
+                if (!wake) c.Dispatch = Dispatch.Repeat;
+                else if (c.Dispatch == Dispatch.Owned) c.Dispatch = Dispatch.RepeatWake;
                 return;
             }
-            if (timer) c.TimerReady = true;
+            if (!timer && lazyPause && IgnoreWhilePaused(ref c)) return;
+            if (wake) c.Woken = true;
+            else if (timer) c.TimerReady = true;
             if (!Poll.Persistent && c.Armed)
             {
                 // An I/O event consumes one-shot interest. A timer must revoke it
@@ -157,6 +175,15 @@ public sealed partial class Server<TProtocol, TState>
                 else c.Armed = false;
             }
             if (!Append(id, ref c) && !timer) Repeats++;
+        }
+
+        // There is nothing to do for this event until reads resume, which arms
+        // interest again and reports data that is still waiting.
+        bool IgnoreWhilePaused(ref Connection c)
+        {
+            if (!c.Paused || c.Closing || !c.Armed || c.WatchingWrite || c.Dispatch != Dispatch.Idle || !c.Pending.IsEmpty) return false;
+            Disarm(ref c);
+            return true;
         }
 
         void Disarm(ref Connection c)
@@ -188,13 +215,18 @@ public sealed partial class Server<TProtocol, TState>
 
         void PublishOwned(int id, ref Connection c, Outcome result)
         {
-            if (c.Dispatch == Dispatch.Repeat && Protocols) c.TimerReady = true;
-            if (c.TimerReady && !c.Closing) result = Outcome.Runnable;
+            if (c.Dispatch >= Dispatch.RepeatWake && Protocols)
+            {
+                // A wake may have merged into a repeated timer or I/O event.
+                c.Woken = true;
+                if (c.Dispatch == Dispatch.Repeat) c.TimerReady = true;
+            }
+            if (c.Notified && !c.Closing) result = Outcome.Runnable;
             c.Dispatch = Dispatch.Idle;
             if (result == Outcome.Runnable) { Append(id, ref c); return; }
             if (result == Outcome.Paused)
             {
-                if (c.Armed) Disarm(ref c);
+                if (c.Armed && (c.WatchingWrite || !lazyPause)) Disarm(ref c);
                 return;
             }
             bool write = result == Outcome.Write;
@@ -253,6 +285,7 @@ public sealed partial class Server<TProtocol, TState>
                 if (terminal) c.RequireDrain = true;
 #endif
                 if (c.Dispatch == Dispatch.Queued) { Repeats++; continue; }
+                if (lazyPause && IgnoreWhilePaused(ref c)) continue;
                 c.Dispatch = Dispatch.Queued;
                 tags[n++] = (int)tag;
             }
@@ -341,7 +374,11 @@ public sealed partial class Server<TProtocol, TState>
 #endif
                     if ((Protocols || Completion != null) && !admissions!.IsEmpty)
                     {
-                        for (int i = 0; i < AdmissionsPerPass && admissions.TryDequeue(out int opened); i++) Push(opened);
+                        for (int i = 0; i < AdmissionsPerPass && admissions.TryDequeue(out long tag); i++)
+                        {
+                            if (tag >> 32 == 0) Push((int)tag);
+                            else NotifyWake(tag);
+                        }
                     }
                     long deadline = Timers.Next;
                     if (deadline != long.MaxValue && deadline <= Stopwatch.GetTimestamp()) RunTimers();
@@ -358,7 +395,10 @@ public sealed partial class Server<TProtocol, TState>
                             empty = false;
                         }
 #endif
-                        int n = Poll.Wait(events, empty ? Timers.Timeout(maxWaitUs) : 0, scratch);
+                        // A full pass of stale wakes leaves no runnable slot and may
+                        // already have consumed the signal for the rest of the queue.
+                        bool sleep = empty && admissions is not { IsEmpty: false };
+                        int n = Poll.Wait(events, sleep ? Timers.Timeout(maxWaitUs) : 0, scratch);
                         Events += n;
                         turns = 0;
                         // Level-triggered readiness persists until the socket is

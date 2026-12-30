@@ -1,8 +1,10 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Rill/Rill.csproj" />
+    <Project Path="src/Rill.Async/Rill.Async.csproj" />
   </Folder>
   <Folder Name="/samples/">
+    <Project Path="samples/Rill.Async/Rill.Async.Sample.csproj" />
     <Project Path="samples/Rill.Bulk/Rill.Bulk.csproj" />
     <Project Path="samples/Rill.Http/Rill.Http.csproj" />
     <Project Path="samples/Rill.Redis/Rill.Redis.csproj" />

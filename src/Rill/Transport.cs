@@ -36,6 +36,16 @@ public sealed partial class Server<TProtocol, TState>
                 if (c.Pending.IsEmpty && !c.Closing && !c.Yielding)
                     return c.Paused ? Outcome.Paused : Outcome.Read;
             }
+            if (c.Woken)
+            {
+                // Clear first. A wake requested by this callback needs another turn.
+                c.Woken = false;
+                if (!c.Closing)
+                {
+                    var context = new ConnectionContext(ref c, id, home.Timers, config.MaxResponseBytes);
+                    TProtocol.OnWake(ref context, ref state);
+                }
+            }
             // The ready bit keeps a timer refresh on the normal read path from
             // needing a second timer lock. Limit callbacks before trying I/O.
             for (int i = 0; i < TimerCallbacksBeforeIo && c.TimerReady && !c.Closing && !c.Yielding; i++)
@@ -89,7 +99,7 @@ public sealed partial class Server<TProtocol, TState>
             if (Protocols)
             {
                 c.Yielding = false;
-                if (!c.Opened || c.TimerReady)
+                if (c.NeedsStart)
                 {
                     var startResult = StartTurn(ref c, ref state, id, home);
                     if (startResult != Outcome.Runnable) return startResult;

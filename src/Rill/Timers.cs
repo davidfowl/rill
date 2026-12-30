@@ -49,6 +49,23 @@ internal sealed partial class Timers
     long earliest = long.MaxValue;
     bool stopped;
 
+    // The worker's inbox, shared with admission. Timers already reaches every
+    // context, so a waker adds no field to that struct.
+    internal System.Collections.Concurrent.ConcurrentQueue<long>? Wakes { get; init; }
+
+    internal void Wake(long tag)
+    {
+        // The worker checks its inbox before it can sleep.
+        if (Thread.CurrentThread == worker) { Wakes?.Enqueue(tag); return; }
+        lock (gate)
+        {
+            // Serializes with Stop so the wake descriptor cannot be disposed here.
+            if (stopped) return;
+            Wakes?.Enqueue(tag);
+            poll?.Wake();
+        }
+    }
+
     readonly Poller? poll;
     readonly Thread? worker;
 

@@ -52,6 +52,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
         "http" => () => new ObjectSession(),
         "redis" => () => new CacheSession(),
         "ws" => () => new Realtime(),
+        "ping" or "hop" or "hop-source" or "task" or "delay" => () => throw new ArgumentException("Set RILL_API to inline, floor or async"),
         _ => throw new ArgumentException("Unknown protocol")
     };
     using var proc = Process.GetCurrentProcess();
@@ -65,6 +66,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
 #endif
         PollBatch = int.Parse(Environment.GetEnvironmentVariable("RILL_POLL_BATCH") ?? "64"),
         FinishReadyBatch = Environment.GetEnvironmentVariable("RILL_FINISH_BATCH") == "1",
+        LazyPause = Environment.GetEnvironmentVariable("RILL_LAZY_PAUSE") != "0",
         BalancedPoll = Enum.Parse<EpollMode>(Environment.GetEnvironmentVariable("RILL_EPOLL") ?? "Level"),
         UseIoUring = Environment.GetEnvironmentVariable("RILL_RING") == "1",
         UseIocp = Environment.GetEnvironmentVariable("RILL_IOCP") == "1",
@@ -93,8 +95,15 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
             "http" => new Server<HttpProtocol, HttpState>(options),
             "redis" => new Server<CacheProtocol, CacheState>(options),
             "ws" => new Server<WebSocketProtocol, RealtimeState>(options),
+            "ping" => new Server<PingProtocol, PingState>(options),
+            "delay" => new Server<DelayProtocol, PingState>(options),
+            "hop" or "hop-source" or "task" => new Server<HopProtocol, HopState>(options, () => new HopState(work == "task")),
             _ => throw new ArgumentException("Unknown protocol")
         },
+        "floor" or "floor-timed" when work == "ping" => new Server<FloorProtocol<CoreSignal>, FloorState<CoreSignal>>(options),
+        "floor-task" when work == "ping" => new Server<FloorProtocol<TaskSignal>, FloorState<TaskSignal>>(options),
+        "floor-source" when work == "ping" => new Server<FloorProtocol<TurnSignal>, FloorState<TurnSignal>>(options),
+        "async" or "async-timed" => AsyncHandlers.Start(work, options),
         "direct" when work == "redis" => new Server<DirectCacheProtocol, CacheState>(options),
         "shared" when work == "http" => new Server<SharedHttpProtocol, SharedHttpState>(options,
             () => new SharedHttpState(shared!)),
@@ -162,6 +171,7 @@ if (args is ["quantum"])
     }
     return;
 }
+if (args is ["async-cost", ..]) { AsyncCostLab.Run(args[1..]); return; }
 if (args is ["close-stress", var stressSeconds]) { CloseStress.Run(int.Parse(stressSeconds)); return; }
 if (args is ["heartbeats"]) { BoundTimersLab.Run(); return; }
 if (args is ["memory"]) { IdleMemory.Run(); return; }
@@ -231,6 +241,8 @@ sealed class Remote : IDisposable, IEndpoint
         }
         child = Process.Start(info)!;
         Port = int.Parse(child.StandardOutput.ReadLine() ?? throw new IOException("Server startup failed"));
+        // Lets a script attach dotnet-counters, strace or perf to the server alone.
+        if (Environment.GetEnvironmentVariable("RILL_REPORT_PID") == "1") Console.Error.WriteLine($"SERVER {child.Id}");
     }
     public Snapshot Sample(bool collect = false)
     {
@@ -316,6 +328,9 @@ static partial class Load
     {
         if (bulkClients is < 1 or > 128) throw new ArgumentOutOfRangeException(nameof(bulkClients));
         bool bulk = work == "http";
+        // Requests each client keeps outstanding. Above one, the next request can
+        // arrive while the server is still waiting on work for the last.
+        int depth = int.Parse(Environment.GetEnvironmentVariable("RILL_PIPELINE") ?? "1");
         int clients = bulk ? bulkClients : 24;
         int total = clients + (probeDue == null ? 0 : 4);
         var peers = new List<Peer>();
@@ -352,6 +367,7 @@ static partial class Load
                             peers[id].Read(buffer);
                             if (!answer.Span.SequenceEqual(buffer)) throw new IOException("Incorrect body");
                         }
+                        if (!probe) for (int i = 1; i < depth; i++) peers[id].Send(req);
                         do { Roundtrip(); if (probe) Thread.Sleep(4); } while (GetTimestamp() < warm);
                         ready.Signal(); signaled = true;
                         go.Wait();
@@ -404,8 +420,8 @@ static partial class Load
             if (failure != null) throw failure;
             var merged = new Histogram();
             foreach (var h in hist) merged.Merge(h);
-            int batch = bulk ? 1 : Cache.Batch;
-            return new(before, after, merged, elapsed, clients, batch, bulk ? Objects.Size : Cache.ValueSize,
+            int batch = work == "redis" ? Cache.Batch : 1;
+            return new(before, after, merged, elapsed, clients, batch, bulk ? Objects.Size : work == "redis" ? Cache.ValueSize : PingProtocol.Bytes,
                 batch * hist.Min(h => h.Count), batch * hist.Max(h => h.Count));
         }
         finally

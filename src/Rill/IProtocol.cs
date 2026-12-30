@@ -10,7 +10,20 @@ public interface IProtocol<TState> where TState : struct
     static abstract void OnRead(ref ConnectionContext connection, ref TState state, ReadOnlySpan<byte> input);
     static virtual void OnWritable(ref ConnectionContext connection, ref TState state) { }
     static virtual void OnTimer(ref ConnectionContext connection, ref TState state, int timerId) { }
+    /// <summary>Runs after ConnectionWaker.Wake. Several requests can share one
+    /// callback, and a callback can run without a new request.</summary>
+    static virtual void OnWake(ref ConnectionContext connection, ref TState state) { }
     static virtual void OnClose(ref ConnectionContext connection, ref TState state) { }
+}
+
+/// <summary>Requests an OnWake callback for one connection lifetime. Copy it out
+/// of a callback and use it from any thread. A wake after close does nothing.</summary>
+public readonly struct ConnectionWaker
+{
+    readonly Timers? home;
+    readonly long id;
+    internal ConnectionWaker(Timers home, long id) { this.home = home; this.id = id; }
+    public void Wake() => home?.Wake(id);
 }
 
 /// <summary>Borrowed for the duration of a protocol callback. Copies refer to the same slot.</summary>
@@ -93,6 +106,8 @@ public readonly ref struct ConnectionContext
 
     public void PauseReads() => slot.Paused = true;
     public void ResumeReads() => slot.Paused = false;
+    /// <summary>Get a handle that can outlive this callback and request OnWake.</summary>
+    public ConnectionWaker GetWaker() => new(timers, Id);
     public void Yield() => slot.Yielding = true;
 
     /// <summary>Flush any pending write, then close gracefully. The peer sees

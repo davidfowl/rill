@@ -123,4 +123,4 @@ dotnet build Rill.slnx -c Release
 node tests/interop.mjs --samples
 ```
 
-The [line echo sample](Rill.Echo/Program.cs) is the smallest introduction to callbacks, timer cancellation on close and reuse of an output buffer.
+The [line echo sample](Rill.Echo/Program.cs) is the smallest introduction to callbacks, timer cancellation on close and reuse of an output buffer. The [async version](Rill.Async/Program.cs) writes the same server as one loop with [Rill.Async](../docs/async.md).

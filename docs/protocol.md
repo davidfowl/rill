@@ -12,6 +12,7 @@ To supply server-specific data, pass `createState: () => new MyState(sharedData)
 | `OnRead(ref ConnectionContext c, ref TState state, ReadOnlySpan<byte> input)` | Unconsumed input is available and previous output is complete | Parse one or more frames, consume bytes, write or pause |
 | `OnWritable(ref ConnectionContext c, ref TState state)` | A complete application write drained into the kernel and the connection is still open | Reuse the previous buffer or submit the next chunk |
 | `OnTimer(ref ConnectionContext c, ref TState state, int timerId)` | The deadline is due and the connection has a turn | Expire a session, resume reads, or send when writable |
+| `OnWake(ref ConnectionContext c, ref TState state)` | Another thread called `Wake()` on this connection's waker | Pick up a result produced elsewhere |
 | `OnClose(ref ConnectionContext c, ref TState state)` | Terminal cleanup, after timer cancellation | Release application-owned state |
 
 Only `OnRead` is required. The other callbacks have empty default implementations. Calls on one connection are serialized. Calls on different connections can run in parallel. Stealing permits the executing thread to change between turns. Application code must never block waiting for another callback on the same connection. A thrown callback increments `Stats.Faults` and closes just that connection. Enable [fault capture](architecture.md#investigate-a-fault) to inspect an isolated exception and its connection ID. Check `Server.Failure` for fatal errors affecting a worker or listener.
@@ -27,6 +28,10 @@ The context is a borrowed `readonly ref struct`. Both references are valid only 
 - `PauseReads()` stops input processing and can leave bytes buffered. Arrange a timer or a write completion that calls `ResumeReads()`. With no pending output or timers a paused connection can remain idle until shutdown, even if the peer has disconnected. `ReadsPaused` reports the explicit pause flag.
 - `Yield()` ends this turn and requeues the connection. A callback that repeatedly yields without progress can keep a worker busy.
 - `Close()` flushes pending output and then closes gracefully, without another write callback. The server shuts down sending so the peer sees the end of the stream at once. It then discards any further input until the peer closes its side or `LingerMs` passes. Connection timers are cancelled and no callback but `OnClose` runs during that wait. Closing at once with unread input would make the OS send a reset that can [destroy the reply](reliability.md#closing-with-input-unread). `Abort()` drops unsent application output and closes immediately. Neither can retract bytes already accepted by the OS.
+
+### Results from another thread
+
+A context cannot leave its callback. `c.GetWaker()` returns a small handle that can. Store it, finish work on any thread, publish the result somewhere thread-safe and call `waker.Wake()`. The connection then gets an `OnWake` turn on its worker. Several wakes can share one callback, and a callback can run with nothing new to do, so check the published state each time. Waking a closed connection does nothing, even if its slot has been reused. [Rill.Async](async.md) uses this to resume an `await`.
 
 ### When a field is incomplete
 

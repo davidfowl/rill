@@ -28,6 +28,9 @@ public sealed record Options
     const int MaxIdleProbes = 64; // Diagnostic busy-poll budget only.
     internal int IdleProbes { get; init; }
 #endif
+    // Keep level-triggered epoll interest across PauseReads and remove it only if
+    // input arrives during the pause. A pause without input then needs no syscalls.
+    internal bool LazyPause { get; init; } = true;
     internal bool PreciseTimers { get; init; } = true;
 
     /// <summary>TCP port in the unsigned 16-bit range. Zero lets the OS select a port.</summary>
