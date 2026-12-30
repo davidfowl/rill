@@ -86,6 +86,10 @@ The runtime owns the input span. Keep outgoing memory unchanged through `OnWrita
 
 The [protocol contract](docs/protocol.md) covers pause, resume, yield, close, abort, timer replacement and [borrowing the native handle](docs/protocol.md#native-socket-access).
 
+### Prefer async and await?
+
+[Rill.Async](docs/async.md) runs one `async` method per connection on top of the same protocol callbacks. Its [sample](samples/Rill.Async/Program.cs) is the line echo server as a single loop.
+
 ## Benchmarks
 
 The [.NET 11 comparison](docs/net11.md) runs six TCP servers against the same verified Linux loopback clients. It covers ordinary 1 MiB HTTP writes, Redis pipelines of 16 GETs and 4,096 stateful WebSockets. Every server uses the [same application code](benchmarks/peers/matched/wire.c) with its own networking and scheduling. Rill uses speed-optimized Native AOT, Server GC and a hierarchical timing wheel. Each result is the median of three runs on one machine.

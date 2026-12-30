@@ -1,0 +1,374 @@
+using System.Text;
+using Lab;
+using Rill;
+using Rill.Async;
+
+static class AsyncTests
+{
+    static void Check(bool value, string reason)
+    {
+        if (!value) throw new Exception("Async: " + reason);
+    }
+
+    static void Wait(Func<bool> done, string reason)
+    {
+        if (!SpinWait.SpinUntil(done, 5000)) throw new TimeoutException("Async: " + reason);
+    }
+
+    static bool OnWorker => Thread.CurrentThread.Name?.StartsWith("Rill ", StringComparison.Ordinal) == true;
+
+    internal static void Run()
+    {
+        foreach (var policy in Enum.GetValues<Scheduling>())
+            RunBackend(new() { Workers = 3, Policy = policy, CaptureFaults = true });
+        RunBackend(new() { Workers = 2, ConnectionTimers = TimerIndex.HierarchicalWheel, CaptureFaults = true });
+        if (OperatingSystem.IsWindows()) RunBackend(new() { Workers = 2, UseIocp = true, CaptureFaults = true });
+        if (OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("RILL_TEST_RING") == "1")
+            RunBackend(new() { Workers = 2, UseIoUring = true, CaptureFaults = true });
+        Console.WriteLine("Async handlers: framing, pipelining, foreign awaits, backpressure, faults, close and shutdown passed");
+    }
+
+    static void RunBackend(Options options)
+    {
+        Framing(options);
+        ForeignAwaits(options);
+        LargeWrite(options);
+        Overlap(options);
+        Endings(options);
+        Misuse(options);
+        AfterClose(options);
+        Shutdown(options);
+        WakeStorm(options);
+    }
+
+    static void Healthy(AsyncServer server, int faults = 0) => Check(server.Failure == null && server.Stats.Faults == faults,
+        $"faults={server.Stats.Faults} expected={faults} failure={server.Failure} captured={server.TakeFault()?.Exception}");
+
+    static async Task Echo(AsyncConnection c)
+    {
+        while (await c.ReadAsync())
+        {
+            int length = c.Input.IndexOf((byte)'\n') + 1;
+            if (length == 0) continue;
+            var line = c.Input[..length].ToArray();
+            c.Consume(length);
+            _ = c.Input.Length; // Peeking at the next frame must not hide it.
+            await c.WriteAsync(line);
+        }
+    }
+
+    static void Framing(Options options)
+    {
+        using var server = new AsyncServer(Echo, options with { MaxInputBytes = 4096 });
+        using (var peer = new Peer(server.Port))
+        {
+            peer.Send("spl"u8);
+            Wait(() => server.Stats.ReadBytes == 3, "partial read");
+            peer.Send("it\none\ntwo\nthr"u8);
+            peer.Expect("split\none\ntwo\n"u8);
+            peer.Send("ee\n"u8);
+            peer.Expect("three\n"u8);
+            var line = Encoding.ASCII.GetBytes(new string('x', 4095) + "\n");
+            peer.Send(line);
+            peer.Expect(line);
+        }
+        // An unfinished frame that fills the buffer closes the session.
+        using (var peer = new Peer(server.Port)) { peer.Send(new byte[4096]); Tests.Closed(peer); }
+        Wait(() => server.Stats.Active == 0, "echo did not close");
+        Healthy(server);
+    }
+
+    static void ForeignAwaits(Options options)
+    {
+        int stray = 0, overlaps = 0;
+        using var server = new AsyncServer(async c =>
+        {
+            int busy = 0;
+            void Here()
+            {
+                if (!OnWorker || SynchronizationContext.Current == null) Interlocked.Increment(ref stray);
+                if (Interlocked.Exchange(ref busy, 1) != 0) Interlocked.Increment(ref overlaps);
+                Thread.SpinWait(50);
+                Volatile.Write(ref busy, 0);
+            }
+            while (await c.ReadAsync())
+            {
+                Here();
+                byte value = c.Input[0];
+                c.Consume(1);
+                await Task.Run(() => Thread.SpinWait(100));
+                Here();
+                await Task.WhenAll(One(), One(), One());
+                Here();
+                await c.DelayAsync(TimeSpan.FromMilliseconds(1));
+                Here();
+                await c.WriteAsync(new[] { value });
+                Here();
+            }
+            async Task One()
+            {
+                await Task.Yield();
+                Here();
+                await Task.Delay(1);
+                Here();
+            }
+        }, options);
+        var peers = Enumerable.Range(0, 32).Select(_ => new Peer(server.Port)).ToArray();
+        for (int round = 0; round < 10; round++)
+        {
+            // More input arrives while each handler waits on something else.
+            foreach (var peer in peers) peer.Send("abc"u8);
+            foreach (var peer in peers) peer.Expect("abc"u8);
+        }
+        foreach (var peer in peers) peer.Dispose();
+        Wait(() => server.Stats.Active == 0, "foreign awaits did not close");
+        Healthy(server);
+        Check(stray == 0 && overlaps == 0, $"continuations left the connection. stray={stray} overlaps={overlaps}");
+    }
+
+    static void LargeWrite(Options options)
+    {
+        var body = new byte[8 * 1024 * 1024 + 7];
+        new Random(7).NextBytes(body);
+        int done = 0;
+        using var server = new AsyncServer(async c =>
+        {
+            await c.WriteAsync(body); // Larger than MaxResponseBytes, so it goes out in chunks.
+            Volatile.Write(ref done, 1);
+        }, options with { MaxResponseBytes = 1024 * 1024 });
+        using var peer = new Peer(server.Port);
+        Wait(() => server.Stats.WrittenBytes > 0, "large write did not start");
+        Thread.Sleep(20);
+        Check(Volatile.Read(ref done) == 0, "write completed before the peer read");
+        peer.Expect(body);
+        Tests.Closed(peer);
+        Healthy(server);
+    }
+
+    // One flow reads while another writes. The writer runs inside the read turn
+    // without consuming the partial frame.
+    static void Overlap(Options options)
+    {
+        using var server = new AsyncServer(async c =>
+        {
+            var partial = new TaskCompletionSource();
+            var writer = Writer();
+            while (await c.ReadAsync())
+            {
+                int length = c.Input.IndexOf((byte)'\n') + 1;
+                if (length == 0) { partial.TrySetResult(); continue; }
+                c.Consume(length);
+                break;
+            }
+            await writer;
+            await c.WriteAsync("done"u8.ToArray());
+            async Task Writer()
+            {
+                await partial.Task;
+                await c.WriteAsync("part"u8.ToArray());
+            }
+        }, options);
+        using var peer = new Peer(server.Port);
+        peer.Send("abc"u8);
+        peer.Expect("part"u8);
+        peer.Send("\n"u8);
+        peer.Expect("done"u8);
+        Tests.Closed(peer);
+        Healthy(server);
+    }
+
+    static void Endings(Options options)
+    {
+        int stalled = 0;
+        var body = new byte[32 * 1024 * 1024];
+        using var server = new AsyncServer(async c =>
+        {
+            if (!await c.ReadAsync()) return;
+            byte command = c.Input[0];
+            c.Consume(1);
+            switch (command)
+            {
+                case (byte)'t': throw new ApplicationException("in a turn");
+                case (byte)'f': await Task.Delay(1); throw new ApplicationException("after a foreign await");
+                case (byte)'n': await Task.Delay(1).ConfigureAwait(false); throw new ApplicationException("off the context");
+                case (byte)'a': c.Abort(); Check(!await c.ReadAsync(), "read after abort"); return;
+                case (byte)'i': c.SetDeadline(TimeSpan.FromMilliseconds(5)); Check(!await c.ReadAsync(), "deadline"); return;
+                case (byte)'c':
+                    c.SetDeadline(TimeSpan.FromMilliseconds(5));
+                    c.ClearDeadline();
+                    await c.DelayAsync(TimeSpan.FromMilliseconds(20));
+                    await c.WriteAsync("ok"u8.ToArray());
+                    return;
+                case (byte)'s':
+                    c.SetDeadline(TimeSpan.FromMilliseconds(50));
+                    try { await c.WriteAsync(body); }
+                    catch (ConnectionClosedException) { Interlocked.Increment(ref stalled); throw; }
+                    return;
+                case (byte)'u': // Return with a write the peer never drains.
+                    c.SetDeadline(TimeSpan.FromMilliseconds(50));
+                    _ = c.WriteAsync(body);
+                    return;
+            }
+        }, options);
+        foreach (var command in "tfn")
+            using (var peer = new Peer(server.Port)) { peer.Send([(byte)command]); Tests.Closed(peer); }
+        Wait(() => server.Stats.Active == 0, "faulted handlers did not close");
+        Healthy(server, 3);
+        foreach (var command in "ai")
+            using (var peer = new Peer(server.Port)) { peer.Send([(byte)command]); Tests.Closed(peer); }
+        using (var peer = new Peer(server.Port)) { peer.Send("c"u8); peer.Expect("ok"u8); Tests.Closed(peer); }
+        foreach (var command in "su")
+            using (var peer = new Peer(server.Port))
+            {
+                // The slot stays occupied until the deadline, so admission is visible.
+                long written = server.Stats.WrittenBytes;
+                peer.Send([(byte)command]);
+                Wait(() => server.Stats.WrittenBytes > written, "stalled write did not start");
+                Wait(() => server.Stats.Active == 0, "deadline did not cover a stalled write");
+            }
+        Check(stalled == 1, "stalled write result");
+        Healthy(server, 3);
+    }
+
+    static void Misuse(Options options)
+    {
+        int rejected = 0;
+        using var server = new AsyncServer(async c =>
+        {
+            if (!await c.ReadAsync()) return;
+            c.Consume(1);
+            var pending = c.ReadAsync();
+            Expect<InvalidOperationException>(() => _ = c.ReadAsync());
+            Expect<ArgumentOutOfRangeException>(() => c.Consume(int.MaxValue));
+            await Task.Run(() => Expect<InvalidOperationException>(() => _ = c.WriteAsync(new byte[1])));
+            await c.WriteAsync("x"u8.ToArray());
+            Check(!await pending, "expected end of stream");
+        }, options);
+        void Expect<T>(Action action) where T : Exception
+        {
+            try { action(); }
+            catch (T) { Interlocked.Increment(ref rejected); }
+        }
+        using (var peer = new Peer(server.Port)) { peer.Send("1"u8); peer.Expect("x"u8); }
+        Wait(() => server.Stats.Active == 0, "misuse did not close");
+        Check(rejected == 3, $"rejected={rejected}");
+        Healthy(server);
+    }
+
+    // The connection is gone while the handler waits. The rest still runs, off the worker.
+    static void AfterClose(Options options)
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int finished = 0, cancelled = 0;
+        using var server = new AsyncServer(async c =>
+        {
+            using var registration = c.Closed.Register(() => Interlocked.Increment(ref cancelled));
+            var read = c.ReadAsync();
+            await gate.Task;
+            await Task.Yield();
+            Check(!OnWorker, "resumed on a worker after close");
+            Check(!await read && !await c.ReadAsync(), "read after close");
+            try { await c.WriteAsync(new byte[1]); }
+            catch (ConnectionClosedException) { Interlocked.Increment(ref finished); }
+        }, options);
+        new Peer(server.Port).Dispose();
+        Wait(() => server.Stats is { Active: 0, Accepted: 1 } && Volatile.Read(ref cancelled) == 1, "peer close unseen");
+        gate.SetResult();
+        Wait(() => Volatile.Read(ref finished) == 1, "handler stranded after close");
+        Healthy(server);
+    }
+
+    static void Shutdown(Options options)
+    {
+        int started = 0, finished = 0;
+        const int Count = 12;
+        var server = new AsyncServer(async c =>
+        {
+            int kind = Interlocked.Increment(ref started) % 3;
+            try
+            {
+                if (kind == 0) await c.ReadAsync();
+                else if (kind == 1) await c.DelayAsync(TimeSpan.FromMinutes(5));
+                else await Task.Delay(TimeSpan.FromMinutes(5), c.Closed);
+            }
+            finally { Interlocked.Increment(ref finished); }
+        }, options);
+        var peers = Enumerable.Range(0, Count).Select(_ => new Peer(server.Port)).ToArray();
+        Wait(() => Volatile.Read(ref started) == Count, "handlers did not start");
+        server.Dispose();
+        Wait(() => Volatile.Read(ref finished) == Count, "handlers stranded by shutdown");
+        Healthy(server);
+        foreach (var peer in peers) peer.Dispose();
+    }
+
+    struct Wakes { public Storm Shared; }
+    sealed class Storm { public ConnectionWaker Waker; public volatile bool Ready, Hold, Held; public int Requested, Seen, Late, Closed; }
+    readonly struct WakeProtocol : IProtocol<Wakes>
+    {
+        public static void OnOpen(ref ConnectionContext c, ref Wakes state)
+        {
+            state.Shared.Waker = c.GetWaker();
+            state.Shared.Ready = true;
+        }
+        public static void OnRead(ref ConnectionContext c, ref Wakes state, ReadOnlySpan<byte> input)
+        {
+            c.Consume(input.Length);
+            c.Close(); // Linger until the peer closes, while wakes keep arriving.
+        }
+        public static void OnWake(ref ConnectionContext c, ref Wakes state)
+        {
+            if (state.Shared.Closed != 0) state.Shared.Late++;
+            state.Shared.Held = state.Shared.Hold;
+            while (state.Shared.Hold) Thread.Sleep(0);
+            Volatile.Write(ref state.Shared.Seen, Volatile.Read(ref state.Shared.Requested));
+        }
+        public static void OnClose(ref ConnectionContext c, ref Wakes state) => Volatile.Write(ref state.Shared.Closed, 1);
+    }
+
+    static void WakeStorm(Options options)
+    {
+        var storm = new Storm();
+        using var server = new Server<WakeProtocol, Wakes>(options with { LingerMs = 5000 }, () => new Wakes { Shared = storm });
+        var peer = new Peer(server.Port);
+        Wait(() => storm.Ready, "waker not published");
+        for (int i = 0; i < 2000; i++)
+        {
+            Interlocked.Increment(ref storm.Requested);
+            storm.Waker.Wake();
+            if (i % 50 == 0) Wait(() => Volatile.Read(ref storm.Seen) == storm.Requested, "lost wake");
+        }
+        Wait(() => Volatile.Read(ref storm.Seen) == storm.Requested, "lost final wake");
+        peer.Send("x"u8);
+        Tests.Closed(peer); // Sends are shut down. The slot now lingers.
+        for (int i = 0; i < 500; i++) storm.Waker.Wake();
+        Thread.Sleep(10);
+        Check(storm.Closed == 0, "a wake cut the graceful close short");
+        peer.Dispose();
+        Wait(() => server.Stats.Active == 0, "linger did not end");
+
+        // More stale wakes than one inbox pass, then a live one behind them.
+        var stale = storm.Waker;
+        Volatile.Write(ref storm.Closed, 0);
+        // Admission rotates through the workers. Go around to the stale waker's home.
+        var peers = new List<Peer>();
+        for (int i = 0; i < server.WorkerCount; i++)
+        {
+            storm.Ready = false;
+            peers.Add(new Peer(server.Port));
+            Wait(() => storm.Ready, "waker not published after reuse");
+        }
+        // Hold the worker so every request shares one poller signal.
+        storm.Hold = true;
+        storm.Waker.Wake();
+        Wait(() => storm.Held, "worker not held");
+        for (int i = 0; i < 1000; i++) stale.Wake();
+        Interlocked.Increment(ref storm.Requested);
+        storm.Waker.Wake();
+        storm.Hold = false;
+        // The held callback can already see this request. Only a second one proves delivery.
+        Wait(() => !storm.Held, "live wake stranded behind stale ones");
+        Check(storm.Late == 0 && server.Stats.Faults == 0 && server.Failure == null, "stale wake was delivered");
+        default(ConnectionWaker).Wake();
+        foreach (var open in peers) open.Dispose();
+    }
+}

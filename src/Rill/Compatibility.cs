@@ -7,6 +7,7 @@ public interface IProtocol
     void OnRead(ref ConnectionContext connection, ReadOnlySpan<byte> input);
     void OnWritable(ref ConnectionContext connection) { }
     void OnTimer(ref ConnectionContext connection, int timerId) { }
+    void OnWake(ref ConnectionContext connection) { }
     void OnClose(ref ConnectionContext connection) { }
 }
 
@@ -99,6 +100,7 @@ internal readonly struct ObjectAdapter(IProtocol protocol) : IProtocol<ObjectAda
         state.protocol.OnRead(ref c, input);
     public static void OnWritable(ref ConnectionContext c, ref ObjectAdapter state) => state.protocol.OnWritable(ref c);
     public static void OnTimer(ref ConnectionContext c, ref ObjectAdapter state, int id) => state.protocol.OnTimer(ref c, id);
+    public static void OnWake(ref ConnectionContext c, ref ObjectAdapter state) => state.protocol.OnWake(ref c);
     public static void OnClose(ref ConnectionContext c, ref ObjectAdapter state)
     {
         try { state.protocol.OnClose(ref c); }

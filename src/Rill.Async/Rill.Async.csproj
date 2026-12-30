@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- ConnectionTurn borrows the callback's stack frame. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Description>Async/await connection handlers on top of Rill protocols.</Description>
+    <RepositoryUrl>https://github.com/davidfowl/rill</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <Version>0.5.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Deliberately no InternalsVisibleTo from Rill. The public protocol API must be enough. -->
+    <ProjectReference Include="../Rill/Rill.csproj" />
+  </ItemGroup>
+</Project>

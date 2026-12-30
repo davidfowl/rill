@@ -27,6 +27,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Rill/Rill.csproj" />
+    <ProjectReference Include="../../src/Rill.Async/Rill.Async.csproj" />
     <InternalsVisibleTo Include="Rill.Tests" />
     <InternalsVisibleTo Include="Rill.KestrelPeer" />
   </ItemGroup>

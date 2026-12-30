@@ -95,6 +95,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
             "ws" => new Server<WebSocketProtocol, RealtimeState>(options),
             _ => throw new ArgumentException("Unknown protocol")
         },
+        "async" or "async-timed" => AsyncHandlers.Start(work, options),
         "direct" when work == "redis" => new Server<DirectCacheProtocol, CacheState>(options),
         "shared" when work == "http" => new Server<SharedHttpProtocol, SharedHttpState>(options,
             () => new SharedHttpState(shared!)),
