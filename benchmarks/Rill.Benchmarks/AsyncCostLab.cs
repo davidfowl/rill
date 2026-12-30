@@ -31,6 +31,8 @@ static class AsyncCostLab
             ("floor", Make<FloorProtocol<CoreSignal>, FloorState<CoreSignal>>(() => default)),
             ("floor-source", Make<FloorProtocol<TurnSignal>, FloorState<TurnSignal>>(() => default)),
             ("layer", Make<AsyncProtocol, AsyncState>(() => AsyncState.Create(AsyncHandlers.Ping, 4096))),
+            ("layer-token", Make<AsyncProtocol, AsyncState>(() => AsyncState.Create(c => AsyncHandlers.Ping(c, new(), false), 4096))),
+            ("layer-timeout", Make<AsyncProtocol, AsyncState>(() => AsyncState.Create(c => AsyncHandlers.Ping(c, new(), true), 4096))),
             ("one-suspension", Suspension),
             ("set-context", SetContext),
         };

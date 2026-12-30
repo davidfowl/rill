@@ -12,15 +12,15 @@ Console.ReadLine();
 static async Task Echo(AsyncConnection c)
 {
     var reply = new byte[4096];
-    c.SetDeadline(TimeSpan.FromSeconds(30));
-    while (await c.ReadAsync())
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+    while (await c.ReadAsync(timeout.Token))
     {
         int length = c.Input.IndexOf((byte)'\n') + 1;
         if (length == 0) continue; // Wait for the rest of the line.
         c.Input[..length].CopyTo(reply);
         c.Consume(length);
-        c.SetDeadline(TimeSpan.FromSeconds(30));
-        await c.WriteAsync(reply.AsMemory(0, length));
+        timeout.CancelAfter(TimeSpan.FromSeconds(30)); // Restart the idle timeout.
+        await c.WriteAsync(reply.AsMemory(0, length), timeout.Token);
     }
 }
 ```
@@ -31,7 +31,7 @@ static async Task Echo(AsyncConnection c)
 - **Backpressure by default.** Rill reads only while the handler has a read pending. `WriteAsync` completes when the kernel has taken every byte.
 - **No locks for connection state.** One piece of a handler runs at a time. `await` a database call or `Task.Run` and the handler still resumes on its connection.
 - **Borrowed buffers.** Input is parsed in place. The compiler stops a span from crossing an `await`.
-- **Deadlines without extra timers.** `SetDeadline` covers idle clients, stalled writes and slow work.
+- **Standard cancellation.** Reads, writes and delays take a `CancellationToken`. Idle timeouts are `CancelAfter`. Pass the same token to your database call. `c.Closed` is cancelled when the connection closes.
 
 ## Why the layer below is leaner
 
@@ -61,7 +61,10 @@ System calls dominate a real request, so a large gap in the first rows becomes a
 
 - **Do not block.** Handlers run on a worker thread. Blocking one stalls every connection on that worker. Use `Task.Run` for slow synchronous work.
 - **A stalled write stops reads.** A client that does not drain its replies cannot send more work, which bounds memory. Its cancel or close also goes unseen until it drains.
-- **A handler busy with outside work does not see its client leave.** The next read or write reports the close. A deadline bounds the wait.
+- **A handler busy with outside work does not see its client leave.** The next read or write reports the close. Pass a token with a timeout to bound the wait.
+- **Nothing times out unless you pass a token.** A handler that waits without one can hold its connection open indefinitely.
+- **Cancelling a pending write aborts the connection.** The client may already have part of the message. Cancelling a read loses nothing.
+- **A cancellation that escapes the handler is not a fault.** The connection is aborted, but `Stats.Faults` does not change. Catch cancellations from your own dependencies, such as an `HttpClient` timeout, if you want to count them.
 - **Outside work allocates.** `await` on a pending `Task` or thread pool completion costs a small allocation and two thread hops.
 - **Use the connection only from its handler.** `ConfigureAwait(false)` in the handler leaves the connection, and touching it afterward throws. Libraries that use it internally are fine.
 - **Await each operation once.** Completions are reused.

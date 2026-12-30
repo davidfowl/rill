@@ -37,6 +37,7 @@ static class AsyncTests
         Framing(options);
         ForeignAwaits(options);
         LargeWrite(options);
+        Cancellation(options);
         Overlap(options);
         Endings(options);
         Misuse(options);
@@ -215,6 +216,105 @@ static class AsyncTests
 
     // One flow reads while another writes. The writer runs inside the read turn
     // without consuming the partial frame.
+    static void Cancellation(Options options)
+    {
+        int step = 0;
+        using var outside = new CancellationTokenSource();
+        using var server = new AsyncServer(async c =>
+        {
+            async Task Cancelled(ValueTask wait, CancellationToken token, string what)
+            {
+                try { await wait; }
+                catch (OperationCanceledException ex) when (ex.CancellationToken == token)
+                {
+                    Check(OnWorker, what + " resumed off its worker");
+                    return;
+                }
+                throw new Exception(what + " was not cancelled");
+            }
+            static async ValueTask Drop(ValueTask<bool> read) => await read;
+
+            // Cancelled from another thread, from a timer and from the handler itself.
+            await Cancelled(Drop(c.ReadAsync(outside.Token)), outside.Token, "read");
+            using (var timer = new CancellationTokenSource(1)) await Cancelled(Drop(c.ReadAsync(timer.Token)), timer.Token, "timed read");
+            using (var own = new CancellationTokenSource())
+            {
+                var pending = c.ReadAsync(own.Token);
+                own.Cancel();
+                await Cancelled(Drop(pending), own.Token, "own read");
+                // An operation that already ended must not cancel the next one.
+                await c.DelayAsync(TimeSpan.FromMilliseconds(1));
+                // Nothing starts on a cancelled token, and the connection stays usable.
+                await Cancelled(Drop(c.ReadAsync(own.Token)), own.Token, "late read");
+                await Cancelled(c.WriteAsync("no"u8.ToArray(), own.Token), own.Token, "late write");
+                await Cancelled(c.DelayAsync(TimeSpan.FromHours(1), own.Token), own.Token, "late delay");
+            }
+            using (var timer = new CancellationTokenSource(1)) await Cancelled(c.DelayAsync(TimeSpan.FromHours(1), timer.Token), timer.Token, "delay");
+            // TryReset drops registrations, so the same token has to be registered again.
+            using (var reused = new CancellationTokenSource())
+            {
+                await c.DelayAsync(TimeSpan.FromMilliseconds(1), reused.Token);
+                Check(reused.TryReset(), "reset");
+                reused.CancelAfter(1);
+                await Cancelled(Drop(c.ReadAsync(reused.Token)), reused.Token, "read after reset");
+            }
+            Volatile.Write(ref step, 1);
+            // No input was lost by any of this.
+            var echo = new byte[2];
+            while (await c.ReadAsync(c.Closed))
+            {
+                if (c.Input.Length < 2) continue;
+                c.Input[..2].CopyTo(echo);
+                c.Consume(2);
+                await c.WriteAsync(echo, c.Closed);
+            }
+        }, options);
+        using (var peer = new Peer(server.Port))
+        {
+            Wait(() => server.Stats.Active == 1, "cancellation peer");
+            outside.Cancel();
+            Wait(() => Volatile.Read(ref step) == 1, $"cancellation stalled {server.TakeFault()?.Exception}");
+            peer.Send("a"u8);
+            peer.Send("bcd"u8);
+            peer.Expect("abcd"u8);
+        }
+        Wait(() => server.Stats.Active == 0, "cancellation did not close");
+        Healthy(server);
+
+        // Race cancellation against completion.
+        int cancelled = 0, completed = 0;
+        using var racing = new AsyncServer(async c =>
+        {
+            var one = new byte[1];
+            while (true)
+            {
+                using var timeout = new CancellationTokenSource();
+                if (Random.Shared.Next(2) == 0) ThreadPool.UnsafeQueueUserWorkItem(static s => { try { s.Cancel(); } catch (ObjectDisposedException) { } }, timeout, false);
+                else timeout.CancelAfter(1);
+                try
+                {
+                    if (!await c.ReadAsync(timeout.Token)) return;
+                    Interlocked.Increment(ref completed);
+                }
+                catch (OperationCanceledException) { Interlocked.Increment(ref cancelled); continue; }
+                one[0] = c.Input[0];
+                c.Consume(1);
+                await c.WriteAsync(one);
+            }
+        }, options);
+        var peers = Enumerable.Range(0, 16).Select(_ => new Peer(racing.Port)).ToArray();
+        for (int round = 0; round < 100; round++)
+        {
+            byte[] value = [(byte)round];
+            foreach (var peer in peers) peer.Send(value);
+            foreach (var peer in peers) peer.Expect(value);
+        }
+        foreach (var peer in peers) peer.Dispose();
+        Wait(() => racing.Stats.Active == 0, "racing cancellation did not close");
+        Healthy(racing);
+        Check(completed >= 1600 && cancelled > 0, $"race completed={completed} cancelled={cancelled}");
+    }
+
     static void Overlap(Options options)
     {
         using var server = new AsyncServer(async c =>
@@ -260,21 +360,31 @@ static class AsyncTests
                 case (byte)'f': await Task.Delay(1); throw new ApplicationException("after a foreign await");
                 case (byte)'n': await Task.Delay(1).ConfigureAwait(false); throw new ApplicationException("off the context");
                 case (byte)'a': c.Abort(); Check(!await c.ReadAsync(), "read after abort"); return;
-                case (byte)'i': c.SetDeadline(TimeSpan.FromMilliseconds(5)); Check(!await c.ReadAsync(), "deadline"); return;
+                case (byte)'i': // An idle timeout that escapes the handler is not a fault.
+                {
+                    using var timeout = new CancellationTokenSource(5);
+                    await c.ReadAsync(timeout.Token);
+                    return;
+                }
                 case (byte)'c':
-                    c.SetDeadline(TimeSpan.FromMilliseconds(5));
-                    c.ClearDeadline();
-                    await c.DelayAsync(TimeSpan.FromMilliseconds(20));
+                {
+                    // Finished waits leave nothing behind on their token.
+                    using var timeout = new CancellationTokenSource();
+                    await c.DelayAsync(TimeSpan.FromMilliseconds(1), timeout.Token);
+                    timeout.Cancel();
+                    await c.DelayAsync(TimeSpan.FromMilliseconds(5));
                     await c.WriteAsync("ok"u8.ToArray());
                     return;
+                }
                 case (byte)'s':
-                    c.SetDeadline(TimeSpan.FromMilliseconds(50));
-                    try { await c.WriteAsync(body); }
-                    catch (ConnectionClosedException) { Interlocked.Increment(ref stalled); throw; }
+                {
+                    using var timeout = new CancellationTokenSource(50);
+                    try { await c.WriteAsync(body, timeout.Token); }
+                    catch (OperationCanceledException ex) when (ex.CancellationToken == timeout.Token) { Interlocked.Increment(ref stalled); throw; }
                     return;
+                }
                 case (byte)'u': // Return with a write the peer never drains.
-                    c.SetDeadline(TimeSpan.FromMilliseconds(50));
-                    _ = c.WriteAsync(body);
+                    _ = c.WriteAsync(body, new CancellationTokenSource(50).Token);
                     return;
                 case (byte)'r': // Return off the context while something else waits on a read.
                     _ = c.ReadAsync().AsTask();

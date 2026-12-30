@@ -128,15 +128,17 @@ sources)
     "source|$app|RILL_API=async-timed|hop-source"
   ;;
 layer)
-  old=$(worktree layer "${LAYER:-46893dc}")
-  for name in before after; do
-    if [[ $name == before ]]; then dll=$old; else dll=$app; fi
-    dotnet "$dll" async-cost callbacks > "$out/callbacks-$name.csv"
-    RILL_API=async-timed dotnet "$dll" async-cost idle ping 2000 | sed "s/^/$name,/" >> "$out/idle.csv"
+  # The default revision has SetDeadline, a connection timer, in place of tokens.
+  old=$(worktree layer "${LAYER:-28dc7cb61f4ed6d9d58c7df804707f3e8b7f95dc}")
+  for spec in "before-none|$old|async" "before-deadline|$old|async-timed" "none|$app|async" "token|$app|async-token" "timeout|$app|async-timed"; do
+    IFS='|' read -r name dll api <<< "$spec"
+    RILL_API=$api dotnet "$dll" async-cost idle ping 2000 | sed "s/^/$name,/" >> "$out/idle.csv"
   done
-  for work in ping redis hop; do
-    bench $work "before|$old|RILL_API=async-timed" "before-again|$old|RILL_API=async-timed" \
-      "after|$app|RILL_API=async-timed" "callback|$app|RILL_API=inline-timed"
+  dotnet "$app" async-cost callbacks > "$out/callbacks.csv"
+  dotnet "$old" async-cost callbacks > "$out/callbacks-before.csv"
+  for work in ping redis; do
+    bench $work "before-deadline|$old|RILL_API=async-timed" "before-deadline-again|$old|RILL_API=async-timed" "before-none|$old|RILL_API=async" \
+      "none|$app|RILL_API=async" "token|$app|RILL_API=async-token" "timeout|$app|RILL_API=async-timed"
   done
   ;;
 nospin)

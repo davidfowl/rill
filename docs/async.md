@@ -8,15 +8,15 @@ using var server = new AsyncServer(Echo, new Options { Port = 8080 });
 static async Task Echo(AsyncConnection c)
 {
     var reply = new byte[4096];
-    c.SetDeadline(TimeSpan.FromSeconds(30));
-    while (await c.ReadAsync())
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+    while (await c.ReadAsync(timeout.Token))
     {
         int length = c.Input.IndexOf((byte)'\n') + 1;
         if (length == 0) continue;
         c.Input[..length].CopyTo(reply);
         c.Consume(length);
-        c.SetDeadline(TimeSpan.FromSeconds(30));
-        await c.WriteAsync(reply.AsMemory(0, length));
+        timeout.CancelAfter(TimeSpan.FromSeconds(30)); // Restart the idle timeout.
+        await c.WriteAsync(reply.AsMemory(0, length), timeout.Token);
     }
 }
 ```
@@ -45,7 +45,7 @@ Reading and writing can both be pending, so a handler can push data while it wai
 | Return without consuming | Call `ReadAsync` again. It waits for more bytes |
 | `Write`, then `OnWritable` | `await c.WriteAsync(buffer)` |
 | `PauseReads` and `ResumeReads` | Automatic. Rill reads only while the handler has a read pending |
-| `OnTimer` | `await c.DelayAsync(...)` or `c.SetDeadline(...)` |
+| `OnTimer` | `await c.DelayAsync(...)`, or a `CancellationTokenSource` with `CancelAfter` |
 | `GetWaker` and `OnWake` | `await` anything else, such as `Task.Delay` or a database call |
 | `OnClose` | `ReadAsync` returns false, `WriteAsync` throws `ConnectionClosedException`, `c.Closed` is cancelled |
 | `Close` | Return from the handler |
@@ -60,7 +60,10 @@ Reading and writing can both be pending, so a handler can push data while it wai
 - `ConfigureAwait(false)` in the handler leaves the connection. Using the connection from there, or awaiting one of its pending operations, throws `InvalidOperationException`. Libraries that use it internally are fine.
 - One read, one write and one delay can be pending at a time. Await each `ValueTask` once.
 - A handler waiting on something other than the socket does not read, so it does not notice that the peer has left until its next read or write.
-- Nothing times out by default. `SetDeadline` aborts the connection unless it is refreshed. It covers idle peers, stalled writes and slow handler work.
+- Nothing times out by default. Pass a `CancellationToken` to each wait it should cover, including outside work.
+- Cancelling a read or a delay throws `OperationCanceledException` and leaves the connection usable. No input is lost.
+- Cancelling a pending write aborts the connection, because the peer may already have part of it. If the token was cancelled before the call, nothing is sent and the connection stays open.
+- An `OperationCanceledException` that escapes the handler aborts the connection without counting a fault. This includes cancellations from your own dependencies, so catch those if you want them counted.
 - After the connection closes there are no more turns. If the handler is still waiting on other work, the rest of it runs on the thread pool. An exception thrown there reaches `TaskScheduler.UnobservedTaskException`, not `Stats.Faults`.
 
 ## What it costs
