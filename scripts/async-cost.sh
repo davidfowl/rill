@@ -4,6 +4,7 @@
 #   models   a 16-byte echo on each rung from callbacks to Rill.Async
 #   apps     the HTTP and Redis samples in both models
 #   foreign  a request that waits for thread pool work
+#   nospin   the same with thread pool idle spinning off, to remove its CPU
 #   tools    GC, allocation, thread, syscall and CPU detail from external tools
 # The timed parts alternate variants and run one of them twice as a noise control.
 set -euo pipefail
@@ -75,6 +76,11 @@ foreign)
   bench hop "callback|$app|RILL_API=inline-timed" "callback-again|$app|RILL_API=inline-timed" "async|$app|RILL_API=async-timed" \
     "callback-lazy|$app|RILL_API=inline-timed RILL_LAZY_PAUSE=1" "async-lazy|$app|RILL_API=async-timed RILL_LAZY_PAUSE=1"
   bench task "callback|$app|RILL_API=inline-timed" "async|$app|RILL_API=async-timed"
+  ;;
+nospin)
+  off=DOTNET_ThreadPool_UnfairSemaphoreSpinLimit=0
+  bench hop "callback|$app|RILL_API=inline-timed $off" "callback-again|$app|RILL_API=inline-timed $off" "async|$app|RILL_API=async-timed $off" \
+    "callback-lazy|$app|RILL_API=inline-timed RILL_LAZY_PAUSE=1 $off" "async-lazy|$app|RILL_API=async-timed RILL_LAZY_PAUSE=1 $off"
   ;;
 tools)
   DOTNET_ROOT=$(dirname "$(readlink -f "$(command -v dotnet)")")

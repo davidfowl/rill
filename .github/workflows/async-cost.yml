@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-latest, ubuntu-24.04-arm]
-        part: [core, models, apps, foreign, tools-ping, tools-hop, tools-task, tools-idle]
+        part: [core, models, apps, foreign, nospin, tools-ping, tools-hop, tools-task, tools-idle]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:
