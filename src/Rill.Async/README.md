@@ -48,14 +48,14 @@ Measured on GitHub's 4-CPU Linux runners:
 
 | | Callbacks | Rill.Async |
 |---|---:|---:|
-| One read and one write without the kernel, x64 | 5 ns | 145 ns |
-| The same on Arm64 | 4 ns | 172 ns |
-| Heap per idle connection | about 160 B | about 615 B |
+| One read and one write without the kernel, x64 | 4 ns | about 135 ns |
+| The same on Arm64 | 4 ns | about 225 ns |
+| Heap per idle connection | about 160 B | about 655 B, or 945 B with an idle timeout |
 | Server CPU, 16-byte echo over TCP | baseline | +2% x64, +7% Arm64 |
 | Server CPU, Redis pipeline | baseline | +2% x64, +5% Arm64 |
 | Server CPU, echo after thread pool work | baseline | +13% x64, +20% Arm64 |
 
-System calls dominate a real request, so a large gap in the first rows becomes a small one over TCP. Most of the difference is the price of `await`, which a minimal adapter also pays. Callback servers never load this package or pay for its objects. The core gained only a way to wake a connection and a cheaper read pause, which callbacks benefit from too.
+System calls dominate a real request, so a large gap in the first rows becomes a small one over TCP. Most of the difference is the price of `await`, which a minimal adapter also pays. Callback servers never load this package or pay for its objects. The core gained a way to wake a connection, a handle that a class can store, and a cheaper read pause that callbacks benefit from too.
 
 ## Tradeoffs
 
