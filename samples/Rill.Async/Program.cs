@@ -1,3 +1,4 @@
+using System.Buffers;
 using Rill;
 using Rill.Async;
 
@@ -13,7 +14,6 @@ if (server.Failure is { } failure) throw failure;
 // finishes on another thread. The worker keeps serving other connections meanwhile.
 async Task LineEcho(AsyncConnection c)
 {
-    var reply = new byte[4096];
     // Restarted for each line. If it runs out, the wait throws and the connection ends.
     using var timeout = new CancellationTokenSource(idle);
     await c.WriteAsync("ready\n"u8.ToArray(), timeout.Token);
@@ -21,10 +21,16 @@ async Task LineEcho(AsyncConnection c)
     {
         int length = c.Input.IndexOf((byte)'\n') + 1;
         if (length == 0) continue; // Wait for the rest of the line.
-        c.Input[..length].CopyTo(reply);
-        c.Consume(length);
-        timeout.CancelAfter(idle);
-        if (reply.AsSpan(0, length).StartsWith("slow"u8)) await Task.Delay(1000, timeout.Token);
-        await c.WriteAsync(reply.AsMemory(0, length), timeout.Token);
+        // Rent after the read, so a connection waiting for input holds no buffer.
+        byte[] reply = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            c.Input[..length].CopyTo(reply);
+            c.Consume(length);
+            timeout.CancelAfter(idle);
+            if (reply.AsSpan(0, length).StartsWith("slow"u8)) await Task.Delay(1000, timeout.Token);
+            await c.WriteAsync(reply.AsMemory(0, length), timeout.Token);
+        }
+        finally { ArrayPool<byte>.Shared.Return(reply); }
     }
 }
