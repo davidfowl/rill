@@ -19,6 +19,17 @@ Only `OnRead` is required. The other callbacks have empty default implementation
 
 ## Buffers and backpressure
 
+Whoever allocates a buffer owns it. The other side borrows it for a set time, and nothing is copied to extend that time.
+
+| Data | Owner | Borrowed by | Until |
+|---|---|---|---|
+| The `OnRead` input | Rill | Your callback | The callback returns |
+| A buffer passed to `Write` | You | Rill | `OnWritable` or `OnClose` |
+| A `SharedPayload` | You | Every connection sending it | `OnWritable` or `OnClose` on each. Dispose it after the last one |
+| `TState` | The connection | The worker running its turn | The callback returns |
+
+Nothing checks that an output buffer stays unchanged. A mistake there sends the wrong bytes.
+
 The context is a borrowed `readonly ref struct`. Both references are valid only during the callback. Keep mutable state in `TState`. The lifetime ID combines a generation and slot index. It is useful for logging. It is scoped to the server and can eventually wrap.
 
 - `Consume(n)` advances through the current input. Several calls accumulate. An invalid count is a handler error. Returning without progress asks for more input. A full incomplete frame at `MaxInputBytes` closes the session. Retained input can be presented again.

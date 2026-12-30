@@ -39,6 +39,7 @@ static class AsyncTests
         LargeWrite(options);
         Cancellation(options);
         Handles();
+        Guide(options);
         Overlap(options);
         Endings(options);
         Misuse(options);
@@ -217,6 +218,65 @@ static class AsyncTests
 
     // One flow reads while another writes. The writer runs inside the read turn
     // without consuming the partial frame.
+    // The recipes and promises in docs/async.md.
+    static void Guide(Options options)
+    {
+        Exception? problem = null;
+        using var server = new AsyncServer(async c =>
+        {
+            try
+            {
+                Check(await c.ReadAsync() && c.Input.Length == 2, "first read");
+                c.Consume(1);
+
+                // A finished write gives the buffer back.
+                byte[] current = "a"u8.ToArray(), next = new byte[1];
+                await c.WriteAsync(current);
+                Check(c.Input.IsEmpty, "input after a write");
+                current[0] = (byte)'b';
+                await c.WriteAsync(current);
+
+                // Prepare one message while another is being sent.
+                current[0] = (byte)'c';
+                ValueTask sending = c.WriteAsync(current);
+                next[0] = (byte)'d';
+                await sending;
+                (current, next) = (next, current);
+                await c.WriteAsync(current);
+
+                // The byte left over comes back. Looking without consuming waits for more.
+                Check(await c.ReadAsync() && c.Input.Length == 1, "the rest of the input");
+                using var idle = new CancellationTokenSource(TimeSpan.FromMilliseconds(20));
+                try
+                {
+                    if (!await c.ReadAsync(idle.Token)) return;
+                    throw new Exception("The same input came back.");
+                }
+                catch (OperationCanceledException) when (idle.IsCancellationRequested)
+                {
+                    await c.WriteAsync("timed out\n"u8.ToArray());
+                    return;
+                }
+            }
+            catch (Exception ex) { problem = ex; throw; }
+        }, options);
+        using (var peer = new Peer(server.Port))
+        {
+            peer.Send("xy"u8);
+            peer.Expect("abcdtimed out\n"u8);
+        }
+        Wait(() => server.Stats.Active == 0, "guide did not close");
+        Check(problem == null, $"guide {problem}");
+        Healthy(server);
+
+        // A message that can never fit closes the connection.
+        using var full = new AsyncServer(async c => { while (await c.ReadAsync()) _ = c.Input.Length; }, options with { MaxInputBytes = 64 });
+        using var large = new Peer(full.Port);
+        large.Send(new byte[64]);
+        Wait(() => full.Stats.Active == 0 && full.Stats.Accepted == 1, "a full buffer did not close");
+        Healthy(full);
+    }
+
     static void Handles()
     {
         static void Throws<T>(Action action, string what) where T : Exception

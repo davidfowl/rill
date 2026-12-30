@@ -88,7 +88,7 @@ The [protocol contract](docs/protocol.md) covers pause, resume, yield, close, ab
 
 ### Prefer async and await?
 
-[Rill.Async](src/Rill.Async/README.md) runs one `async` method per connection on top of the same protocol callbacks. Its [sample](samples/Rill.Async/Program.cs) is the line echo server as a single loop. Callbacks stay [leaner](src/Rill.Async/README.md#why-the-layer-below-is-leaner), and the [async guide](docs/async.md) has the rules, tradeoffs and measurements.
+[Rill.Async](src/Rill.Async/README.md) runs one `async` method per connection on top of the same protocol callbacks. Its [sample](samples/Rill.Async/Program.cs) is the line echo server as a single loop. Callbacks stay [leaner](src/Rill.Async/README.md#why-the-layer-below-is-leaner), the [async guide](docs/async.md) covers buffers, timeouts, errors and tradeoffs, and the [cost study](docs/async-cost.md) has the measurements.
 
 ## Benchmarks
 
