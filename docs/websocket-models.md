@@ -9,7 +9,7 @@ callback -> WebSocket -> async     The WebSocket code is callbacks. Only whole m
 
 **If the handler stays on Rill's worker, either order works.** Both stay within a few percent of plain callbacks on x64, and within 16% on Arm64.
 
-**If the handler runs on the thread pool, put WebSocket below async.** The simple way to build on async sends every message on a round trip to the pool. Adding channels avoids the round trip and still costs more, because each message crosses both the channels and the worker's own queue. With WebSocket at the bottom the handler stays on the pool and takes everything that has arrived, so pipelined traffic costs 4 to 5.5 times less CPU than those round trips.
+**If the handler runs on the thread pool, put WebSocket below async.** The simple way to build on async sends every message on a round trip to the pool. Adding channels avoids the round trip, and then [the same app](#an-app-that-awaits-every-send) costs 20% to 50% more CPU than with WebSocket at the bottom. With WebSocket at the bottom the handler stays on the pool and takes everything that has arrived, so pipelined traffic costs 4 to 5.5 times less CPU than those round trips.
 
 **The core did not have to change.** `Rill.Async` needed one fix. A supported way to write from another thread is the core feature most worth trying next. See [what had to change](#what-had-to-change).
 
@@ -105,14 +105,15 @@ Work on the two workers is limited to two cores. The pool can use the rest, so p
 
 ### An app that awaits every send
 
-The rows above use a handler that knows about batches and flushes once for each. This one copies each message to its own buffer and awaits one send per message, as the chat sample does. CPU is relative to callbacks, x64 / Arm64, from [a later run](https://github.com/davidfowl/rill/actions/runs/52808534602) on a different x64 machine.
+The rows above use a handler that knows about batches and flushes once for each. This one copies each message to its own buffer and awaits one send per message, as the chat sample does. CPU is relative to callbacks, x64 / Arm64, from [a later run](https://github.com/davidfowl/rill/actions/runs/52812088868) on a different x64 machine.
 
 | Handler on the pool | 1 in flight | 8 in flight |
 |---|---:|---:|
-| Batches its own sends | 2.13 / 2.27 | 2.03 / 1.94 |
-| Awaits every send | 2.21 / 2.37 | 2.08 / 2.10 |
-| Batches, sends from the pool | 1.50 / 1.59 | 1.58 / 1.51 |
-| Awaits every send, sends from the pool | 1.51 / 1.62 | **3.51 / 4.05** |
+| WebSocket → async, the chat sample's default | 1.84 / 2.60 | 1.74 / 2.03 |
+| Async → WebSocket with channels, the chat sample with `async` | 2.17 / 3.12 | 2.16 / 3.00 |
+| WebSocket → async, sends from the pool | 1.34 / 1.84 | **4.02 / 3.98** |
+
+**For the same app, building on `Rill.Async` costs about 20% more CPU with one message in flight, and 25% (x64) to 50% (Arm64) more with eight.** It handles 10% to 16% fewer messages per second. An idle connection takes 4.3 KB against 1.0 KB, not counting the app's own 4 KB buffer. In return the layer is about half the code, with no lock-free handoff to get right.
 
 Sending from the pool helps an ordinary app that answers one message at a time and hurts it when messages arrive together. Going through the worker leaves time to merge sends, while a direct send makes one system call per message. These figures leave out the thin adapter to .NET's `WebSocket` type.
 
@@ -123,6 +124,7 @@ Sending from the pool helps an ordinary app that answers one message at a time a
 | Callbacks only | 0.1 KB |
 | WebSocket → async | 1.0 KB, including a 256-byte message buffer it keeps |
 | Async → WebSocket | 1.2 KB, or 1.3 KB with the pool |
+| Async → WebSocket with channels | 4.3 KB |
 
 ## What had to change
 
