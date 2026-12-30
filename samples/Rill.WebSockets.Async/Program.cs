@@ -8,7 +8,11 @@ using Rill.Samples;
 var people = new ConcurrentDictionary<WebSocket, string>();
 int visitors = 0;
 
-using var server = new WebSocketServer(Chat, new Options { Port = args.Length > 0 ? int.Parse(args[0]) : 8082 });
+// Pass "async" to run the same app with the layers underneath in the other order.
+bool onRillAsync = args.Contains("async");
+int port = args.Where(arg => arg != "async").Select(int.Parse).FirstOrDefault(8082);
+
+using var server = new WebSocketServer(Chat, new Options { Port = port }, onRillAsync);
 Console.WriteLine($"Listening on 127.0.0.1:{server.Port}. Open chat.html in two browser tabs. Press Enter to stop.");
 Console.ReadLine();
 

@@ -34,7 +34,7 @@ internal readonly struct MessageProtocol : IProtocol<MessageState>
 //
 // Like System.Net.WebSockets it allows one receive and one write or flush at a time. They
 // can overlap each other and run on different threads.
-internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, HandlerThread thread, DirectSend? direct = null)
+internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, HandlerThread thread, DirectSend? direct = null) : IMessageSocket
 {
     // Length and type before each message in a batch.
     const int Prefix = sizeof(int) + 1;
@@ -84,14 +84,14 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Han
     Exception? fault; // Written before Finished.
 
     /// <summary>The client's close payload. Null if the input ended in another way.</summary>
-    internal byte[]? PeerClose { get; private set; }
+    public byte[]? PeerClose { get; private set; }
     /// <summary>Set by a handler that has written its own close frame.</summary>
-    internal bool CloseWritten { get; set; }
+    public bool CloseWritten { get; set; }
 
     // ---- handler, any thread
 
     /// <summary>Wait for a message. The last one is no longer valid after this call.</summary>
-    internal ValueTask<WebSocketMessage> ReceiveAsync()
+    public ValueTask<WebSocketMessage> ReceiveAsync()
     {
         if (Volatile.Read(ref receiving)) throw new InvalidOperationException("A receive is already pending.");
         WebSocketMessage next;
@@ -135,7 +135,7 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Han
     }
 
     /// <summary>Add a message to the output for the next flush. The data is copied.</summary>
-    internal void Write(Opcode kind, ReadOnlySpan<byte> data, bool final = true) => output.AppendFrame(kind, data, final: final);
+    public void Write(Opcode kind, ReadOnlySpan<byte> data, bool final = true) => output.AppendFrame(kind, data, final: final);
 
     internal ValueTask SendAsync(Opcode kind, ReadOnlySpan<byte> data)
     {
@@ -150,7 +150,7 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Han
 
     /// <summary>Hand over what was written. This waits only while the client is so far behind
     /// that the previous flush has not left yet.</summary>
-    internal ValueTask FlushAsync()
+    public ValueTask FlushAsync()
     {
         if (output.Length == 0) return default;
         var spin = new SpinWait();
@@ -210,7 +210,7 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Han
     }
 
     /// <summary>Drop the connection.</summary>
-    internal void Abort()
+    public void Abort()
     {
         aborted = true;
         waker.Wake();

@@ -12,7 +12,8 @@ static class WebSocketAppTests
         if (!value) throw new Exception("WebSocket apps: " + reason);
     }
 
-    static WebSocketServer Serve(Func<WebSocket, Task> handler) => new(handler, new Options { Workers = 2 });
+    static WebSocketServer Serve(Func<WebSocket, Task> handler) => new(handler, new Options { Workers = 2 }, onRillAsync);
+    static bool onRillAsync;
 
     static async Task<ClientWebSocket> Connect(WebSocketServer server)
     {
@@ -46,7 +47,11 @@ static class WebSocketAppTests
 
     internal static void Run()
     {
-        if (!Task.WhenAll(Careless(), Broadcasts(), Closes(), Cancels(), Faults()).Wait(30_000)) throw new TimeoutException("WebSocket apps");
+        foreach (bool order in (bool[])[false, true])
+        {
+            onRillAsync = order;
+            if (!Task.WhenAll(Careless(), Broadcasts(), Closes(), Cancels(), Faults()).Wait(30_000)) throw new TimeoutException("WebSocket apps");
+        }
         Console.WriteLine("WebSocket apps: blocking, concurrent sends, partial messages, closes, cancellation and faults passed");
     }
 

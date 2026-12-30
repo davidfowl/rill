@@ -6,6 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Rill.WebSockets/WebSocketFrame.cs;../Rill.WebSockets/WebSocketHandshake.cs;../Rill.WebSockets/WebSocketDeflate.cs" Link="WebSockets/%(Filename)%(Extension)" />
-    <ProjectReference Include="../../src/Rill/Rill.csproj" />
+    <ProjectReference Include="../../src/Rill.Async/Rill.Async.csproj" />
   </ItemGroup>
 </Project>

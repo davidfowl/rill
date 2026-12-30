@@ -25,6 +25,9 @@
     <Compile Include="../peers/ContextProbe.cs" Link="Program.cs" />
     <Compile Include="../peers/EchoProbe.cs" />
   </ItemGroup>
+  <ItemGroup Condition="'$(EnableDefaultCompileItems)' != 'false'">
+    <Compile Include="../../samples/Rill.WebSockets.Async/AsyncMessageSocket.cs" Link="Samples/AsyncMessageSocket.cs" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Rill/Rill.csproj" />
     <ProjectReference Include="../../src/Rill.Async/Rill.Async.csproj" />

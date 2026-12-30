@@ -120,7 +120,7 @@ A [hello world chat](Rill.WebSockets.Async/Program.cs) written against .NET's st
 dotnet run --project samples/Rill.WebSockets.Async -c Release
 ```
 
-Then open [chat.html](Rill.WebSockets.Async/chat.html) in two browser tabs. To write your own app, change the handler in `Program.cs`. [WebSocketServer.cs](Rill.WebSockets.Async/WebSocketServer.cs) is the programming model and [MessageWebSocket.cs](Rill.WebSockets.Async/MessageWebSocket.cs) is the layer below it. A message has to fit in 1 MiB and a frame in `MaxInputBytes`. There is no compression, no idle timeout and no choice of URL path yet: only `/`, `/echo` and `/state` connect. See [the comparison](../docs/websocket-models.md) for what this costs.
+Then open [chat.html](Rill.WebSockets.Async/chat.html) in two browser tabs. Add `-- async` to run the same app with WebSocket built on [Rill.Async](../docs/async.md) instead of directly on callbacks. To write your own app, change the handler in `Program.cs`. [WebSocketServer.cs](Rill.WebSockets.Async/WebSocketServer.cs) is the programming model and [MessageWebSocket.cs](Rill.WebSockets.Async/MessageWebSocket.cs) and [AsyncMessageSocket.cs](Rill.WebSockets.Async/AsyncMessageSocket.cs) are the two layers it can run on. A message has to fit in 1 MiB and a frame in `MaxInputBytes`. There is no compression, no idle timeout and no choice of URL path yet: only `/`, `/echo` and `/state` connect. See [the comparison](../docs/websocket-models.md) for what this costs.
 
 ## Run the sample checks
 

@@ -9,13 +9,13 @@ callback -> WebSocket -> async     The WebSocket code is callbacks. Only whole m
 
 **If the handler stays on Rill's worker, either order works.** Both stay within a few percent of plain callbacks on x64, and within 16% on Arm64.
 
-**If the handler runs on the thread pool, put WebSocket below async.** With async at the bottom every message makes a round trip to the pool. With WebSocket at the bottom the handler stays on the pool and takes everything that has arrived, so pipelined traffic costs 4 to 5.5 times less CPU.
+**If the handler runs on the thread pool, put WebSocket below async.** The simple way to build on async sends every message on a round trip to the pool. Adding channels avoids the round trip and still costs more, because each message crosses both the channels and the worker's own queue. With WebSocket at the bottom the handler stays on the pool and takes everything that has arrived, so pipelined traffic costs 4 to 5.5 times less CPU than those round trips.
 
 **The core did not have to change.** `Rill.Async` needed one fix. A supported way to write from another thread is the core feature most worth trying next. See [what had to change](#what-had-to-change).
 
 ## What the app sees
 
-The second order can hide Rill completely. The [chat sample](../samples/Rill.WebSockets.Async/Program.cs) gets .NET's own `WebSocket`:
+The [chat sample](../samples/Rill.WebSockets.Async/Program.cs) gets .NET's own `WebSocket` and runs on the thread pool. It can block, use `ConfigureAwait(false)` and send to another client's socket. It runs unchanged on either order, and one argument picks which:
 
 ```csharp
 using var server = new WebSocketServer(Echo, new Options { Port = 8082 });
@@ -33,27 +33,26 @@ static async Task Echo(WebSocket socket)
 }
 ```
 
-| The handler can | callback → WebSocket → async | callback → async → WebSocket |
-|---|---|---|
-| Block a thread | Yes | No, it stalls every client on that worker |
-| Use `ConfigureAwait(false)` | Yes | No, using the connection afterward throws |
-| Send to another client's socket | Yes | No, only that client's own handler can |
-| Send while waiting to receive | Yes | Only from its own handler's context |
+Pass `onRillAsync: true` to `WebSocketServer` to use the other order.
 
-```text
-Your handler           thread pool   System.Net.WebSockets.WebSocket
-RillWebSocket          thread pool   Adapts the standard type
-MessageWebSocket       both          Hands batches of messages over and merges sends
-IProtocol callbacks    Rill worker   Frames, pings and closes
-```
+| Layer | callback → WebSocket → async | callback → async → WebSocket |
+|---|---|---|
+| Your handler, on the pool | `System.Net.WebSockets.WebSocket` | The same |
+| Adapts the standard type | [RillWebSocket](../samples/Rill.WebSockets.Async/WebSocketServer.cs) | The same |
+| WebSocket | [MessageWebSocket](../samples/Rill.WebSockets.Async/MessageWebSocket.cs), about 500 lines of callbacks and lock-free handoff | [AsyncMessageSocket](../samples/Rill.WebSockets.Async/AsyncMessageSocket.cs), about 250 lines of async code |
+| Below that | Rill callbacks | `Rill.Async`, then Rill callbacks |
+
+A `Rill.Async` connection can only be used on its own worker. To let the app run anywhere, `AsyncMessageSocket` keeps a read loop and a write loop with the connection and joins them to the app with two channels. That also means that pings and disconnects are handled while the app is busy.
 
 An app that awaits every send still gets [most of the benefit of batching](#an-app-that-awaits-every-send). A send that Rill has not started yet is taken back and extended, so a burst still leaves in few writes.
 
 ## Where the code is
 
-The [sample](../samples/Rill.WebSockets.Async) holds the app, the server and the [callback → WebSocket → async layer](../samples/Rill.WebSockets.Async/MessageWebSocket.cs). The other two stacks are in the benchmarks: [callbacks only](../benchmarks/Rill.Benchmarks/WebSocketCallback.cs) and [callback → async → WebSocket](../benchmarks/Rill.Benchmarks/WebSocketOverAsync.cs). None of this is a package. Each stack has its own read loop and buffers, tuned for its order. They share only small functions such as reading a frame header, unmasking and encoding a frame.
+The [sample](../samples/Rill.WebSockets.Async) holds the app, the server, the [callback → WebSocket → async layer](../samples/Rill.WebSockets.Async/MessageWebSocket.cs) and the [callback → async → WebSocket layer](../samples/Rill.WebSockets.Async/AsyncMessageSocket.cs). The benchmarks have [callbacks only](../benchmarks/Rill.Benchmarks/WebSocketCallback.cs) and a [leaner async version without channels](../benchmarks/Rill.Benchmarks/WebSocketOverAsync.cs), whose handler has to stay on the worker or make a round trip to the pool for each message. That is the "Async → WebSocket" in the tables below unless they say otherwise. None of this is a package. Each stack has its own read loop and buffers, tuned for its order. They share only small functions such as reading a frame header, unmasking and encoding a frame.
 
 ## How each one works
+
+The async column describes the leaner version without channels.
 
 | | callback → async → WebSocket | callback → WebSocket → async |
 |---|---|---|

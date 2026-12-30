@@ -8,6 +8,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)Rill.Redis/RedisProtocol.cs" Link="Samples/RedisProtocol.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Rill.WebSockets/WebSocket*.cs" Link="Samples/%(Filename)%(Extension)" />
     <Compile Include="$(MSBuildThisFileDirectory)Rill.WebSockets.Async/MessageWebSocket.cs" Link="Samples/MessageWebSocket.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Rill.WebSockets.Async/IMessageSocket.cs" Link="Samples/IMessageSocket.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Rill.WebSockets.Async/FrameBuffer.cs" Link="Samples/FrameBuffer.cs" />
   </ItemGroup>
 </Project>

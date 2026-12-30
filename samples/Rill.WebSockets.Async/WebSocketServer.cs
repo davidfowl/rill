@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Net.WebSockets;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Rill.Async;
 
 namespace Rill.Samples;
 
@@ -10,19 +11,37 @@ namespace Rill.Samples;
 /// closes the connection and counts in Stats.Faults, except when the client left.</summary>
 public sealed class WebSocketServer : IDisposable
 {
-    readonly Server<MessageProtocol, MessageState> server;
+    readonly IServer server;
 
-    public WebSocketServer(Func<WebSocket, Task> handler, Options? options = null)
+    /// <summary>onRillAsync picks the order of the layers underneath. False is
+    /// callback -> WebSocket -> async. True is callback -> async -> WebSocket.</summary>
+    public WebSocketServer(Func<WebSocket, Task> handler, Options? options = null, bool onRillAsync = false)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        server = new(options, () => new(new(inner => Run(handler, inner), HandlerThread.Pool)));
+        server = onRillAsync
+            ? new OnRillAsync(new(c => AsyncMessageSocket.Run(c, inner => Run(handler, inner)), options))
+            : new OnCallbacks(new(options, () => new(new(inner => Run(handler, inner), HandlerThread.Pool))));
+    }
+
+    interface IServer : IDisposable { int Port { get; } Statistics Stats { get; } }
+    sealed class OnCallbacks(Server<MessageProtocol, MessageState> server) : IServer
+    {
+        public int Port => server.Port;
+        public Statistics Stats => server.Stats;
+        public void Dispose() => server.Dispose();
+    }
+    sealed class OnRillAsync(AsyncServer server) : IServer
+    {
+        public int Port => server.Port;
+        public Statistics Stats => server.Stats;
+        public void Dispose() => server.Dispose();
     }
 
     public int Port => server.Port;
     public Statistics Stats => server.Stats;
     public void Dispose() => server.Dispose();
 
-    static async Task Run(Func<WebSocket, Task> handler, MessageWebSocket inner)
+    static async Task Run(Func<WebSocket, Task> handler, IMessageSocket inner)
     {
         var socket = new RillWebSocket(inner);
         try { await handler(socket); }
@@ -30,10 +49,10 @@ public sealed class WebSocketServer : IDisposable
     }
 }
 
-// The standard WebSocket contract on top of MessageWebSocket. As in .NET's own
+// The standard WebSocket contract on top of either layer below. As in .NET's own
 // implementation, cancelling an operation that is waiting aborts the connection, and
 // overlapping sends take turns.
-internal sealed class RillWebSocket(MessageWebSocket socket) : WebSocket
+internal sealed class RillWebSocket(IMessageSocket socket) : WebSocket
 {
     readonly SemaphoreSlim sending = new(1, 1);
     WebSocketMessage message;

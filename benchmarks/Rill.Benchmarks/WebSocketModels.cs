@@ -13,7 +13,7 @@ internal static class WebSocketModels
 {
     internal static readonly string[] Names =
         ["ws-callback", "ws-over-async", "ws-over-async-helper", "ws-over-async-pool", "async-over-ws", "async-over-ws-pool", "async-over-ws-direct",
-            "async-over-ws-app", "async-over-ws-app-direct"];
+            "ws-over-async-app", "async-over-ws-app", "async-over-ws-app-direct"];
 
     internal static IServerControl Start(string model, Options options) => model switch
     {
@@ -21,6 +21,7 @@ internal static class WebSocketModels
         "ws-over-async" => OverAsync(options, StreamWebSocket.Echo),
         "ws-over-async-helper" => OverAsync(options, StreamWebSocket.HelperEcho),
         "ws-over-async-pool" => OverAsync(options, StreamWebSocket.PoolEcho),
+        "ws-over-async-app" => OverAsync(options, c => AsyncMessageSocket.Run(c, AppEcho)),
         "async-over-ws" => AsyncOver(options, HandlerThread.Worker, Echo),
         "async-over-ws-pool" => AsyncOver(options, HandlerThread.Pool, Echo),
         "async-over-ws-direct" => AsyncOver(options, HandlerThread.Pool, Echo, Native.Write),
@@ -48,7 +49,7 @@ internal static class WebSocketModels
 
     // What an application does with a System.Net.WebSockets.WebSocket: receive into its own
     // buffer, then await one send for each message.
-    static async Task AppEcho(MessageWebSocket socket)
+    static async Task AppEcho(IMessageSocket socket)
     {
         var buffer = new byte[4096];
         while (true)
@@ -58,7 +59,8 @@ internal static class WebSocketModels
             if (message.Data.Length > buffer.Length) buffer = new byte[message.Data.Length];
             message.Data.CopyTo(buffer);
             AppWork.Run();
-            await socket.SendAsync(message.Type, buffer.AsSpan(0, message.Data.Length));
+            socket.Write(message.Type, buffer.AsSpan(0, message.Data.Length));
+            await socket.FlushAsync();
         }
     }
 }
