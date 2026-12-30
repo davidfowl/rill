@@ -94,7 +94,16 @@ Building with .NET 11 runtime-async was slower here. The echo handler took 127-2
 
 ### Part of this layer
 
-The gap between the last two rows of the table, 32-56 ns and about 460 bytes, can be reduced without touching the core. The connection, its scheduler, lock, queue, two operations and a wrapper state machine are separate objects.
+The tables above were measured before revision `dc174ac` removed objects from the layer. It detects a finished handler at the end of each turn instead of wrapping it in another async method, completes reads and writes without synchronization, and creates a queue only when a second continuation is waiting. On the same machines:
+
+| | x64 before | x64 after | Arm64 before | Arm64 after |
+|---|---:|---:|---:|---:|
+| Heap per idle connection | 897 B | 617 B | 895 B | 615 B |
+| One read and one write, no kernel | 150 ns | 145 ns | 200 ns | 172 ns |
+| Server CPU, 16-byte echo | | -0.1% | | -1.6% |
+| Server CPU, Redis | | +0.4% | | -1.8% |
+
+The memory saving is clear. The CPU changes are within noise on x64 and close to it on Arm64. The cost is more code here, and awaiting a pending operation from another thread throws.
 
 ### Part of the core
 
@@ -122,7 +131,7 @@ It removes allocation. It does not measurably change server CPU for socket reads
 | Reused `ManualResetValueTaskSourceCore` | 94 ns | 158 ns | 0 | 0%, -1% |
 | Reused source written for turns | 82 ns | 109 ns | 0 | -1%, -5% |
 
-`Rill.Async` uses the second form. The third needs no synchronization because one thread at a time awaits and completes. Putting it in `Rill.Async` saved 16 bytes per connection and up to 32 ns on Arm64, but server CPU stayed within 1%. The runtime's version is less code and safe to await from another thread, so it stayed.
+`Rill.Async` uses the third form. It needs no synchronization because one thread at a time awaits and completes. By itself it did not measurably change server CPU. It also lets the layer see that a handler is waiting on its own operation, which is what makes the wrapper method unnecessary.
 
 It matters more for outside work. This changes only what completes the wait:
 
