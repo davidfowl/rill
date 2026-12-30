@@ -160,6 +160,7 @@ public sealed partial class Server<TProtocol, TState>
                 else if (c.Dispatch == Dispatch.Owned) c.Dispatch = Dispatch.RepeatWake;
                 return;
             }
+            if (!timer && config.LazyPause && IgnoreWhilePaused(ref c)) return;
             if (wake) c.Woken = true;
             else if (timer) c.TimerReady = true;
             if (!Poll.Persistent && c.Armed)
@@ -170,6 +171,15 @@ public sealed partial class Server<TProtocol, TState>
                 else c.Armed = false;
             }
             if (!Append(id, ref c) && !timer) Repeats++;
+        }
+
+        // There is nothing to do for this event until reads resume, which arms
+        // interest again and reports data that is still waiting.
+        bool IgnoreWhilePaused(ref Connection c)
+        {
+            if (!c.Paused || c.Closing || !c.Armed || c.WatchingWrite || c.Dispatch != Dispatch.Idle || !c.Pending.IsEmpty) return false;
+            Disarm(ref c);
+            return true;
         }
 
         void Disarm(ref Connection c)
@@ -212,7 +222,7 @@ public sealed partial class Server<TProtocol, TState>
             if (result == Outcome.Runnable) { Append(id, ref c); return; }
             if (result == Outcome.Paused)
             {
-                if (c.Armed) Disarm(ref c);
+                if (c.Armed && (c.WatchingWrite || !config.LazyPause)) Disarm(ref c);
                 return;
             }
             bool write = result == Outcome.Write;
@@ -271,6 +281,7 @@ public sealed partial class Server<TProtocol, TState>
                 if (terminal) c.RequireDrain = true;
 #endif
                 if (c.Dispatch == Dispatch.Queued) { Repeats++; continue; }
+                if (config.LazyPause && IgnoreWhilePaused(ref c)) continue;
                 c.Dispatch = Dispatch.Queued;
                 tags[n++] = (int)tag;
             }

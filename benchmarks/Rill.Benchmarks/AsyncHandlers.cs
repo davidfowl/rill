@@ -17,6 +17,9 @@ internal static class AsyncHandlers
             "http" => Http,
             "redis" => Redis,
             "ws" => WebSocket,
+            "ping" => Ping,
+            "hop" => Hop,
+            "task" => TaskHop,
             _ => throw new ArgumentException("Unknown protocol")
         };
         return new(options, () => AsyncState.Create(handler, options.MaxResponseBytes));
@@ -25,6 +28,53 @@ internal static class AsyncHandlers
     static void Reset(AsyncConnection c)
     {
         if (ProtocolDriver.Timed) c.SetDeadline(Idle);
+    }
+
+    internal static async Task Ping(AsyncConnection c)
+    {
+        var reply = new byte[PingProtocol.Bytes];
+        Reset(c);
+        while (await c.ReadAsync())
+        {
+            if (!Take(c, reply)) continue;
+            await c.WriteAsync(reply);
+        }
+    }
+
+    static bool Take(AsyncConnection c, byte[] reply)
+    {
+        if (c.Input.Length < reply.Length) return false;
+        c.Input[..reply.Length].CopyTo(reply);
+        c.Consume(reply.Length);
+        Reset(c);
+        return true;
+    }
+
+    // Wait for work that finishes on the thread pool, without allocating for it.
+    static async Task Hop(AsyncConnection c)
+    {
+        var reply = new byte[PingProtocol.Bytes];
+        var hop = new PoolHop();
+        Reset(c);
+        while (await c.ReadAsync())
+        {
+            if (!Take(c, reply)) continue;
+            await hop.Run();
+            await c.WriteAsync(reply);
+        }
+    }
+
+    // The same wait written the way an application would.
+    static async Task TaskHop(AsyncConnection c)
+    {
+        var reply = new byte[PingProtocol.Bytes];
+        Reset(c);
+        while (await c.ReadAsync())
+        {
+            if (!Take(c, reply)) continue;
+            await Task.Run(static () => { });
+            await c.WriteAsync(reply);
+        }
     }
 
     static async Task Http(AsyncConnection c)

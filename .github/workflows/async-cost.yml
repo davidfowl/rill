@@ -1,0 +1,63 @@
+name: Async handler cost
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['perf/**', 'claude/**']
+    paths:
+      - '.github/workflows/async-cost.yml'
+      - 'scripts/async-cost.sh'
+      - 'src/Rill.Async/**'
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+        part: [core, models, apps, foreign, tools-ping, tools-hop, tools-task, tools-idle]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ matrix.part == 'core' && '0' || '1' }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - run: dotnet build benchmarks/Rill.Benchmarks -c Release
+      - name: Install strace and perf
+        if: startsWith(matrix.part, 'tools')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y strace linux-tools-generic
+      - name: Measure
+        run: |
+          export RESULTS=$PWD/artifacts/async-cost
+          case $PART in
+            tools-idle) WORKS= bash scripts/async-cost.sh tools ;;
+            tools-*)
+              if /usr/bin/perf version; then export PROFILE_PERF=/usr/bin/perf
+              else PROFILE_PERF=$(find /usr/lib/linux-tools -name perf | sort -V | tail -1); export PROFILE_PERF; fi
+              WORKS=${PART#tools-} IDLE= bash scripts/async-cost.sh tools ;;
+            *) bash scripts/async-cost.sh "$PART" ;;
+          esac
+      - name: Preserve records
+        if: always()
+        run: |
+          for file in artifacts/async-cost/*; do
+            echo "BEGIN ${file##*/}"
+            cat "$file"
+            echo "END ${file##*/}"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: async-cost-${{ matrix.part }}-${{ matrix.runner }}
+          path: artifacts/async-cost

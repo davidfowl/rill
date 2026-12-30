@@ -21,6 +21,11 @@ static class AsyncTests
     {
         foreach (var policy in Enum.GetValues<Scheduling>())
             RunBackend(new() { Workers = 3, Policy = policy, CaptureFaults = true });
+        foreach (var policy in Enum.GetValues<Scheduling>())
+            RunBackend(new() { Workers = 3, Policy = policy, LazyPause = true, CaptureFaults = true });
+        RunBackend(new() { Workers = 2, LazyPause = true, FinishReadyBatch = true, CaptureFaults = true });
+        if (OperatingSystem.IsLinux())
+            RunBackend(new() { Workers = 2, LazyPause = true, BalancedPoll = EpollMode.Edge, CaptureFaults = true });
         RunBackend(new() { Workers = 2, ConnectionTimers = TimerIndex.HierarchicalWheel, CaptureFaults = true });
         if (OperatingSystem.IsWindows()) RunBackend(new() { Workers = 2, UseIocp = true, CaptureFaults = true });
         if (OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("RILL_TEST_RING") == "1")
