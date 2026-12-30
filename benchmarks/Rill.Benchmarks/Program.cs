@@ -103,7 +103,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
         "floor" or "floor-timed" when work == "ping" => new Server<FloorProtocol<CoreSignal>, FloorState<CoreSignal>>(options),
         "floor-task" when work == "ping" => new Server<FloorProtocol<TaskSignal>, FloorState<TaskSignal>>(options),
         "floor-source" when work == "ping" => new Server<FloorProtocol<TurnSignal>, FloorState<TurnSignal>>(options),
-        "async" or "async-timed" => AsyncHandlers.Start(work, options),
+        "async" or "async-token" or "async-timed" => AsyncHandlers.Start(work, options),
         "direct" when work == "redis" => new Server<DirectCacheProtocol, CacheState>(options),
         "shared" when work == "http" => new Server<SharedHttpProtocol, SharedHttpState>(options,
             () => new SharedHttpState(shared!)),

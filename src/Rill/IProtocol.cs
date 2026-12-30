@@ -26,6 +26,34 @@ public readonly struct ConnectionWaker
     public void Wake() => home?.Wake(id);
 }
 
+/// <summary>Reaches a connection from code that cannot take a ConnectionContext, such
+/// as a class that runs inside a callback. Unlike the context it can be stored. Use it
+/// only on the thread running one of this connection's callbacks. The runtime checks
+/// that the connection is still the same one, but cannot check the thread.</summary>
+public readonly struct ConnectionHandle
+{
+    readonly Timers? home;
+    readonly long id;
+    readonly bool reading;
+    internal ConnectionHandle(Timers home, long id, bool reading) { this.home = home; this.id = id; this.reading = reading; }
+
+    /// <summary>Get the context again, with what the callback that made this handle
+    /// allowed. Only a handle made in OnRead can consume input.</summary>
+    /// <exception cref="ObjectDisposedException">That connection has ended.</exception>
+    public ConnectionContext GetContext()
+    {
+        if (home?.Table is not { } table) throw new InvalidOperationException("The handle is empty.");
+        return new(ref table.Find(id), (int)id, home, table.MaxResponse, reading);
+    }
+}
+
+// Lets a handle find its slot without knowing the protocol's types.
+internal abstract class ConnectionTable
+{
+    internal int MaxResponse { get; init; }
+    internal abstract ref Connection Find(long tag);
+}
+
 /// <summary>Borrowed for the duration of a protocol callback. Copies refer to the same slot.</summary>
 public readonly ref struct ConnectionContext
 {
@@ -55,6 +83,11 @@ public readonly ref struct ConnectionContext
     /// RIO sockets only support registered I/O. Cancellation can close one before OnClose.</summary>
     public nint DangerousGetSocketHandle() => slot.Fd == -1
         ? throw new ObjectDisposedException("Socket") : slot.Fd;
+
+    /// <summary>The input of the current OnRead that is not consumed yet, or empty in
+    /// other callbacks. Unlike the span it can be stored, but Rill reuses the memory,
+    /// so do not read it after the callback returns.</summary>
+    public ReadOnlyMemory<byte> InputMemory => reading ? new(slot.Input, slot.Start, slot.End - slot.Start) : default;
 
     /// <summary>Advance through the current OnRead input. Unconsumed bytes stay buffered.</summary>
     public void Consume(int count)
@@ -108,6 +141,8 @@ public readonly ref struct ConnectionContext
     public void ResumeReads() => slot.Paused = false;
     /// <summary>Get a handle that can outlive this callback and request OnWake.</summary>
     public ConnectionWaker GetWaker() => new(timers, Id);
+    /// <summary>Get a handle that a class can store and use during callbacks.</summary>
+    public ConnectionHandle GetHandle() => new(timers, Id, reading);
     public void Yield() => slot.Yielding = true;
 
     /// <summary>Flush any pending write, then close gracefully. The peer sees

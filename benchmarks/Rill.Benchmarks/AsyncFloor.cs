@@ -111,9 +111,12 @@ internal sealed class PoolSource : IValueTaskSource, IThreadPoolWorkItem
     }
     public void Execute()
     {
-        next = Interlocked.Exchange(ref continuation, completed);
-        if (next == null) return; // The handler has not awaited yet and will see the result.
-        if (context == null) next(state);
+        // If the handler has not awaited yet it can now see the result and start the next
+        // wait, so this must not touch the fields again.
+        var action = Interlocked.Exchange(ref continuation, completed);
+        if (action == null) return;
+        next = action;
+        if (context == null) action(state);
         else context.Post(resume, this);
     }
     void Check(short token) { if (token != version) throw new InvalidOperationException(); }

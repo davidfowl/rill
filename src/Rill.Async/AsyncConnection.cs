@@ -1,10 +1,6 @@
-using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks.Sources;
-
-// Pointers to ConnectionTurn target a live stack frame, which the GC still scans.
-#pragma warning disable CS8500
 
 namespace Rill.Async;
 
@@ -14,16 +10,7 @@ namespace Rill.Async;
 /// the worker and every connection on it. Await each ValueTask once.</summary>
 public sealed class AsyncConnection
 {
-    const int DeadlineTimer = 1, DelayTimer = 2;
-
-    // Lives on the callback's stack. The handler reaches it through a pointer that
-    // is cleared before the callback returns. Spans it hands out cannot cross an
-    // await, so user code cannot hold one past the callback either.
-    ref struct ConnectionTurn
-    {
-        internal ConnectionContext Context;
-        internal ReadOnlySpan<byte> Input;
-    }
+    const int DelayTimer = 1;
 
     readonly Func<AsyncConnection, Task> handler;
     readonly int maxWrite;
@@ -32,7 +19,10 @@ public sealed class AsyncConnection
     Operation? delay;
     CancellationTokenSource? closing;
 
-    unsafe void* turn;
+    // Both belong to the callback that is running. turnThread says which thread that
+    // is. Outside one it is zero and neither may be used.
+    ConnectionHandle handle;
+    ReadOnlyMemory<byte> input;
     int turnThread;
     // Buffered bytes the handler has looked at. After a read that consumed nothing,
     // the next one needs more than this, or an incomplete frame would spin.
@@ -40,7 +30,7 @@ public sealed class AsyncConnection
     bool progressed;
     ReadOnlyMemory<byte> unsent;
     Task? running;
-    bool opened, aborted, finished, observed;
+    bool opened, aborted, finished, observed, canceled;
     volatile bool closed;
     Exception? error;
 
@@ -57,8 +47,7 @@ public sealed class AsyncConnection
 
     /// <summary>Cancelled when the connection closes. A handler waiting on something
     /// other than the socket does not read, so a peer that disconnects then goes
-    /// unnoticed until the next read or write. Letting the resulting
-    /// OperationCanceledException escape the handler is not a fault.</summary>
+    /// unnoticed until the next read or write.</summary>
     public CancellationToken Closed
     {
         get
@@ -76,14 +65,9 @@ public sealed class AsyncConnection
         }
     }
 
-    unsafe ref ConnectionTurn Turn
+    void CheckTurn()
     {
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        get
-        {
-            if (turnThread != Environment.CurrentManagedThreadId) ThrowOutsideTurn();
-            return ref *(ConnectionTurn*)turn;
-        }
+        if (turnThread != Environment.CurrentManagedThreadId) ThrowOutsideTurn();
     }
 
     static void ThrowOutsideTurn() => throw new InvalidOperationException(
@@ -91,12 +75,17 @@ public sealed class AsyncConnection
 
     /// <summary>Wait for input. True means Input has data. False means the connection
     /// closed. If the handler consumed part of the input, the rest is returned at once.
-    /// If it looked at the input and consumed nothing, this waits for more bytes.</summary>
-    public ValueTask<bool> ReadAsync()
+    /// If it looked at the input and consumed nothing, this waits for more bytes.
+    /// Cancelling the token ends the wait and loses no input, so the handler can read
+    /// again.</summary>
+    /// <exception cref="OperationCanceledException">The token was cancelled. If this
+    /// escapes the handler, the connection is aborted and no fault is counted.</exception>
+    public ValueTask<bool> ReadAsync(CancellationToken cancellationToken = default)
     {
         if (closed) return new(false);
-        ref var current = ref Turn;
+        CheckTurn();
         if (aborted) return new(false);
+        if (cancellationToken.IsCancellationRequested) return ValueTask.FromCanceled<bool>(cancellationToken);
         if (read.Waiting) throw new InvalidOperationException("A read is already pending.");
         if (progressed)
         {
@@ -106,8 +95,8 @@ public sealed class AsyncConnection
         }
         // Rill offers buffered input again only when more arrives, so input that the
         // handler has not looked at yet has to be reported here.
-        if (current.Input.Length > examined) return new(true);
-        return read.Start();
+        if (input.Length > examined) return new(true);
+        return read.TryRegister(cancellationToken) ? read.Start() : ValueTask.FromCanceled<bool>(cancellationToken);
     }
 
     /// <summary>Buffered input, valid until the next await. Empty unless this code is
@@ -117,9 +106,10 @@ public sealed class AsyncConnection
         get
         {
             if (closed) return default;
-            var input = Turn.Input;
+            CheckTurn();
             if (input.Length > examined) examined = input.Length;
-            return input;
+            // The compiler stops a span from crossing an await. Memory could.
+            return input.Span;
         }
     }
 
@@ -127,31 +117,36 @@ public sealed class AsyncConnection
     /// anything else.</summary>
     public void Consume(int count)
     {
-        ref var current = ref Turn;
-        if ((uint)count > (uint)current.Input.Length)
+        CheckTurn();
+        if ((uint)count > (uint)input.Length)
             throw new ArgumentOutOfRangeException(nameof(count), "Consume input before the next await.");
         if (count == 0) return;
-        current.Context.Consume(count);
-        current.Input = current.Input[count..];
+        handle.GetContext().Consume(count);
+        input = input[count..];
         progressed = true;
     }
 
     /// <summary>Send a buffer without copying it. Completes when the kernel has accepted
     /// every byte, and the buffer must not change before then. This is where
-    /// backpressure reaches the handler. No input is read while a write is pending.</summary>
+    /// backpressure reaches the handler. No input is read while a write is pending.
+    /// Cancelling a pending write aborts the connection, because the peer may already
+    /// have part of it. If the token was cancelled before the call, nothing is sent and
+    /// the connection stays open.</summary>
     /// <exception cref="ConnectionClosedException">The connection closed first.</exception>
-    public ValueTask WriteAsync(ReadOnlyMemory<byte> data)
+    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
+    public ValueTask WriteAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default)
     {
         if (closed) return ValueTask.FromException(new ConnectionClosedException());
-        ref var current = ref Turn;
+        CheckTurn();
         if (aborted) return ValueTask.FromException(new ConnectionClosedException());
         if (write.Waiting) throw new InvalidOperationException("A write is already pending.");
-        if (data.IsEmpty) return default;
-        Submit(ref current.Context, data);
+        if (!write.TryRegister(cancellationToken)) return ValueTask.FromCanceled(cancellationToken);
+        if (data.IsEmpty) { write.Unregister(); return default; }
+        Submit(handle.GetContext(), data);
         return write.StartVoid();
     }
 
-    void Submit(ref ConnectionContext c, ReadOnlyMemory<byte> data)
+    void Submit(ConnectionContext c, ReadOnlyMemory<byte> data)
     {
         int count = Math.Min(data.Length, maxWrite);
         unsent = data[count..];
@@ -163,53 +158,43 @@ public sealed class AsyncConnection
     /// <summary>Resume after a delay, using a connection timer instead of a
     /// System.Threading.Timer. Only one can be pending. Returns early if the
     /// connection closes.</summary>
-    public ValueTask DelayAsync(TimeSpan duration)
+    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
+    public ValueTask DelayAsync(TimeSpan duration, CancellationToken cancellationToken = default)
     {
         if (closed) return default;
-        ref var current = ref Turn;
+        CheckTurn();
         if (aborted) return default;
         delay ??= new(this);
         if (delay.Waiting) throw new InvalidOperationException("A delay is already pending.");
-        current.Context.ScheduleAfter(duration, DelayTimer);
+        if (!delay.TryRegister(cancellationToken)) return ValueTask.FromCanceled(cancellationToken);
+        handle.GetContext().ScheduleAfter(duration, DelayTimer);
         return delay.StartVoid();
-    }
-
-    /// <summary>Abort the connection unless this is called again, or cleared, within the
-    /// time given. It covers idle reads, stalled writes and slow handler work.</summary>
-    public void SetDeadline(TimeSpan duration)
-    {
-        if (closed) return;
-        ref var current = ref Turn;
-        if (!aborted) current.Context.ScheduleAfter(duration, DeadlineTimer);
-    }
-
-    public void ClearDeadline()
-    {
-        if (!closed) Turn.Context.CancelTimer(DeadlineTimer);
     }
 
     /// <summary>Discard unsent output and close at once. Pending operations finish as closed.</summary>
     public void Abort()
     {
-        if (!closed) AbortTurn(ref Turn.Context);
+        if (closed) return;
+        CheckTurn();
+        AbortTurn(handle.GetContext());
     }
 
-    void AbortTurn(ref ConnectionContext c)
+    void AbortTurn(ConnectionContext c)
     {
         aborted = true;
         unsent = default;
         c.Abort();
     }
 
-    internal unsafe void Run(ref ConnectionContext context, TurnKind kind, ReadOnlySpan<byte> input = default, int timerId = 0)
+    internal void Run(ref ConnectionContext context, TurnKind kind)
     {
         // Nothing to unwind if the server stopped before the first turn.
         if (kind == TurnKind.Close && !opened) { closed = true; return; }
 
-        var current = new ConnectionTurn { Context = context, Input = input };
         var previous = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(scheduler);
-        turn = &current;
+        handle = context.GetHandle();
+        input = context.InputMemory;
         turnThread = Environment.CurrentManagedThreadId;
         try
         {
@@ -225,12 +210,11 @@ public sealed class AsyncConnection
                     if (read.Waiting && input.Length > examined) read.Complete(true);
                     break;
                 case TurnKind.Writable:
-                    if (!unsent.IsEmpty) Submit(ref current.Context, unsent);
+                    if (!unsent.IsEmpty) Submit(context, unsent);
                     else if (write.Waiting) write.Complete(true);
                     break;
                 case TurnKind.Timer:
-                    if (timerId == DeadlineTimer) AbortTurn(ref current.Context);
-                    else if (delay is { Waiting: true }) delay.Complete(true);
+                    if (delay is { Waiting: true }) delay.Complete(true);
                     break;
                 case TurnKind.Wake:
                     scheduler.Drain();
@@ -246,24 +230,25 @@ public sealed class AsyncConnection
                 error = null;
                 ExceptionDispatchInfo.Throw(fault);
             }
-            if (kind != TurnKind.Close) Publish(ref current.Context);
+            if (kind != TurnKind.Close) Publish(context);
         }
         finally
         {
             turnThread = 0;
-            turn = null;
+            input = default;
             SynchronizationContext.SetSynchronizationContext(previous);
             if (kind == TurnKind.Close) scheduler.Detach();
         }
     }
 
     // Tell the protocol what the handler is now waiting for.
-    void Publish(ref ConnectionContext c)
+    void Publish(ConnectionContext c)
     {
         if (aborted) return;
-        if (finished)
+        if (canceled) AbortTurn(c);
+        else if (finished)
         {
-            // Close cancels timers. Flush first so a deadline still covers a stalled peer.
+            // Close stops cancellation. Flush first so a token still covers a stalled peer.
             if (c.CanWrite) c.Close();
             else c.PauseReads();
         }
@@ -275,13 +260,15 @@ public sealed class AsyncConnection
 
     void Close()
     {
+        // Decide before Closed is cancelled below, since the write may use that token.
+        Exception reason = write.CancelRequested ? new OperationCanceledException(write.Token) : new ConnectionClosedException();
         closed = true;
         Interlocked.MemoryBarrier();
         unsent = default;
         try { Volatile.Read(ref closing)?.Cancel(); }
         finally
         {
-            if (write.Waiting) write.Fail(new ConnectionClosedException());
+            if (write.Waiting) write.Fail(reason);
             if (delay is { Waiting: true }) delay.Complete(true);
             if (read.Waiting) read.Complete(false);
         }
@@ -324,21 +311,37 @@ public sealed class AsyncConnection
     {
         finished = true;
         if (running!.IsCompletedSuccessfully) return;
+        if (running.IsCanceled) { canceled = true; return; }
         try { running.GetAwaiter().GetResult(); }
         catch (Exception ex) when (Expected(ex)) { }
         // The end of the turn rethrows this to Rill.
         catch (Exception ex) { error = ex; }
     }
 
-    bool Expected(Exception ex) =>
-        ex is ConnectionClosedException ? closed || aborted :
-        ex is OperationCanceledException canceled && closed && closing is { } source && canceled.CancellationToken == source.Token;
+    bool Expected(Exception ex) => ex is ConnectionClosedException && (closed || aborted);
+
+    // Runs in a turn some time after a token was cancelled. By then the operation may
+    // have finished and another may have started, so ask again.
+    void Cancel(Operation operation)
+    {
+        if (closed || aborted || !operation.CancelRequested) return;
+        var c = handle.GetContext();
+        if (operation == write)
+        {
+            // Rill may still be using the buffer. Close completes the await.
+            AbortTurn(c);
+            return;
+        }
+        if (operation == delay) c.CancelTimer(DelayTimer);
+        operation.Fail(new OperationCanceledException(operation.Token));
+    }
 
     // Reusable completion. Awaiting and completing both happen in turns, which never
     // overlap, so this needs none of ManualResetValueTaskSourceCore's synchronization.
     // Continuations run inline, which is where the handler's context would send them.
     sealed class Operation(AsyncConnection owner) : IValueTaskSource<bool>, IValueTaskSource
     {
+        readonly AsyncConnection owner = owner;
         Action<object?>? continuation;
         object? state;
         Exception? error;
@@ -353,6 +356,38 @@ public sealed class AsyncConnection
             error = null;
             return ++version;
         }
+        static readonly SendOrPostCallback cancel = static state => { var it = (Operation)state!; it.owner.Cancel(it); };
+        CancellationTokenRegistration registration;
+        internal CancellationToken Token => registration.Token;
+        internal bool CancelRequested => Waiting && registration.Token.IsCancellationRequested;
+
+        // Tokens can be cancelled on any thread, so cancellation asks for a turn. A new
+        // registration for each wait costs more than keeping one, but
+        // CancellationTokenSource.TryReset drops registrations without telling us.
+        // Returns false if the token is already cancelled.
+        internal bool TryRegister(CancellationToken token)
+        {
+            if (!token.CanBeCanceled) return true;
+            if (token.IsCancellationRequested) return false;
+            registration = token.UnsafeRegister(static state =>
+            {
+                var it = (Operation)state!;
+                it.owner.scheduler.Post(cancel, it);
+            }, this);
+            // Registering on a token cancelled meanwhile runs the callback at once and
+            // returns nothing to ask later.
+            if (!token.IsCancellationRequested) return true;
+            Unregister();
+            return false;
+        }
+
+        // Do not wait for a callback in progress. Cancel ignores one that comes late.
+        internal void Unregister()
+        {
+            registration.Unregister();
+            registration = default;
+        }
+
         // An async method registers itself, and the task it returned is the same object.
         // If a runtime ever passes something else, Settle only does more work.
         internal bool Resumes(Task task) => Waiting && ReferenceEquals(state, task);
@@ -365,6 +400,7 @@ public sealed class AsyncConnection
             result = value;
             // Clear these first. The continuation usually starts the next operation.
             Waiting = false;
+            if (registration != default) Unregister();
             var next = continuation;
             var argument = state;
             state = null;
@@ -393,10 +429,15 @@ public sealed class AsyncConnection
             Check(token);
             if (Waiting)
             {
-                if (owner.turnThread != Environment.CurrentManagedThreadId) ThrowOutsideTurn();
+                owner.CheckTurn();
                 return ValueTaskSourceStatus.Pending;
             }
-            return error == null ? ValueTaskSourceStatus.Succeeded : ValueTaskSourceStatus.Faulted;
+            return error switch
+            {
+                null => ValueTaskSourceStatus.Succeeded,
+                OperationCanceledException => ValueTaskSourceStatus.Canceled,
+                _ => ValueTaskSourceStatus.Faulted
+            };
         }
 
         public void OnCompleted(Action<object?> action, object? value, short token, ValueTaskSourceOnCompletedFlags flags)

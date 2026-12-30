@@ -8,15 +8,15 @@ using var server = new AsyncServer(Echo, new Options { Port = 8080 });
 static async Task Echo(AsyncConnection c)
 {
     var reply = new byte[4096];
-    c.SetDeadline(TimeSpan.FromSeconds(30));
-    while (await c.ReadAsync())
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+    while (await c.ReadAsync(timeout.Token))
     {
         int length = c.Input.IndexOf((byte)'\n') + 1;
         if (length == 0) continue;
         c.Input[..length].CopyTo(reply);
         c.Consume(length);
-        c.SetDeadline(TimeSpan.FromSeconds(30));
-        await c.WriteAsync(reply.AsMemory(0, length));
+        timeout.CancelAfter(TimeSpan.FromSeconds(30)); // Restart the idle timeout.
+        await c.WriteAsync(reply.AsMemory(0, length), timeout.Token);
     }
 }
 ```
@@ -32,6 +32,7 @@ Rill chose these. Each has a cost.
 | Reads happen only when the handler asks | A slow handler slows its own client | A handler waiting on outside work does not see the peer leave |
 | Input is borrowed until the next await | No copy | Copy what you need to keep |
 | Output is borrowed until `WriteAsync` completes | No copy | The buffer cannot be reused earlier |
+| Timeouts and cancellation use `CancellationToken` | Standard .NET code. Tokens combine with shutdown and flow into library calls | Memory for each token, and only waits that receive it are covered |
 | Completions are reused | Reads and writes allocate nothing | Await each `ValueTask` once, and only from the handler |
 
 Reading and writing can both be pending, so a handler can push data while it waits for input. Only a stalled write holds reads back.
@@ -45,7 +46,7 @@ Reading and writing can both be pending, so a handler can push data while it wai
 | Return without consuming | Call `ReadAsync` again. It waits for more bytes |
 | `Write`, then `OnWritable` | `await c.WriteAsync(buffer)` |
 | `PauseReads` and `ResumeReads` | Automatic. Rill reads only while the handler has a read pending |
-| `OnTimer` | `await c.DelayAsync(...)` or `c.SetDeadline(...)` |
+| `OnTimer` | `await c.DelayAsync(...)`, or a `CancellationTokenSource` with `CancelAfter` |
 | `GetWaker` and `OnWake` | `await` anything else, such as `Task.Delay` or a database call |
 | `OnClose` | `ReadAsync` returns false, `WriteAsync` throws `ConnectionClosedException`, `c.Closed` is cancelled |
 | `Close` | Return from the handler |
@@ -60,7 +61,10 @@ Reading and writing can both be pending, so a handler can push data while it wai
 - `ConfigureAwait(false)` in the handler leaves the connection. Using the connection from there, or awaiting one of its pending operations, throws `InvalidOperationException`. Libraries that use it internally are fine.
 - One read, one write and one delay can be pending at a time. Await each `ValueTask` once.
 - A handler waiting on something other than the socket does not read, so it does not notice that the peer has left until its next read or write.
-- Nothing times out by default. `SetDeadline` aborts the connection unless it is refreshed. It covers idle peers, stalled writes and slow handler work.
+- Nothing times out by default. Pass a `CancellationToken` to each wait it should cover, including outside work.
+- Cancelling a read or a delay throws `OperationCanceledException` and leaves the connection usable. No input is lost.
+- Cancelling a pending write aborts the connection, because the peer may already have part of it. If the token was cancelled before the call, nothing is sent and the connection stays open.
+- An `OperationCanceledException` that escapes the handler aborts the connection without counting a fault. This includes cancellations from your own dependencies, so catch those if you want them counted.
 - After the connection closes there are no more turns. If the handler is still waiting on other work, the rest of it runs on the thread pool. An exception thrown there reaches `TaskScheduler.UnobservedTaskException`, not `Stats.Faults`.
 
 ## What it costs
@@ -105,9 +109,37 @@ The tables above were measured before revision `dc174ac` removed objects from th
 
 The memory saving is clear. The CPU changes are within noise on x64 and close to it on Arm64. The cost is more code here, and awaiting a pending operation from another thread throws.
 
+### Cancellation
+
+At `2cb9e85`, against the same layer at `28dc7cb` with its old `SetDeadline`, a connection timer. "Token" passes one that never fires. "Timeout" also calls `CancelAfter` for every request. CPU is the change against `SetDeadline`. The same build varied by up to 3%.
+
+| | `SetDeadline` | No token | Token | Timeout |
+|---|---:|---:|---:|---:|
+| Server CPU, 16-byte echo, x64 | | -6% | -4% | 0% |
+| Server CPU, 16-byte echo, Arm64 | | -5% | -4% | 0% |
+| Server CPU, Redis, x64 | | -1% | -1% | +2% |
+| Server CPU, Redis, Arm64 | | -5% | -6% | 0% |
+| Heap per idle connection | 617 B | 655 B | 850 B | 945 B |
+
+A standard idle timeout costs the same CPU as the connection timer it replaced. The price is about 330 B for each connection that uses one, mostly the `CancellationTokenSource`, its registration and its timer.
+
+### A handle instead of a pointer
+
+The layer used to keep a raw pointer to the callback's `ConnectionContext`. It now stores a [`ConnectionHandle`](protocol.md#use-a-connection-from-a-class), which looks the connection up again on each use. No code in the layer is `unsafe`. Against the pointer at `03c0547`:
+
+| | x64 | Arm64 |
+|---|---:|---:|
+| One read and one write, no kernel | 122 to 136 ns | 188 to 225 ns |
+| Server CPU, 16-byte echo | +0.4% | +0.5% |
+| Server CPU, Redis | +0.8% | -2% |
+| Heap per idle connection | +31 B | +32 B |
+
+The CPU changes over TCP are within noise.
+
 ### Part of the core
 
 - **`OnWake`** is the one feature the pattern needed. Existing callback protocols did not get measurably slower.
+- **`GetHandle` and `InputMemory`** let the layer drop unsafe code. Callbacks that do not call them run no new code, and the connection slot did not grow.
 - **Pausing reads** used to cost two `epoll_ctl` calls per outside wait in either model. Now Rill leaves level-triggered interest in place and removes it only if input arrives during the pause. The other pollers did not change.
 
 Change in callback CPU per request from the cheaper pause, at `2e1265e`. The async handlers changed by similar amounts.

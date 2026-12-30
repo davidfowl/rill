@@ -18,7 +18,7 @@ public sealed partial class Server<TProtocol, TState>
 
     // Slot 0 is the empty queue sentinel. Pages never move, and a page cannot be
     // released while any worker owns a slot in it. Only admission and close lock.
-    internal sealed class Slots
+    internal sealed class Slots : ConnectionTable
     {
         // Storage geometry, independent of scheduling and MaxConnections.
         // One bit of Page.Free per slot. Six low index bits select that bit.
@@ -77,6 +77,14 @@ public sealed partial class Server<TProtocol, TState>
             }
             return [];
         }
+
+        internal override ref Connection Find(long tag)
+        {
+            var slot = Resolve(tag);
+            if (slot.IsEmpty) ThrowEnded();
+            return ref slot[0].Transport;
+        }
+        static void ThrowEnded() => throw new ObjectDisposedException("Connection");
 
         internal int Add(in Connection value, in TState state)
         {

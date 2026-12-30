@@ -45,11 +45,11 @@ public readonly struct AsyncProtocol : IProtocol<AsyncState>
     public static void OnOpen(ref ConnectionContext c, ref AsyncState state) =>
         state.Connection.Run(ref c, TurnKind.Open);
     public static void OnRead(ref ConnectionContext c, ref AsyncState state, ReadOnlySpan<byte> input) =>
-        state.Connection.Run(ref c, TurnKind.Read, input);
+        state.Connection.Run(ref c, TurnKind.Read);
     public static void OnWritable(ref ConnectionContext c, ref AsyncState state) =>
         state.Connection.Run(ref c, TurnKind.Writable);
     public static void OnTimer(ref ConnectionContext c, ref AsyncState state, int timerId) =>
-        state.Connection.Run(ref c, TurnKind.Timer, timerId: timerId);
+        state.Connection.Run(ref c, TurnKind.Timer);
     public static void OnWake(ref ConnectionContext c, ref AsyncState state) =>
         state.Connection.Run(ref c, TurnKind.Wake);
     public static void OnClose(ref ConnectionContext c, ref AsyncState state) =>

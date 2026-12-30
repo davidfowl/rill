@@ -99,7 +99,7 @@ public sealed partial class Server<TProtocol, TState>
             // ignored during a pause is reported again. An edge would be lost, and
             // one-shot interest is already spent when the pause begins.
             lazyPause = config.LazyPause && Poll.Persistent && !Poll.Edge;
-            Timers = new Timers(Poll, Thread, config.ConnectionTimers, ownerOnly: !canSteal) { Wakes = admissions };
+            Timers = new Timers(Poll, Thread, config.ConnectionTimers, ownerOnly: !canSteal) { Wakes = admissions, Table = server.live };
         }
 
         // Open on a worker even if the client is waiting for a greeting.

@@ -8,6 +8,7 @@
 #   pause    read interest kept across a pause, with clients that send during it
 #   sources  Task, the runtime's IValueTaskSource core and a hand-written source
 #   layer    Rill.Async at an older revision (LAYER) against this one
+#   handle   Rill.Async on a stack pointer (POINTER) against ConnectionHandle
 #   tools    GC, allocation, thread, syscall and CPU detail from external tools
 # The timed parts alternate variants and run one of them twice as a noise control.
 set -euo pipefail
@@ -128,15 +129,32 @@ sources)
     "source|$app|RILL_API=async-timed|hop-source"
   ;;
 layer)
-  old=$(worktree layer "${LAYER:-46893dc}")
-  for name in before after; do
-    if [[ $name == before ]]; then dll=$old; else dll=$app; fi
-    dotnet "$dll" async-cost callbacks > "$out/callbacks-$name.csv"
-    RILL_API=async-timed dotnet "$dll" async-cost idle ping 2000 | sed "s/^/$name,/" >> "$out/idle.csv"
+  # The default revision has SetDeadline, a connection timer, in place of tokens.
+  old=$(worktree layer "${LAYER:-28dc7cb61f4ed6d9d58c7df804707f3e8b7f95dc}")
+  for spec in "before-none|$old|async" "before-deadline|$old|async-timed" "none|$app|async" "token|$app|async-token" "timeout|$app|async-timed"; do
+    IFS='|' read -r name dll api <<< "$spec"
+    RILL_API=$api dotnet "$dll" async-cost idle ping 2000 | sed "s/^/$name,/" >> "$out/idle.csv"
   done
-  for work in ping redis hop; do
-    bench $work "before|$old|RILL_API=async-timed" "before-again|$old|RILL_API=async-timed" \
-      "after|$app|RILL_API=async-timed" "callback|$app|RILL_API=inline-timed"
+  dotnet "$app" async-cost callbacks > "$out/callbacks.csv"
+  dotnet "$old" async-cost callbacks > "$out/callbacks-before.csv"
+  for work in ping redis; do
+    bench $work "before-deadline|$old|RILL_API=async-timed" "before-deadline-again|$old|RILL_API=async-timed" "before-none|$old|RILL_API=async" \
+      "none|$app|RILL_API=async" "token|$app|RILL_API=async-token" "timeout|$app|RILL_API=async-timed"
+  done
+  ;;
+handle)
+  old=$(worktree pointer "${POINTER:-03c05473cec6d4a091a3d055cde752f32d863c53}")
+  dotnet "$old" async-cost callbacks > "$out/callbacks-pointer.csv"
+  dotnet "$app" async-cost callbacks > "$out/callbacks-handle.csv"
+  dotnet "$old" async-cost callbacks > "$out/callbacks-pointer-again.csv"
+  dotnet "$app" async-cost callbacks > "$out/callbacks-handle-again.csv"
+  for name in pointer handle; do
+    if [[ $name == pointer ]]; then dll=$old; else dll=$app; fi
+    RILL_API=async dotnet "$dll" async-cost idle ping 2000 | sed "s/^/$name,/" >> "$out/idle.csv"
+  done
+  for work in ping redis; do
+    bench $work "pointer|$old|RILL_API=async" "pointer-again|$old|RILL_API=async" "handle|$app|RILL_API=async" \
+      "callback-before|$old|RILL_API=inline" "callback-after|$app|RILL_API=inline"
   done
   ;;
 nospin)
