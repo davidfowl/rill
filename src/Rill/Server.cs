@@ -323,9 +323,9 @@ public sealed partial class Server<TProtocol, TState> : IDisposable, IServerCont
 #if RILL_SLOT_STUDY
         if (Environment.GetEnvironmentVariable("RILL_AOT_FINISH_BATCH") is { } finish)
             config = config with { FinishReadyBatch = finish == "1" };
-        live = new Slots(config.MaxConnections, Environment.GetEnvironmentVariable("RILL_GROUP_SLOTS") == "1" ? config.Workers : 1);
+        live = new Slots(config.MaxConnections, Environment.GetEnvironmentVariable("RILL_GROUP_SLOTS") == "1" ? config.Workers : 1) { MaxResponse = config.MaxResponseBytes };
 #else
-        live = new Slots(config.MaxConnections);
+        live = new Slots(config.MaxConnections) { MaxResponse = config.MaxResponseBytes };
 #endif
         listener = Native.Listen(config.Port, config.ListenOnAllInterfaces, out int port, config.UseRio, config.KeepAliveSeconds);
         admissionLimit = (int)Math.Clamp(Native.FreeDescriptors() - DescriptorReserve, 1, config.MaxConnections);

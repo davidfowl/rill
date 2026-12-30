@@ -38,6 +38,7 @@ static class AsyncTests
         ForeignAwaits(options);
         LargeWrite(options);
         Cancellation(options);
+        Handles();
         Overlap(options);
         Endings(options);
         Misuse(options);
@@ -216,6 +217,43 @@ static class AsyncTests
 
     // One flow reads while another writes. The writer runs inside the read turn
     // without consuming the partial frame.
+    static void Handles()
+    {
+        static void Throws<T>(Action action, string what) where T : Exception
+        {
+            try { action(); }
+            catch (T) { return; }
+            throw new Exception(what + " did not throw");
+        }
+        var slots = new Server<AsyncProtocol, AsyncState>.Slots(1) { MaxResponse = 4 };
+        var timers = new Timers { Table = slots };
+        int key = slots.Add(new Connection(0, 0) { Input = "xabcdy"u8.ToArray(), Start = 1, End = 5 }, default);
+        ref var slot = ref slots.At(key);
+        var reader = new ConnectionContext(ref slot, key, timers, 4, reading: true);
+        var handle = reader.GetHandle();
+        Check(handle.GetContext().Id == reader.Id, "handle ID");
+        handle.GetContext().Consume(1);
+        Check(slot.Start == 2 && reader.InputMemory.Span.SequenceEqual("bcd"u8), "handle and context share the input");
+        Throws<ArgumentOutOfRangeException>(() => handle.GetContext().Consume(4), "consuming past the input");
+        Throws<ArgumentOutOfRangeException>(() => handle.GetContext().Write(new byte[5]), "a response over the limit");
+        handle.GetContext().Write(new byte[4]);
+        Check(slot.Pending.Length == 4, "write through a handle");
+
+        // The callback decides what a handle allows.
+        var control = new ConnectionContext(ref slot, key, timers, 4);
+        var other = control.GetHandle();
+        Check(control.InputMemory.IsEmpty, "input outside OnRead");
+        Throws<InvalidOperationException>(() => other.GetContext().Consume(1), "consuming outside OnRead");
+        Throws<InvalidOperationException>(() => default(ConnectionHandle).GetContext(), "an empty handle");
+
+        // A handle never reaches the next connection in its slot.
+        slots.Remove(key);
+        Throws<ObjectDisposedException>(() => handle.GetContext().Abort(), "an ended connection");
+        Check(slots.Add(new Connection(0, 0), default) == key, "slot reused");
+        Throws<ObjectDisposedException>(() => handle.GetContext().Abort(), "a reused slot");
+        Check(!slots.At(key).Closing, "reused slot untouched");
+    }
+
     static void Cancellation(Options options)
     {
         int step = 0;

@@ -33,6 +33,15 @@ The context is a borrowed `readonly ref struct`. Both references are valid only 
 
 A context cannot leave its callback. `c.GetWaker()` returns a small handle that can. Store it, finish work on any thread, publish the result somewhere thread-safe and call `waker.Wake()`. The connection then gets an `OnWake` turn on its worker. Several wakes can share one callback, and a callback can run with nothing new to do, so check the published state each time. Waking a closed connection does nothing, even if its slot has been reused. [Rill.Async](async.md) uses this to resume an `await`.
 
+### Use a connection from a class
+
+A context is a `ref struct`, so the compiler keeps it on the stack. A class that runs inside your callbacks can store `c.GetHandle()` instead and call `handle.GetContext()` when it needs the connection. `c.InputMemory` is the current input in a form a class can store. [Rill.Async](async.md) is built on both. Prefer the context where you can use it.
+
+- **The compiler no longer checks the lifetime.** Each `GetContext()` looks up the slot and throws `ObjectDisposedException` if that connection has ended, even if its slot has been reused.
+- **Nothing checks the thread.** Use the handle only on the thread running one of this connection's callbacks. Anywhere else it races with the worker. Use a waker from other threads.
+- **A handle allows what its callback allowed.** Only one made in `OnRead` can consume input, so get a new one in each callback.
+- **Do not read `InputMemory` after the callback returns.** Rill reuses that memory, and later it can hold another connection's bytes.
+
 ### When a field is incomplete
 
 The [streaming RESP parser](../samples/Rill.Bulk/BulkProtocol.cs) shows two ways to make progress. For a short field such as a split `\r\n`, return without consuming it. Rill retains those bytes and tries to read more. For a large body, process the available part, call `Consume(n)` and store the remaining count in `TState`. Never keep the input span across callbacks.

@@ -52,6 +52,8 @@ internal sealed partial class Timers
     // The worker's inbox, shared with admission. Timers already reaches every
     // context, so a waker adds no field to that struct.
     internal System.Collections.Concurrent.ConcurrentQueue<long>? Wakes { get; init; }
+    // Reaches handles the same way.
+    internal ConnectionTable? Table { get; init; }
 
     internal void Wake(long tag)
     {

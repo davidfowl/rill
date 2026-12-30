@@ -53,29 +53,29 @@ static class AsyncCostLab
         where TProtocol : struct, IProtocol<TState> where TState : struct
     {
         const int Count = 64;
-        var timers = new Timers();
-        var slots = new Server<TProtocol, TState>.Slot[Count];
+        // A real table, so that handles can find their slot. Keys count up from one.
+        var slots = new Server<TProtocol, TState>.Slots(Count) { MaxResponse = 4096 };
+        var timers = new Timers { Table = slots };
         var frame = new byte[PingProtocol.Bytes];
         for (int i = 0; i < Count; i++)
         {
-            ref var slot = ref slots[i];
-            slot.Transport.Generation = 1;
-            slot.ProtocolState = create();
+            ref var slot = ref slots.Entry(slots.Add(new Connection(0, 0), create()));
+            slot.Transport.Input = frame;
             var c = new ConnectionContext(ref slot.Transport, i + 1, timers, 4096);
             TProtocol.OnOpen(ref c, ref slot.ProtocolState);
         }
-        return rounds => Pump<TProtocol, TState>(slots, timers, frame, rounds);
+        return rounds => Pump<TProtocol, TState>(ref slots.Entry(1), Count, timers, frame, rounds);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static (double, long) Pump<TProtocol, TState>(Server<TProtocol, TState>.Slot[] slots, Timers timers, byte[] frame, int rounds)
+    static (double, long) Pump<TProtocol, TState>(ref Server<TProtocol, TState>.Slot first, int count, Timers timers, byte[] frame, int rounds)
         where TProtocol : struct, IProtocol<TState> where TState : struct
     {
         long bytes = GC.GetAllocatedBytesForCurrentThread(), start = GetTimestamp(), sent = 0;
         for (int i = 0; i < rounds; i++)
         {
-            int index = i & (slots.Length - 1);
-            ref var slot = ref slots[index];
+            int index = i & (count - 1);
+            ref var slot = ref Unsafe.Add(ref first, index);
             ref var transport = ref slot.Transport;
             transport.Start = 0;
             transport.End = frame.Length;
