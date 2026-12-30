@@ -1,9 +1,16 @@
 # Async handlers
 
-`Rill.Async` hides the callback model. You write one async method per connection. The layer is an ordinary `IProtocol<TState>` that uses only Rill's public API.
+`Rill.Async` runs one async method per connection. The method starts when a client connects and the connection closes when it returns. It is an ordinary `IProtocol<TState>` that uses only Rill's public API.
+
+[Buffers](#who-owns-a-buffer) · [Reading](#reading) · [Writing](#writing) · [Timeouts](#timeouts-and-cancellation) · [Outside work](#outside-work) · [Closing and errors](#closing-and-errors) · [Tradeoffs](#tradeoffs) · [Cost](#cost) · [From callbacks](#coming-from-callbacks)
 
 ```csharp
+using System.Buffers;
+using Rill;
+using Rill.Async;
+
 using var server = new AsyncServer(Echo, new Options { Port = 8080 });
+Console.ReadLine();
 
 static async Task Echo(AsyncConnection c)
 {
@@ -26,178 +33,146 @@ static async Task Echo(AsyncConnection c)
 }
 ```
 
+## Who owns a buffer
+
+Whoever allocates a buffer owns it. The other side borrows it for a set time. Nothing is copied to extend that time.
+
+| Data | Owner | Borrowed by | Until |
+|---|---|---|---|
+| `c.Input` | Rill | Your handler | Your next `await` |
+| The buffer you pass to `WriteAsync` | You | Rill | The `await` on that write finishes, even if it throws |
+
+- **Copy input you want to keep.** The compiler stops a span from crossing an `await`, so most mistakes here do not compile.
+- **Leave a buffer alone while it is being written.** Nothing checks this. If you change it or return it to a pool too early, the client can receive the wrong bytes, or another connection's.
+
+An idle connection holds no input buffer. Anything your handler keeps in a local while it waits does stay in memory, so rent buffers after the read as the example does.
+
+## Reading
+
+`await c.ReadAsync()` returns true when there is input and false when the connection has closed.
+
+- **Call `Consume(n)` for the bytes you have handled**, before awaiting anything else.
+- **If you consume nothing, the next read waits for more bytes.** That is how to wait for the rest of a message. `MaxInputBytes` limits how much can build up, and a message that never fits closes the connection.
+- **If you consume part of the input, the rest comes back from the next read.** Several messages that arrived together need no special handling.
+- **Rill reads only while your handler is waiting for a read.** A handler that is busy slows its own client and nobody else.
+
+`c.Input` is empty after you await a write, a delay or outside work. Read again to get the rest.
+
+## Writing
+
+`await c.WriteAsync(buffer)` finishes when the kernel has accepted every byte. After that the buffer is yours to change, reuse or return.
+
+```csharp
+await c.WriteAsync(buffer);
+buffer[0] = (byte)'b'; // Safe. Rill is done with it.
+await c.WriteAsync(buffer);
+```
+
+- **Accepted does not mean received.** The kernel has its own copy of the bytes, but the client may not have read them. If you need to know, have the client reply.
+- **A slow client makes the wait longer.** Rill keeps your buffer and sends the rest when there is room. This is the backpressure.
+- **One write can be pending at a time.** Starting another before the first finishes throws `InvalidOperationException`.
+- **A failed write also ends the loan.** The exception arrives after Rill has stopped using the buffer, so returning it to a pool in a `finally` is safe.
+- **Any size works.** Rill sends a buffer larger than `MaxResponseBytes` in several pieces.
+
+To prepare the next message while one is being sent, use two buffers. Await each write exactly once.
+
+```csharp
+ValueTask sending = c.WriteAsync(current);
+Fill(next); // Runs before the send. Do not touch current here.
+await sending;
+(current, next) = (next, current);
+```
+
+## Timeouts and cancellation
+
+Nothing times out by default. Reads, writes and delays take a `CancellationToken`, so an idle timeout is a `CancellationTokenSource` that you restart with `CancelAfter`, as in the first example. A wait that does not receive the token is not covered.
+
+| Cancelled while waiting for | What happens |
+|---|---|
+| A read or a delay | The await throws `OperationCanceledException`. The connection stays usable and no input is lost |
+| A write | The connection is aborted, because the client may already have part of the message. Then the await throws |
+| Nothing, because the token was already cancelled | The await throws. Nothing is sent and the connection stays usable |
+
+Catch the exception to say goodbye before closing:
+
+```csharp
+using var idle = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+try
+{
+    if (!await c.ReadAsync(idle.Token)) return;
+}
+catch (OperationCanceledException) when (idle.IsCancellationRequested)
+{
+    await c.WriteAsync("timed out\n"u8.ToArray());
+    return;
+}
+```
+
+`await c.DelayAsync(duration)` waits on the connection's own timer. `Task.Delay` works too, but costs a thread hop and an allocation.
+
+## Outside work
+
+Await anything: a database call, `HttpClient`, `Task.Run`. The handler resumes on its connection afterward, so its own state needs no locks.
+
+```csharp
+string value = await LoadAsync(key, timeout.Token);
+await c.WriteAsync(Encoding.UTF8.GetBytes(value), timeout.Token);
+```
+
+- **Do not block.** The handler runs on a worker thread that serves many connections. `Thread.Sleep`, `.Result` and long computation stall all of them. Use `Task.Run` for slow synchronous work.
+- **A client that leaves goes unnoticed** until the next read or write, because the handler is not reading. Pass a token with a timeout so the work cannot outlive its use by long.
+- **Do not use `ConfigureAwait(false)` in the handler.** It leaves the connection, and using the connection afterward throws `InvalidOperationException`. Libraries that use it internally are fine.
+- **State shared between connections still needs synchronization.** Handlers for different connections run in parallel.
+
+## Closing and errors
+
+| Event | Result |
+|---|---|
+| The handler returns | Pending output is sent, then the connection closes |
+| The handler throws | The connection closes and `Stats.Faults` goes up. `TakeFault` returns the exception if you set `Options.CaptureFaults` |
+| A cancellation escapes the handler | The connection is aborted. It is not counted as a fault |
+| `c.Abort()` | Unsent output is dropped and the connection closes at once |
+| The client disconnects | A read returns false. A write throws `ConnectionClosedException`, which is not a fault if it escapes |
+| The server is disposed | The same as a disconnect, for every connection |
+
+`c.Closed` is cancelled when the connection ends, whatever the reason. Pass it to outside work that has no timeout of its own. While the handler waits on outside work, a client that leaves does not cancel it, as [described above](#outside-work).
+
+- **A cancellation from your own dependencies looks the same as a timeout.** An `HttpClient` timeout that escapes closes the connection without a fault. Catch it if you want it counted.
+- **Code can still run after the connection closes.** If the handler was waiting on outside work, the rest of it runs on the thread pool. An exception thrown there reaches `TaskScheduler.UnobservedTaskException` and not `Stats.Faults`.
+
 ## Tradeoffs
 
-Rill chose these. Each has a cost.
+Each of these was a choice, and each has a cost.
 
 | Choice | What it buys | What it costs |
 |---|---|---|
 | Handlers run on the worker thread | No thread hop for socket work. No locks for connection state | Blocking code stalls every connection on that worker |
-| Reads stop while a write is stalled | Bounded memory per connection. Ordered replies. One kernel interest per socket | A peer's cancel or close is not seen until it drains. If both sides only send, both can stall |
-| Reads happen only when the handler asks | A slow handler slows its own client | A handler waiting on outside work does not see the peer leave |
-| Input is borrowed until the next await | No copy | Copy what you need to keep |
-| Output is borrowed until `WriteAsync` completes | No copy | The buffer cannot be reused earlier |
-| Timeouts and cancellation use `CancellationToken` | Standard .NET code. Tokens combine with shutdown and flow into library calls | Memory for each token, and only waits that receive it are covered |
+| Reads stop while a write is stalled | Bounded memory per connection. Ordered replies | A client's cancel or close is not seen until it drains. If both sides only send, both can stall |
+| Reads happen only when the handler asks | A slow handler slows its own client | A handler waiting on outside work does not see the client leave |
+| Input is borrowed until the next await | No copy, and no buffer for an idle connection | Copy what you need to keep |
+| Output is borrowed until the write finishes | No copy | The buffer cannot be reused earlier, and nothing checks that |
+| Timeouts use `CancellationToken` | Standard .NET code. Tokens combine and flow into library calls | About 290 B for each connection with a timeout. Only waits that receive the token are covered |
 | Completions are reused | Reads and writes allocate nothing | Await each `ValueTask` once, and only from the handler |
 
-Reading and writing can both be pending, so a handler can push data while it waits for input. Only a stalled write holds reads back.
+A read and a write can both be pending. Only a stalled write holds reads back.
 
-## How callbacks map to awaits
+## Cost
+
+Compared with callbacks, async handlers use about 4-8% more server CPU for small requests and about the same for 128 KB responses. An idle connection takes about 945 B with a timeout, against 155 B. [What async handlers cost](async-cost.md) has the measurements, where the memory goes and how to run the comparison. The package README explains [why callbacks are leaner](../src/Rill.Async/README.md#why-the-layer-below-is-leaner).
+
+## Coming from callbacks
 
 | Protocol | Async handler |
 |---|---|
 | `OnOpen` | The handler starts |
 | `OnRead` with a borrowed span | `await c.ReadAsync()` returns true, then read `c.Input` |
-| Return without consuming | Call `ReadAsync` again. It waits for more bytes |
+| Return without consuming | Call `ReadAsync` again |
 | `Write`, then `OnWritable` | `await c.WriteAsync(buffer)` |
-| `PauseReads` and `ResumeReads` | Automatic. Rill reads only while the handler has a read pending |
-| `OnTimer` | `await c.DelayAsync(...)`, or a `CancellationTokenSource` with `CancelAfter` |
-| `GetWaker` and `OnWake` | `await` anything else, such as `Task.Delay` or a database call |
-| `OnClose` | `ReadAsync` returns false, `WriteAsync` throws `ConnectionClosedException`, `c.Closed` is cancelled |
+| `PauseReads` and `ResumeReads` | Automatic |
+| `OnTimer` | `await c.DelayAsync(...)`, or a `CancellationTokenSource` |
+| `GetWaker` and `OnWake` | `await` anything else |
+| `OnClose` | `ReadAsync` returns false, `WriteAsync` throws, `c.Closed` is cancelled |
 | `Close` | Return from the handler |
-| A thrown callback | A thrown handler. It counts as a fault and closes that connection |
+| A thrown callback | A thrown handler |
 
-## Rules
-
-- Handler code runs in the connection's turns, one piece at a time. Its own state needs no locks. State shared between connections does.
-- **Do not block.** The handler runs on the worker thread, so blocking stalls every connection there. Use `Task.Run` for slow synchronous work.
-- `c.Input` is valid until the next await. The compiler stops you from keeping the span across one. Consume bytes before awaiting anything else.
-- The buffer passed to `WriteAsync` is borrowed, not copied. Leave it unchanged until the await completes. Writes above `MaxResponseBytes` are sent in chunks.
-- `ConfigureAwait(false)` in the handler leaves the connection. Using the connection from there, or awaiting one of its pending operations, throws `InvalidOperationException`. Libraries that use it internally are fine.
-- One read, one write and one delay can be pending at a time. Await each `ValueTask` once.
-- A handler waiting on something other than the socket does not read, so it does not notice that the peer has left until its next read or write.
-- Nothing times out by default. Pass a `CancellationToken` to each wait it should cover, including outside work.
-- Cancelling a read or a delay throws `OperationCanceledException` and leaves the connection usable. No input is lost.
-- Cancelling a pending write aborts the connection, because the peer may already have part of it. If the token was cancelled before the call, nothing is sent and the connection stays open.
-- An `OperationCanceledException` that escapes the handler aborts the connection without counting a fault. This includes cancellations from your own dependencies, so catch those if you want them counted.
-- After the connection closes there are no more turns. If the handler is still waiting on other work, the rest of it runs on the thread pool. An exception thrown there reaches `TaskScheduler.UnobservedTaskException`, not `Stats.Faults`.
-
-## What it costs
-
-Measured on GitHub's 4-CPU Linux runners at revisions `7ba3791` and `9bc5ac7`, with two workers. Each cell gives the median change in server CPU per operation for the two runs. An identical callback build moved by up to 3% (one 6% outlier), so treat smaller differences as noise.
-
-| Workload | Async against callbacks, x64 | Arm64 |
-|---|---:|---:|
-| 16-byte echo | +9%, +3% | +8%, +7% |
-| Redis, 16 commands per batch | +4%, +4% | +8%, +9% |
-| HTTP, 128 KB bodies | +3%, -3% | +3%, +1% |
-| Echo after reusable thread pool work | +9%, +14% | +17%, +23% |
-| Echo after `Task.Run` | +9%, +3% | +17%, +18% |
-
-With tokens, the connection handle and the cheaper pause, two later runs at `2cb9e85` and `d39f462` measured:
-
-| Workload | x64 | Arm64 |
-|---|---:|---:|
-| 16-byte echo | +4%, +4% | +8%, +6% |
-| Redis, 16 commands per batch | +5%, +4% | +6%, +8% |
-| HTTP, 128 KB bodies | +2%, -2% | +1%, +1% |
-| Echo after reusable thread pool work | +6%, +15% | 0%, 0% |
-
-The last row is noisy. Single rounds on x64 ranged from -13% to +26%.
-
-### Part of the pattern
-
-A minimal adapter with none of the layer's safety shows what `await` itself costs. Without the kernel, one read and one write take:
-
-| | x64 | Arm64 | Heap per idle connection |
-|---|---:|---:|---:|
-| Callbacks | 3-4 ns | 4 ns | 159 B |
-| Minimal adapter | 73-102 ns | 141-148 ns | 432 B |
-| `Rill.Async` | 105-140 ns | 197-203 ns | 895 B |
-
-- Suspending and resuming a handler takes 37-47 ns on x64 and 64-70 ns on Arm64. An echo does it twice.
-- Reads and writes allocate nothing. The echo ran no collections in either model.
-- `await` on outside work allocates. The runtime creates a 64-byte delegate to post a reusable completion, or a 48-byte continuation for a `Task`. At 100,000 waits a second that was about two to four gen 0 collections a second and 0.5-1.5 ms of pause.
-- Outside work crosses threads twice in either model. The echo made two system calls per request. With thread pool work it made about eight, mostly `futex` and `epoll_ctl`.
-
-Building with .NET 11 runtime-async was slower here. The echo handler took 127-208 ns on x64 and 269-271 ns on Arm64, because every await really suspends.
-
-### Part of this layer
-
-The tables above were measured before revision `dc174ac` removed objects from the layer. It detects a finished handler at the end of each turn instead of wrapping it in another async method, completes reads and writes without synchronization, and creates a queue only when a second continuation is waiting. On the same machines:
-
-| | x64 before | x64 after | Arm64 before | Arm64 after |
-|---|---:|---:|---:|---:|
-| Heap per idle connection | 897 B | 617 B | 895 B | 615 B |
-| One read and one write, no kernel | 150 ns | 145 ns | 200 ns | 172 ns |
-| Server CPU, 16-byte echo | | -0.1% | | -1.6% |
-| Server CPU, Redis | | +0.4% | | -1.8% |
-
-The memory saving is clear. The CPU changes are within noise on x64 and close to it on Arm64. The cost is more code here, and awaiting a pending operation from another thread throws.
-
-### Cancellation
-
-At `2cb9e85`, against the same layer at `28dc7cb` with its old `SetDeadline`, a connection timer. "Token" passes one that never fires. "Timeout" also calls `CancelAfter` for every request. CPU is the change against `SetDeadline`. The same build varied by up to 3%.
-
-| | `SetDeadline` | No token | Token | Timeout |
-|---|---:|---:|---:|---:|
-| Server CPU, 16-byte echo, x64 | | -6% | -4% | 0% |
-| Server CPU, 16-byte echo, Arm64 | | -5% | -4% | 0% |
-| Server CPU, Redis, x64 | | -1% | -1% | +2% |
-| Server CPU, Redis, Arm64 | | -5% | -6% | 0% |
-| Heap per idle connection | 617 B | 655 B | 850 B | 945 B |
-
-A standard idle timeout costs the same CPU as the connection timer it replaced. The price is about 330 B for each connection that uses one, mostly the `CancellationTokenSource`, its registration and its timer.
-
-### A handle instead of a pointer
-
-The layer used to keep a raw pointer to the callback's `ConnectionContext`. It now stores a [`ConnectionHandle`](protocol.md#use-a-connection-from-a-class), which looks the connection up again on each use. No code in the layer is `unsafe`. Against the pointer at `03c0547`:
-
-| | x64 | Arm64 |
-|---|---:|---:|
-| One read and one write, no kernel | 122 to 136 ns | 188 to 225 ns |
-| Server CPU, 16-byte echo | +0.4% | +0.5% |
-| Server CPU, Redis | +0.8% | -2% |
-| Heap per idle connection | +31 B | +32 B |
-
-The CPU changes over TCP are within noise.
-
-### Part of the core
-
-- **`OnWake`** is the one feature the pattern needed. Existing callback protocols did not get measurably slower.
-- **`GetHandle` and `InputMemory`** let the layer drop unsafe code. Callbacks that do not call them run no new code, and the connection slot did not grow.
-- **Pausing reads** used to cost two `epoll_ctl` calls per outside wait in either model. Now Rill leaves level-triggered interest in place and removes it only if input arrives during the pause. The other pollers did not change.
-
-Change in callback CPU per request from the cheaper pause, at `2e1265e`. The async handlers changed by similar amounts.
-
-| Client | x64 | Arm64 | `epoll_ctl` per request |
-|---|---:|---:|---:|
-| One request at a time, thread pool work | -13% | -15% | |
-| One request at a time, 1 ms delay | -14% | -13% | 2 to 0 |
-| Two outstanding, thread pool work | -8% | -6% | 1 to 0.13 |
-| Two outstanding, 1 ms delay | +1% | +1% | 1 to 1 |
-
-In the last row input arrives during every pause. That is the worst case, and the change is within noise. The third row varied widely between rounds on x64. The table above this section was measured with the old pause in both models.
-
-## Does `IValueTaskSource` help?
-
-It removes allocation. It does not measurably change server CPU for socket reads and writes. These are minimal echo adapters that differ only in what the handler awaits:
-
-| Awaited | x64 | Arm64 | Allocated per echo | Server CPU against `Task` |
-|---|---:|---:|---:|---:|
-| A new `Task` for each operation | 123 ns | 240 ns | 192 B | |
-| Reused `ManualResetValueTaskSourceCore` | 94 ns | 158 ns | 0 | 0%, -1% |
-| Reused source written for turns | 82 ns | 109 ns | 0 | -1%, -5% |
-
-`Rill.Async` uses the third form. It needs no synchronization because one thread at a time awaits and completes. By itself it did not measurably change server CPU. It also lets the layer see that a handler is waiting on its own operation, which is what makes the wrapper method unnecessary.
-
-It matters more for outside work. This changes only what completes the wait:
-
-| Awaited | Allocated per request | CPU against `Task.Run`, x64 | Arm64 |
-|---|---:|---:|---:|
-| `Task.Run` | 109 B | | |
-| `ManualResetValueTaskSourceCore` | 52 B | -5%, -7% | -7%, -3% |
-| Source that posts one cached delegate | under 1 B | -8% | -4% |
-
-A library that completes work for these handlers can avoid the allocation the way [`PoolSource`](../benchmarks/Rill.Benchmarks/AsyncFloor.cs) does. No core or layer change is needed.
-
-## Compare the models
-
-The benchmark server hosts the same HTTP, Redis and WebSocket parsers under either model. `RILL_API=async` and `async-timed` pair with `inline` and `inline-timed`.
-
-```sh
-RILL_API=async-timed node tests/interop.mjs
-RILL_API=async-timed dotnet benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll bench 1 2 3 2 all Balanced
-```
-
-`scripts/async-cost.sh <part>` runs the comparison. The **Async handler cost** workflow runs every part and prints its records in the job logs.
+`WriteShared`, the native socket handle and custom timer IDs are available only to callbacks.

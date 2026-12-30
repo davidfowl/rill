@@ -36,8 +36,19 @@ static async Task Echo(AsyncConnection c)
 - **Plain C#.** Loops, locals and `try`/`finally` instead of a state machine written by hand. Return from the method to close the connection.
 - **Backpressure by default.** Rill reads only while the handler has a read pending. `WriteAsync` completes when the kernel has taken every byte.
 - **No locks for connection state.** One piece of a handler runs at a time. `await` a database call or `Task.Run` and the handler still resumes on its connection.
-- **Borrowed buffers.** Input is parsed in place. The compiler stops a span from crossing an `await`.
+- **No copies.** You parse input in place and Rill sends straight from your buffer.
 - **Standard cancellation.** Reads, writes and delays take a `CancellationToken`. Idle timeouts are `CancelAfter`. Pass the same token to your database call. `c.Closed` is cancelled when the connection closes.
+
+## Who owns a buffer
+
+| Data | Owner | Borrowed by | Until |
+|---|---|---|---|
+| `c.Input` | Rill | Your handler | Your next `await` |
+| The buffer you pass to `WriteAsync` | You | Rill | The `await` on that write finishes, even if it throws |
+
+`WriteAsync` finishes when the kernel has accepted every byte. After that you can change the buffer, reuse it or return it to a pool. It does not mean the client has read the bytes.
+
+**Do not touch a buffer while it is being written.** The compiler catches most mistakes with input, but nothing catches this one. The client would receive the wrong bytes.
 
 ## Why the layer below is leaner
 
@@ -80,4 +91,4 @@ System calls dominate a real request, so a large gap in the first rows becomes a
 
 Start with **Rill.Async** for request and response protocols, anything that calls a database or another service, and code a team has to maintain. Use **[callbacks](https://github.com/davidfowl/rill/blob/main/docs/protocol.md)** when every request is answered from memory, when you hold very large numbers of idle connections, or when you need precise control of each turn.
 
-Read [the rules and measurements](https://github.com/davidfowl/rill/blob/main/docs/async.md) or run the [sample](https://github.com/davidfowl/rill/blob/main/samples/Rill.Async/Program.cs).
+Read the [guide](https://github.com/davidfowl/rill/blob/main/docs/async.md), see [what it costs](https://github.com/davidfowl/rill/blob/main/docs/async-cost.md) or run the [sample](https://github.com/davidfowl/rill/blob/main/samples/Rill.Async/Program.cs).
