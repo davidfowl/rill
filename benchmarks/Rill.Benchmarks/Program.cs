@@ -52,7 +52,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
         "http" => () => new ObjectSession(),
         "redis" => () => new CacheSession(),
         "ws" => () => new Realtime(),
-        "ping" or "hop" or "task" => () => throw new ArgumentException("Set RILL_API to inline, floor or async"),
+        "ping" or "hop" or "hop-source" or "task" or "delay" => () => throw new ArgumentException("Set RILL_API to inline, floor or async"),
         _ => throw new ArgumentException("Unknown protocol")
     };
     using var proc = Process.GetCurrentProcess();
@@ -96,10 +96,13 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
             "redis" => new Server<CacheProtocol, CacheState>(options),
             "ws" => new Server<WebSocketProtocol, RealtimeState>(options),
             "ping" => new Server<PingProtocol, PingState>(options),
-            "hop" or "task" => new Server<HopProtocol, HopState>(options, () => new HopState(work == "task")),
+            "delay" => new Server<DelayProtocol, PingState>(options),
+            "hop" or "hop-source" or "task" => new Server<HopProtocol, HopState>(options, () => new HopState(work == "task")),
             _ => throw new ArgumentException("Unknown protocol")
         },
-        "floor" or "floor-timed" when work == "ping" => new Server<FloorProtocol, FloorState>(options),
+        "floor" or "floor-timed" when work == "ping" => new Server<FloorProtocol<CoreSignal>, FloorState<CoreSignal>>(options),
+        "floor-task" when work == "ping" => new Server<FloorProtocol<TaskSignal>, FloorState<TaskSignal>>(options),
+        "floor-source" when work == "ping" => new Server<FloorProtocol<TurnSignal>, FloorState<TurnSignal>>(options),
         "async" or "async-timed" => AsyncHandlers.Start(work, options),
         "direct" when work == "redis" => new Server<DirectCacheProtocol, CacheState>(options),
         "shared" when work == "http" => new Server<SharedHttpProtocol, SharedHttpState>(options,
@@ -325,6 +328,9 @@ static partial class Load
     {
         if (bulkClients is < 1 or > 128) throw new ArgumentOutOfRangeException(nameof(bulkClients));
         bool bulk = work == "http";
+        // Requests each client keeps outstanding. Above one, the next request can
+        // arrive while the server is still waiting on work for the last.
+        int depth = int.Parse(Environment.GetEnvironmentVariable("RILL_PIPELINE") ?? "1");
         int clients = bulk ? bulkClients : 24;
         int total = clients + (probeDue == null ? 0 : 4);
         var peers = new List<Peer>();
@@ -361,6 +367,7 @@ static partial class Load
                             peers[id].Read(buffer);
                             if (!answer.Span.SequenceEqual(buffer)) throw new IOException("Incorrect body");
                         }
+                        if (!probe) for (int i = 1; i < depth; i++) peers[id].Send(req);
                         do { Roundtrip(); if (probe) Thread.Sleep(4); } while (GetTimestamp() < warm);
                         ready.Signal(); signaled = true;
                         go.Wait();

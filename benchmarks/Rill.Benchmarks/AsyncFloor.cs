@@ -89,47 +89,183 @@ internal sealed class PoolHop : IValueTaskSource, IThreadPoolWorkItem
         core.OnCompleted(continuation, state, token, flags);
 }
 
+// The same wait as PoolHop, but posting reuses one delegate. ManualResetValueTaskSourceCore
+// creates a delegate for each continuation it posts to a SynchronizationContext.
+internal sealed class PoolSource : IValueTaskSource, IThreadPoolWorkItem
+{
+    static readonly Action<object?> completed = _ => throw new InvalidOperationException();
+    static readonly SendOrPostCallback resume = static s => { var source = (PoolSource)s!; source.next!(source.state); };
+    Action<object?>? continuation, next;
+    object? state;
+    SynchronizationContext? context;
+    short version;
+
+    internal ValueTask Run()
+    {
+        version++;
+        continuation = next = null;
+        state = context = null;
+        var result = new ValueTask(this, version);
+        ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
+        return result;
+    }
+    public void Execute()
+    {
+        next = Interlocked.Exchange(ref continuation, completed);
+        if (next == null) return; // The handler has not awaited yet and will see the result.
+        if (context == null) next(state);
+        else context.Post(resume, this);
+    }
+    void Check(short token) { if (token != version) throw new InvalidOperationException(); }
+    public void GetResult(short token) => Check(token);
+    public ValueTaskSourceStatus GetStatus(short token)
+    {
+        Check(token);
+        return Volatile.Read(ref continuation) == completed ? ValueTaskSourceStatus.Succeeded : ValueTaskSourceStatus.Pending;
+    }
+    public void OnCompleted(Action<object?> action, object? value, short token, ValueTaskSourceOnCompletedFlags flags)
+    {
+        Check(token);
+        state = value;
+        context = (flags & ValueTaskSourceOnCompletedFlags.UseSchedulingContext) != 0 ? SynchronizationContext.Current : null;
+        if (Interlocked.CompareExchange(ref continuation, action, null) == null) return;
+        if (context != null) context.Post(new SendOrPostCallback(action), value);
+        else ThreadPool.UnsafeQueueUserWorkItem(action, value, preferLocal: true);
+    }
+}
+
+// A timer pause with no other thread involved.
+internal readonly struct DelayProtocol : IProtocol<PingState>
+{
+    internal static readonly TimeSpan Wait = TimeSpan.FromMilliseconds(1);
+    const int Due = 9;
+    public static void OnOpen(ref ConnectionContext c, ref PingState state)
+    {
+        state.Reply = new byte[PingProtocol.Bytes];
+        if (ProtocolDriver.Timed) ProtocolDriver.Reset(ref c);
+    }
+    public static void OnRead(ref ConnectionContext c, ref PingState state, ReadOnlySpan<byte> input)
+    {
+        if (input.Length < PingProtocol.Bytes) return;
+        input[..PingProtocol.Bytes].CopyTo(state.Reply);
+        c.Consume(PingProtocol.Bytes);
+        if (ProtocolDriver.Timed) ProtocolDriver.Reset(ref c);
+        c.PauseReads();
+        c.ScheduleAfter(Wait, Due);
+    }
+    public static void OnTimer(ref ConnectionContext c, ref PingState state, int id)
+    {
+        if (id != Due) { c.Abort(); return; }
+        c.ResumeReads();
+        c.Write(state.Reply, 0, PingProtocol.Bytes);
+    }
+}
+
+// Three ways to complete the same await. Structs, so each gets its own compiled code.
+internal interface ISignal
+{
+    void Init();
+    ValueTask<bool> Start();
+    void Complete();
+}
+
+// A Task for each operation.
+internal struct TaskSignal : ISignal
+{
+    TaskCompletionSource<bool> source;
+    public void Init() { }
+    public ValueTask<bool> Start() => new((source = new()).Task);
+    public readonly void Complete() => source.SetResult(true);
+}
+
+// A reused IValueTaskSource over the runtime's general-purpose core.
+internal struct CoreSignal : ISignal
+{
+    sealed class Source : IValueTaskSource<bool>
+    {
+        internal ManualResetValueTaskSourceCore<bool> Core;
+        public bool GetResult(short token) => Core.GetResult(token);
+        public ValueTaskSourceStatus GetStatus(short token) => Core.GetStatus(token);
+        public void OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags) =>
+            Core.OnCompleted(continuation, state, token, flags);
+    }
+    Source source;
+    public void Init() => source = new();
+    public readonly ValueTask<bool> Start() { source.Core.Reset(); return new(source, source.Core.Version); }
+    public readonly void Complete() => source.Core.SetResult(true);
+}
+
+// A reused IValueTaskSource that relies on turns. The await and its completion are
+// on one thread at a time, so nothing is interlocked.
+internal struct TurnSignal : ISignal
+{
+    sealed class Source : IValueTaskSource<bool>
+    {
+        internal Action<object?>? Continuation;
+        internal object? State;
+        internal short Version;
+        internal bool Done;
+        void Check(short token) { if (token != Version) throw new InvalidOperationException(); }
+        public bool GetResult(short token) { Check(token); return true; }
+        public ValueTaskSourceStatus GetStatus(short token)
+        {
+            Check(token);
+            return Done ? ValueTaskSourceStatus.Succeeded : ValueTaskSourceStatus.Pending;
+        }
+        public void OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags)
+        {
+            Check(token);
+            Continuation = continuation;
+            State = state;
+        }
+    }
+    Source source;
+    public void Init() => source = new();
+    public readonly ValueTask<bool> Start()
+    {
+        source.Done = false;
+        return new(source, ++source.Version);
+    }
+    public readonly void Complete()
+    {
+        source.Done = true;
+        var next = source.Continuation!;
+        source.Continuation = null;
+        next(source.State);
+    }
+}
+
 // The least an await-based handler can do on this protocol. One object per connection,
 // two reusable completions, and nothing to keep the application safe. No context for
 // outside awaits, no ownership check, no deadline, no partial-frame tracking and no
 // close handling. What this costs over PingProtocol is the price of await itself.
-internal sealed class FloorConnection
+internal sealed class FloorConnection<TSignal> where TSignal : struct, ISignal
 {
-    internal sealed class Signal : IValueTaskSource<bool>
-    {
-        ManualResetValueTaskSourceCore<bool> core;
-        internal ValueTask<bool> Start() { core.Reset(); return new(this, core.Version); }
-        internal void Complete() => core.SetResult(true);
-        public bool GetResult(short token) => core.GetResult(token);
-        public ValueTaskSourceStatus GetStatus(short token) => core.GetStatus(token);
-        public void OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags) =>
-            core.OnCompleted(continuation, state, token, flags);
-    }
-
     internal readonly byte[] Buffer = new byte[PingProtocol.Bytes];
-    internal readonly Signal Read = new(), Written = new();
+    internal TSignal Read, Written;
     internal byte[]? Output;
 
+    internal FloorConnection() { Read.Init(); Written.Init(); }
     internal ValueTask<bool> ReadAsync() => Read.Start();
     internal ValueTask<bool> WriteAsync(byte[] data) { Output = data; return Written.Start(); }
 
-    internal static async Task Ping(FloorConnection c)
+    internal static async Task Ping(FloorConnection<TSignal> c)
     {
         while (await c.ReadAsync()) await c.WriteAsync(c.Buffer);
     }
 }
 
-internal struct FloorState { internal FloorConnection Connection; }
+internal struct FloorState<TSignal> where TSignal : struct, ISignal { internal FloorConnection<TSignal> Connection; }
 
-internal readonly struct FloorProtocol : IProtocol<FloorState>
+internal readonly struct FloorProtocol<TSignal> : IProtocol<FloorState<TSignal>> where TSignal : struct, ISignal
 {
-    public static void OnOpen(ref ConnectionContext c, ref FloorState state)
+    public static void OnOpen(ref ConnectionContext c, ref FloorState<TSignal> state)
     {
         state.Connection = new();
         if (ProtocolDriver.Timed) ProtocolDriver.Reset(ref c);
-        _ = FloorConnection.Ping(state.Connection);
+        _ = FloorConnection<TSignal>.Ping(state.Connection);
     }
-    public static void OnRead(ref ConnectionContext c, ref FloorState state, ReadOnlySpan<byte> input)
+    public static void OnRead(ref ConnectionContext c, ref FloorState<TSignal> state, ReadOnlySpan<byte> input)
     {
         if (input.Length < PingProtocol.Bytes) return;
         var connection = state.Connection;
@@ -139,6 +275,6 @@ internal readonly struct FloorProtocol : IProtocol<FloorState>
         connection.Read.Complete();
         c.Write(connection.Output!, 0, PingProtocol.Bytes);
     }
-    public static void OnWritable(ref ConnectionContext c, ref FloorState state) => state.Connection.Written.Complete();
-    public static void OnTimer(ref ConnectionContext c, ref FloorState state, int id) => c.Abort();
+    public static void OnWritable(ref ConnectionContext c, ref FloorState<TSignal> state) => state.Connection.Written.Complete();
+    public static void OnTimer(ref ConnectionContext c, ref FloorState<TSignal> state, int id) => c.Abort();
 }

@@ -58,7 +58,7 @@ public sealed partial class Server<TProtocol, TState>
         internal readonly Thread Thread;
         internal long Events, Repeats;
         internal long Turns, Polls, Arms, Steals, Blocks, ReadBytes, WrittenBytes;
-        readonly bool canSteal, adaptive;
+        readonly bool canSteal, adaptive, lazyPause;
         readonly object gate = new();
         // The linked part of the FIFO. count also includes ready events
         // kept at its front in the owner's poll buffer.
@@ -95,6 +95,10 @@ public sealed partial class Server<TProtocol, TState>
             canSteal = config.Policy == Scheduling.Steal;
             adaptive = canSteal || config.Policy == Scheduling.Adaptive;
             Thread = new Thread(Loop) { IsBackground = true, Name = $"Rill {index}" };
+            // Level-triggered interest repeats until the input is read, so an event
+            // ignored during a pause is reported again. An edge would be lost, and
+            // one-shot interest is already spent when the pause begins.
+            lazyPause = config.LazyPause && Poll.Persistent && !Poll.Edge;
             Timers = new Timers(Poll, Thread, config.ConnectionTimers, ownerOnly: !canSteal) { Wakes = admissions };
         }
 
@@ -160,7 +164,7 @@ public sealed partial class Server<TProtocol, TState>
                 else if (c.Dispatch == Dispatch.Owned) c.Dispatch = Dispatch.RepeatWake;
                 return;
             }
-            if (!timer && config.LazyPause && IgnoreWhilePaused(ref c)) return;
+            if (!timer && lazyPause && IgnoreWhilePaused(ref c)) return;
             if (wake) c.Woken = true;
             else if (timer) c.TimerReady = true;
             if (!Poll.Persistent && c.Armed)
@@ -222,7 +226,7 @@ public sealed partial class Server<TProtocol, TState>
             if (result == Outcome.Runnable) { Append(id, ref c); return; }
             if (result == Outcome.Paused)
             {
-                if (c.Armed && (c.WatchingWrite || !config.LazyPause)) Disarm(ref c);
+                if (c.Armed && (c.WatchingWrite || !lazyPause)) Disarm(ref c);
                 return;
             }
             bool write = result == Outcome.Write;
@@ -281,7 +285,7 @@ public sealed partial class Server<TProtocol, TState>
                 if (terminal) c.RequireDrain = true;
 #endif
                 if (c.Dispatch == Dispatch.Queued) { Repeats++; continue; }
-                if (config.LazyPause && IgnoreWhilePaused(ref c)) continue;
+                if (lazyPause && IgnoreWhilePaused(ref c)) continue;
                 c.Dispatch = Dispatch.Queued;
                 tags[n++] = (int)tag;
             }

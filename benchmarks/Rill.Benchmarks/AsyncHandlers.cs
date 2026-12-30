@@ -19,6 +19,8 @@ internal static class AsyncHandlers
             "ws" => WebSocket,
             "ping" => Ping,
             "hop" => Hop,
+            "hop-source" => HopSource,
+            "delay" => Delay,
             "task" => TaskHop,
             _ => throw new ArgumentException("Unknown protocol")
         };
@@ -60,6 +62,33 @@ internal static class AsyncHandlers
         {
             if (!Take(c, reply)) continue;
             await hop.Run();
+            await c.WriteAsync(reply);
+        }
+    }
+
+    // The same wait on a source that posts without allocating.
+    static async Task HopSource(AsyncConnection c)
+    {
+        var reply = new byte[PingProtocol.Bytes];
+        var hop = new PoolSource();
+        Reset(c);
+        while (await c.ReadAsync())
+        {
+            if (!Take(c, reply)) continue;
+            await hop.Run();
+            await c.WriteAsync(reply);
+        }
+    }
+
+    // A pause long enough that a pipelining client always sends during it.
+    static async Task Delay(AsyncConnection c)
+    {
+        var reply = new byte[PingProtocol.Bytes];
+        Reset(c);
+        while (await c.ReadAsync())
+        {
+            if (!Take(c, reply)) continue;
+            await c.DelayAsync(DelayProtocol.Wait);
             await c.WriteAsync(reply);
         }
     }

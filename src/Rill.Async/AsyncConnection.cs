@@ -28,9 +28,8 @@ public sealed class AsyncConnection
     readonly Func<AsyncConnection, Task> handler;
     readonly int maxWrite;
     readonly ConnectionScheduler scheduler = new();
-    readonly Operation<bool> read = new();
-    readonly Operation<bool> write = new();
-    Operation<bool>? delay;
+    readonly Operation read, write;
+    Operation? delay;
     CancellationTokenSource? closing;
 
     unsafe void* turn;
@@ -48,6 +47,8 @@ public sealed class AsyncConnection
     {
         this.handler = handler;
         this.maxWrite = maxWrite;
+        read = new(this);
+        write = new(this);
     }
 
     /// <summary>Identifies one connection lifetime, as in ConnectionContext.Id.</summary>
@@ -101,8 +102,10 @@ public sealed class AsyncConnection
             // Offer the rest again even if the handler already peeked at it.
             progressed = false;
             examined = 0;
-            if (!current.Input.IsEmpty) return new(true);
         }
+        // Rill offers buffered input again only when more arrives, so input that the
+        // handler has not looked at yet has to be reported here.
+        if (current.Input.Length > examined) return new(true);
         return read.Start();
     }
 
@@ -164,7 +167,7 @@ public sealed class AsyncConnection
         if (closed) return default;
         ref var current = ref Turn;
         if (aborted) return default;
-        delay ??= new();
+        delay ??= new(this);
         if (delay.Waiting) throw new InvalidOperationException("A delay is already pending.");
         current.Context.ScheduleAfter(duration, DelayTimer);
         return delay.StartVoid();
@@ -299,30 +302,82 @@ public sealed class AsyncConnection
         finished = true;
     }
 
-    // Reusable completion. Continuations run inline because Complete is only called in
-    // a turn, which is where the handler's context would send them anyway.
-    sealed class Operation<T> : IValueTaskSource<T>, IValueTaskSource
+    // Reusable completion. Awaiting and completing both happen in turns, which never
+    // overlap, so this needs none of ManualResetValueTaskSourceCore's synchronization.
+    // Continuations run inline, which is where the handler's context would send them.
+    sealed class Operation(AsyncConnection owner) : IValueTaskSource<bool>, IValueTaskSource
     {
-        ManualResetValueTaskSourceCore<T> core;
+        Action<object?>? continuation;
+        object? state;
+        Exception? error;
+        short version;
+        bool result;
         internal bool Waiting { get; private set; }
 
         short Begin()
         {
-            core.Reset();
             Waiting = true;
-            return core.Version;
+            continuation = null;
+            error = null;
+            return ++version;
         }
-        internal ValueTask<T> Start() => new(this, Begin());
+        internal ValueTask<bool> Start() => new(this, Begin());
         internal ValueTask StartVoid() => new(this, Begin());
 
-        // Clear Waiting first. The continuation usually starts the next operation.
-        internal void Complete(T result) { Waiting = false; core.SetResult(result); }
-        internal void Fail(Exception ex) { Waiting = false; core.SetException(ex); }
+        internal void Complete(bool value)
+        {
+            result = value;
+            // Clear these first. The continuation usually starts the next operation.
+            Waiting = false;
+            var next = continuation;
+            var argument = state;
+            state = null;
+            next?.Invoke(argument);
+        }
+        internal void Fail(Exception ex) { error = ex; Complete(false); }
 
-        T IValueTaskSource<T>.GetResult(short token) => core.GetResult(token);
-        void IValueTaskSource.GetResult(short token) => core.GetResult(token);
-        public ValueTaskSourceStatus GetStatus(short token) => core.GetStatus(token);
-        public void OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags) =>
-            core.OnCompleted(continuation, state, token, flags & ~ValueTaskSourceOnCompletedFlags.UseSchedulingContext);
+        void Check(short token)
+        {
+            if (token != version) throw new InvalidOperationException("Await each ValueTask once.");
+        }
+
+        public bool GetResult(short token)
+        {
+            Check(token);
+            if (Waiting) throw new InvalidOperationException("The operation has not completed.");
+            if (error != null) ExceptionDispatchInfo.Throw(error);
+            return result;
+        }
+        void IValueTaskSource.GetResult(short token) => GetResult(token);
+
+        // Every await asks this before it registers. Refuse here, where the exception
+        // reaches the handler, if a turn could complete the operation meanwhile.
+        public ValueTaskSourceStatus GetStatus(short token)
+        {
+            Check(token);
+            if (Waiting)
+            {
+                if (owner.turnThread != Environment.CurrentManagedThreadId) ThrowOutsideTurn();
+                return ValueTaskSourceStatus.Pending;
+            }
+            return error == null ? ValueTaskSourceStatus.Succeeded : ValueTaskSourceStatus.Faulted;
+        }
+
+        public void OnCompleted(Action<object?> action, object? value, short token, ValueTaskSourceOnCompletedFlags flags)
+        {
+            Check(token);
+            if (continuation != null) throw new InvalidOperationException("Await each ValueTask once.");
+            // await flows the context itself. Only a direct OnCompleted asks for it.
+            if ((flags & ValueTaskSourceOnCompletedFlags.FlowExecutionContext) != 0) action = Flow(action);
+            if (!Waiting) { action(value); return; }
+            state = value;
+            continuation = action;
+        }
+
+        static Action<object?> Flow(Action<object?> action)
+        {
+            var context = ExecutionContext.Capture();
+            return context == null ? action : value => ExecutionContext.Run(context, new ContextCallback(action), value);
+        }
     }
 }

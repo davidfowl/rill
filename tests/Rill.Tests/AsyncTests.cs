@@ -44,6 +44,70 @@ static class AsyncTests
         AfterClose(options);
         Shutdown(options);
         WakeStorm(options);
+        PausedInput(options);
+    }
+
+    // Input that arrives while reads are paused, mixed with wakes that do not
+    // resume them, has to be delivered once they do.
+    struct Paused { public PausedItem Item; }
+    sealed class PausedItem : IThreadPoolWorkItem
+    {
+        internal readonly byte[] Reply = new byte[1];
+        internal ConnectionWaker Waker;
+        internal volatile bool Done;
+        internal int Round;
+        public void Execute()
+        {
+            for (int i = 0; i < 3; i++) { Waker.Wake(); Thread.SpinWait(200); }
+            Done = true;
+            Waker.Wake();
+        }
+    }
+    readonly struct PausedProtocol : IProtocol<Paused>
+    {
+        public static void OnOpen(ref ConnectionContext c, ref Paused state) => state.Item = new() { Waker = c.GetWaker() };
+        public static void OnRead(ref ConnectionContext c, ref Paused state, ReadOnlySpan<byte> input)
+        {
+            if (state.Item.Reply[0] != 0) throw new InvalidOperationException("Read during a pause");
+            state.Item.Reply[0] = input[0];
+            c.Consume(1);
+            c.PauseReads();
+            if (++state.Item.Round % 4 == 0) c.ScheduleAfter(TimeSpan.FromMilliseconds(1), 1);
+            else ThreadPool.UnsafeQueueUserWorkItem(state.Item, false);
+        }
+        public static void OnWake(ref ConnectionContext c, ref Paused state)
+        {
+            if (state.Item.Done) Reply(ref c, ref state);
+            // Let the queue grow, so events arrive for connections already in it.
+            else Thread.SpinWait(1000);
+        }
+        public static void OnTimer(ref ConnectionContext c, ref Paused state, int id) => Reply(ref c, ref state);
+        static void Reply(ref ConnectionContext c, ref Paused state)
+        {
+            state.Item.Done = false;
+            byte value = state.Item.Reply[0];
+            state.Item.Reply[0] = 0;
+            c.ResumeReads();
+            c.Write(new[] { value }, 0, 1);
+        }
+    }
+
+    static void PausedInput(Options options)
+    {
+        using var server = new Server<PausedProtocol, Paused>(options with { Workers = 1 });
+        var peers = Enumerable.Range(0, 48).Select(_ => new Peer(server.Port)).ToArray();
+        // Keep a second request outstanding so it lands during most pauses.
+        foreach (var peer in peers) peer.Send("a"u8);
+        for (int round = 1; round <= 60; round++)
+        {
+            byte[] next = [(byte)('a' + round % 26)], expected = [(byte)('a' + (round - 1) % 26)];
+            foreach (var peer in peers) peer.Send(next);
+            foreach (var peer in peers) peer.Expect(expected);
+        }
+        // Leave with a request in progress. The connection must still end.
+        foreach (var peer in peers) peer.Dispose();
+        Wait(() => server.Stats.Active == 0, "paused connections did not close");
+        Check(server.Stats.Faults == 0 && server.Failure == null, $"pause faults={server.Stats.Faults} {server.TakeFault()?.Exception}");
     }
 
     static void Healthy(AsyncServer server, int faults = 0) => Check(server.Failure == null && server.Stats.Faults == faults,
@@ -237,6 +301,12 @@ static class AsyncTests
 
     static void Misuse(Options options)
     {
+        using (var twice = new AsyncServer(async c =>
+        {
+            // The second read reports the same input, since nothing looked at it.
+            if (await c.ReadAsync() && await c.ReadAsync()) await c.WriteAsync("w"u8.ToArray());
+        }, options))
+        using (var peer = new Peer(twice.Port)) { peer.Send("1"u8); peer.Expect("w"u8); }
         int rejected = 0;
         using var server = new AsyncServer(async c =>
         {
@@ -249,6 +319,29 @@ static class AsyncTests
             await c.WriteAsync("x"u8.ToArray());
             Check(!await pending, "expected end of stream");
         }, options);
+        // Awaiting a pending operation from another thread would race with its completion.
+        using var elsewhere = new AsyncServer(async c =>
+        {
+            var pending = c.ReadAsync();
+            await Task.Run(async () =>
+            {
+                try { await pending; }
+                catch (InvalidOperationException) { Interlocked.Increment(ref rejected); }
+            });
+            // Combinators and direct callbacks register in the turn, so they still work.
+            var local = new AsyncLocal<int> { Value = 7 };
+            int seen = 0;
+            var input = pending.AsTask();
+            await Task.WhenAll(input, Task.Delay(1));
+            if (!await input || !await c.ReadAsync()) return;
+            c.Consume(1);
+            var next = c.ReadAsync().GetAwaiter();
+            next.OnCompleted(() => seen = local.Value);
+            local.Value = 8;
+            await c.WriteAsync("y"u8.ToArray());
+            while (seen == 0) await c.DelayAsync(TimeSpan.FromMilliseconds(2));
+            if (seen == 7) await c.WriteAsync("z"u8.ToArray());
+        }, options);
         void Expect<T>(Action action) where T : Exception
         {
             try { action(); }
@@ -256,8 +349,18 @@ static class AsyncTests
         }
         using (var peer = new Peer(server.Port)) { peer.Send("1"u8); peer.Expect("x"u8); }
         Wait(() => server.Stats.Active == 0, "misuse did not close");
-        Check(rejected == 3, $"rejected={rejected}");
+        using (var peer = new Peer(elsewhere.Port))
+        {
+            Wait(() => Volatile.Read(ref rejected) == 4, "off-turn await was accepted");
+            peer.Send("1"u8);
+            peer.Expect("y"u8);
+            peer.Send("2"u8);
+            peer.Expect("z"u8);
+        }
+        Wait(() => elsewhere.Stats.Active == 0, "off-turn await did not close");
+        Check(rejected == 4, $"rejected={rejected}");
         Healthy(server);
+        Healthy(elsewhere);
     }
 
     // The connection is gone while the handler waits. The rest still runs, off the worker.

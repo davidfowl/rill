@@ -5,6 +5,8 @@
 #   apps     the HTTP and Redis samples in both models
 #   foreign  a request that waits for thread pool work
 #   nospin   the same with thread pool idle spinning off, to remove its CPU
+#   pause    read interest kept across a pause, with clients that send during it
+#   sources  Task, the runtime's IValueTaskSource core and a hand-written source
 #   tools    GC, allocation, thread, syscall and CPU detail from external tools
 # The timed parts alternate variants and run one of them twice as a noise control.
 set -euo pipefail
@@ -24,20 +26,41 @@ rounds=${ROUNDS:-6}
   dotnet --version
 } > "$out/manifest.txt"
 
-# name|app|environment
+# name|app|environment|work, when it differs from the file name
 bench() {
-  local work=$1 file=$out/$1.csv; shift
-  local n=$# r i row spec name dll env
+  local work=$1 file=$out/${file:-$1}.csv; shift
+  local n=$# r i row spec name dll env other
   for ((r = 0; r < rounds; r++)); do
     for ((i = 0; i < n; i++)); do
       spec=${@:$(((i + r) % n + 1)):1}
-      IFS='|' read -r name dll env <<< "$spec"
+      IFS='|' read -r name dll env other <<< "$spec"
       # shellcheck disable=SC2086
-      row=$(env $env dotnet "$dll" bench 1 2 2 2 "$work" Balanced)
+      row=$(env $env dotnet "$dll" bench 1 2 2 2 "${other:-$work}" Balanced)
       [[ -f $file ]] || echo "variant,round,${row%%$'\n'*}" > "$file"
       echo "$name,$r,${row#*$'\n'}" >> "$file"
     done
   done
+}
+
+elevate=()
+if [[ ${GITHUB_ACTIONS:-} == true ]]; then elevate=(sudo -n); fi
+# The server is a child of the load generator. Attach to it, never to the clients.
+server() {
+  local i
+  for ((i = 0; i < 200; i++)); do
+    pid=$(awk '/^SERVER / {print $2; exit}' "$1" 2>/dev/null || true)
+    if [[ -n $pid ]]; then return; fi
+    sleep .05
+  done
+  cat "$1" >&2; return 1
+}
+
+worktree() {
+  local old=$root/artifacts/async-$1
+  [[ -d $old ]] || git worktree add --detach "$old" "$2" >&2
+  (cd "$old" && dotnet build benchmarks/Rill.Benchmarks -c Release -p:UseSharedCompilation=false -v q >&2)
+  echo "$1=$2" >> "$out/manifest.txt"
+  echo "$old/$rel"
 }
 
 runtime_async() {
@@ -49,12 +72,9 @@ runtime_async() {
 case $part in
 core)
   base=${BASE:-f61f6b6311fc70b139ccfb1b18a2eade08c5edbf}
-  old=$root/artifacts/async-base
-  [[ -d $old ]] || git worktree add --detach "$old" "$base" >&2
-  (cd "$old" && dotnet build benchmarks/Rill.Benchmarks -c Release -p:UseSharedCompilation=false -v q >&2)
-  echo "base=$base" >> "$out/manifest.txt"
+  old=$(worktree base "$base")
   for work in redis ws; do
-    bench $work "before|$old/$rel|RILL_API=inline-timed" "after|$app|RILL_API=inline-timed" "after-again|$app|RILL_API=inline-timed"
+    bench $work "before|$old|RILL_API=inline-timed" "after|$app|RILL_API=inline-timed" "after-again|$app|RILL_API=inline-timed"
   done
   ;;
 models)
@@ -77,6 +97,42 @@ foreign)
     "callback-lazy|$app|RILL_API=inline-timed RILL_LAZY_PAUSE=1" "async-lazy|$app|RILL_API=async-timed RILL_LAZY_PAUSE=1"
   bench task "callback|$app|RILL_API=inline-timed" "async|$app|RILL_API=async-timed"
   ;;
+pause)
+  # With two requests outstanding the next one is usually sent during the pause. The
+  # delay work pauses for a millisecond, so there it always is.
+  for run in "hop 2" "delay 1" "delay 2"; do
+    read -r work depth <<< "$run"
+    pipe=RILL_PIPELINE=$depth
+    file=$work-depth$depth bench "$work" "callback|$app|RILL_API=inline-timed RILL_LAZY_PAUSE=0 $pipe" \
+      "callback-again|$app|RILL_API=inline-timed RILL_LAZY_PAUSE=0 $pipe" \
+      "callback-lazy|$app|RILL_API=inline-timed RILL_LAZY_PAUSE=1 $pipe" \
+      "async|$app|RILL_API=async-timed RILL_LAZY_PAUSE=0 $pipe" "async-lazy|$app|RILL_API=async-timed RILL_LAZY_PAUSE=1 $pipe"
+    for lazy in 0 1; do
+      env RILL_REPORT_PID=1 RILL_API=inline-timed RILL_LAZY_PAUSE=$lazy $pipe \
+        dotnet "$app" bench 1 5 1 2 "$work" Balanced > /dev/null 2> "$out/pid.log" &
+      load=$!
+      server "$out/pid.log"
+      sleep 2.5
+      "${elevate[@]}" timeout -s INT 1.5 strace -f -c -o "$out/$work-depth$depth-lazy$lazy.strace" -p "$pid" 2> /dev/null || true
+      wait $load
+      rm -f "$out/pid.log"
+    done
+  done
+  ;;
+sources)
+  old=$(worktree layer "${LAYER:-9bc5ac773c45bbb278a2287be968428dad0d710f}")
+  dotnet "$app" async-cost callbacks > "$out/callbacks.csv"
+  dotnet "$old" async-cost callbacks > "$out/callbacks-core.csv"
+  bench ping "layer-core|$old|RILL_API=async-timed" "layer-core-again|$old|RILL_API=async-timed" "layer-source|$app|RILL_API=async-timed" \
+    "floor-task|$app|RILL_API=floor-task" "floor-core|$app|RILL_API=floor-timed" "floor-source|$app|RILL_API=floor-source"
+  bench redis "layer-core|$old|RILL_API=async-timed" "layer-core-again|$old|RILL_API=async-timed" "layer-source|$app|RILL_API=async-timed"
+  bench hop "task|$app|RILL_API=async-timed|task" "core|$app|RILL_API=async-timed|hop" "core-again|$app|RILL_API=async-timed|hop" \
+    "source|$app|RILL_API=async-timed|hop-source"
+  for name in core source; do
+    if [[ $name == core ]]; then dll=$old; else dll=$app; fi
+    RILL_API=async-timed dotnet "$dll" async-cost idle ping 2000 | sed "s/^/$name,/" >> "$out/idle.csv"
+  done
+  ;;
 nospin)
   off=DOTNET_ThreadPool_UnfairSemaphoreSpinLimit=0
   bench hop "callback|$app|RILL_API=inline-timed $off" "callback-again|$app|RILL_API=inline-timed $off" "async|$app|RILL_API=async-timed $off" \
@@ -92,19 +148,7 @@ tools)
     [[ -x $tools/dotnet-$tool ]] || dotnet tool install "dotnet-$tool" --tool-path "$tools" >&2
   done
   dotnet build scripts/AllocationTypes.cs -c Release -o artifacts/allocation-types -v q >&2
-  elevate=()
-  if [[ ${GITHUB_ACTIONS:-} == true ]]; then elevate=(sudo -n); fi
   perf=${PROFILE_PERF:-$(command -v perf || true)}
-  # The server is a child of the load generator. Attach to it, never to the clients.
-  server() {
-    local i
-    for ((i = 0; i < 200; i++)); do
-      pid=$(awk '/^SERVER / {print $2; exit}' "$1" 2>/dev/null || true)
-      if [[ -n $pid ]]; then return; fi
-      sleep .05
-    done
-    cat "$1" >&2; return 1
-  }
   for work in ${WORKS-ping hop task}; do
     for api in inline async; do
       name=$work-$api

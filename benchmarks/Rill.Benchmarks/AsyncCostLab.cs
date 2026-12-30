@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using System.Threading.Tasks.Sources;
 using Lab;
 using Rill;
 using Rill.Async;
@@ -28,7 +27,9 @@ static class AsyncCostLab
         var cases = new (string Name, Func<int, (double Ns, long Bytes)> Run)[]
         {
             ("callback", Make<PingProtocol, PingState>(() => default)),
-            ("floor", Make<FloorProtocol, FloorState>(() => default)),
+            ("floor-task", Make<FloorProtocol<TaskSignal>, FloorState<TaskSignal>>(() => default)),
+            ("floor", Make<FloorProtocol<CoreSignal>, FloorState<CoreSignal>>(() => default)),
+            ("floor-source", Make<FloorProtocol<TurnSignal>, FloorState<TurnSignal>>(() => default)),
             ("layer", Make<AsyncProtocol, AsyncState>(() => AsyncState.Create(AsyncHandlers.Ping, 4096))),
             ("one-suspension", Suspension),
             ("set-context", SetContext),
@@ -89,11 +90,11 @@ static class AsyncCostLab
         return (elapsed * 1e9 / Frequency / rounds, bytes);
     }
 
-    static readonly FloorConnection.Signal signal = new();
+    static CoreSignal signal;
     static bool looping;
     static (double, long) Suspension(int rounds)
     {
-        if (!looping) { looping = true; _ = Loop(); }
+        if (!looping) { looping = true; signal.Init(); _ = Loop(); }
         long bytes = GC.GetAllocatedBytesForCurrentThread(), start = GetTimestamp();
         for (int i = 0; i < rounds; i++) signal.Complete();
         long elapsed = GetTimestamp() - start;
