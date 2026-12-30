@@ -2,7 +2,7 @@
 
 [Diagnosis run](https://github.com/davidfowl/rill/actions/runs/52399699885) at [55f34ff](https://github.com/davidfowl/rill/commit/55f34ff1aee7d3a20562857605f4ad35f29f6296) · [Fix run](https://github.com/davidfowl/rill/actions/runs/52402164154) at [b02a66a](https://github.com/davidfowl/rill/commit/b02a66a9f1b331afef01da05aec0da27f8d7046d) · [Diagnosis records](../benchmarks/results/windows-rio-close/diagnosis) · [Fix records](../benchmarks/results/windows-rio-close/fix)
 
-**Calling closesocket on a RIO socket straight after its last send completed reset about one connection in ten thousand.** Rill now shuts down the send side at once and closes the handle 100 ms later. With that delay the stress recorded no reset in 589,440 closes.
+**Calling closesocket on a RIO socket straight after its last send completed reset about one connection in ten thousand.** The first fix shut down the send side at once and closed the handle 100 ms later, which recorded no reset in 589,440 closes. A [graceful close on every backend](#later-the-graceful-close-removes-the-cause) has since removed the cause, and the delay remains only as a fallback.
 
 ## How it showed up
 
@@ -50,7 +50,7 @@ When a connection finishes with nothing outstanding, the worker calls `shutdown(
 ## Costs and limits
 
 * A closed socket keeps its handle and request queue for the delay. Each worker bounds these at 1,024 and sizes its completion queue for that many extra sockets. Past the bound the oldest closes early, with the old risk of a reset.
-* The delay is a timer, not a wait for the peer's FIN. It worked on loopback at 10 ms. A slow or distant peer may need longer than 100 ms, which is untested.
+* The delay is a timer, not a wait for the peer's FIN. It worked on loopback at 10 ms. A slow or distant peer may need longer than 100 ms, which is untested. A protocol `Close` no longer depends on it, because the graceful close waits for the peer's end of stream. The timer now matters only when `LingerMs` is 0 or the linger times out.
 * A connection that Rill closes while a request is still outstanding is closed at once, as before. Those were not seen in the stress and their reset behaviour is unmeasured.
 * The two runs used different hosts, an EPYC 7763 and an EPYC 9V74.
 
