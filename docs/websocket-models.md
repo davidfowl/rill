@@ -11,7 +11,7 @@ callback -> WebSocket -> async     The WebSocket code is callbacks. Only whole m
 
 **If the handler runs on the thread pool, put WebSocket below async.** With async at the bottom every message makes a round trip to the pool. With WebSocket at the bottom the handler stays on the pool and takes everything that has arrived, so pipelined traffic costs 4 to 5.5 times less CPU.
 
-**The core did not have to change.** `Rill.Async` needed one fix. A supported way to write from another thread is the core feature most worth adding next. See [what had to change](#what-had-to-change).
+**The core did not have to change.** `Rill.Async` needed one fix. A supported way to write from another thread is the core feature most worth trying next. See [what had to change](#what-had-to-change).
 
 ## What the app sees
 
@@ -47,7 +47,7 @@ MessageWebSocket       both          Hands batches of messages over and merges s
 IProtocol callbacks    Rill worker   Frames, pings and closes
 ```
 
-An app that awaits every send does not pay for it when messages arrive together. A send that Rill has not started yet is taken back and extended, so a burst still leaves in few writes.
+An app that awaits every send still gets [most of the benefit of batching](#an-app-that-awaits-every-send). A send that Rill has not started yet is taken back and extended, so a burst still leaves in few writes.
 
 ## Where the code is
 
@@ -104,6 +104,19 @@ An echo is the worst case for the pool, because there is no work to spread out.
 
 Work on the two workers is limited to two cores. The pool can use the rest, so part of this gain is extra cores. More workers would also help with CPU work, but not with blocking: one blocked worker holds up every client on it. On Arm64 with 20 µs of work, only the version that sends from the pool beat callbacks (74K against 68K).
 
+### An app that awaits every send
+
+The rows above use a handler that knows about batches and flushes once for each. This one copies each message to its own buffer and awaits one send per message, as the chat sample does. CPU is relative to callbacks, x64 / Arm64, from [a later run](https://github.com/davidfowl/rill/actions/runs/52808534602) on a different x64 machine.
+
+| Handler on the pool | 1 in flight | 8 in flight |
+|---|---:|---:|
+| Batches its own sends | 2.13 / 2.27 | 2.03 / 1.94 |
+| Awaits every send | 2.21 / 2.37 | 2.08 / 2.10 |
+| Batches, sends from the pool | 1.50 / 1.59 | 1.58 / 1.51 |
+| Awaits every send, sends from the pool | 1.51 / 1.62 | **3.51 / 4.05** |
+
+Sending from the pool helps an ordinary app that answers one message at a time and hurts it when messages arrive together. Going through the worker leaves time to merge sends, while a direct send makes one system call per message. These figures leave out the thin adapter to .NET's `WebSocket` type.
+
 **Idle memory per connection**
 
 | Stack | Heap |
@@ -116,7 +129,7 @@ Work on the two workers is limited to two cores. The pool can use the rest, so p
 
 **Core: nothing.** Two rules shaped the code.
 
-- **Only the worker can write.** A pool handler hands its reply over and wakes the worker, which costs another thread switch. The fastest version avoids this by calling `send` on the raw socket from the pool, using about a quarter less CPU at one message in flight. It bypasses Rill's byte counts and turn budget, and it needs its own protection against the socket closing during the call. It relies on `DangerousGetSocketHandle` and an internal function, and it would not work with registered I/O on Windows. The sample does without it, so it performs like the plain "Pool" rows above. A supported cross-thread write would give every pool-based layer this gain.
+- **Only the worker can write.** A pool handler hands its reply over and wakes the worker, which costs another thread switch. The fastest version avoids this by calling `send` on the raw socket from the pool, using about a quarter less CPU at one message in flight. It bypasses Rill's byte counts and turn budget, and it needs its own protection against the socket closing during the call. It relies on `DangerousGetSocketHandle` and an internal function, and it would not work with registered I/O on Windows. The sample does without it, so it performs like the plain "Pool" rows above. A supported cross-thread write could give pool-based layers this gain, but it has to merge sends too, or [ordinary apps get slower](#an-app-that-awaits-every-send) when messages arrive together.
 - **`OnRead` cannot write unless it consumes input.** Another thread can queue a reply just as half a frame arrives. The layer has to leave that reply for the `OnWake` that follows. This is easy to get wrong, and relaxing it would help.
 
 **`Rill.Async`: one fix, now in the package.** A library between a handler and its connection often completes its own `ValueTask` through the handler's context. That used to wait for another turn, by which time the input was gone. It now runs before the same turn ends. With eight messages in flight, CPU for such a helper fell by about 75% on x64 and Arm64, because replies can share a write again. A plain echo and an echo after pool work did not change measurably.
@@ -138,7 +151,8 @@ Work on the two workers is limited to two cores. The pool can use the rest, so p
 - The echo sends its replies once no more messages are waiting. That is what makes pipelining cheap, but the first reply waits for the rest of the batch. A handler that does slow work should send each reply at once.
 
 **Sending from the pool**
-- It uses the least CPU of the pool versions, but its p99 for the plain echo was the highest.
+- It uses the least CPU of the pool versions if the handler batches its sends, and much more if it does not and messages arrive together.
+- Its p99 for the plain echo with one message in flight was the highest in the first run.
 - Closing a connection waits for a send in progress on another thread.
 
 ## Limits of this comparison
