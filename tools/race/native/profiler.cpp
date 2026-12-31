@@ -70,6 +70,7 @@ class Profiler : public CallbackBase
     std::set<std::string> reported;
     FILE* log = nullptr;
     size_t hidden = 0;
+    uint32_t limitsReported = 0;
     ICorProfilerInfo13* handles = nullptr;
     std::vector<uintptr_t> locks;
     std::vector<ObjectHandleID> lockHandles;
@@ -89,6 +90,7 @@ public:
         settings.include = List(Setting("RACE_INCLUDE"));
         settings.exclude = List(Setting("RACE_EXCLUDE"));
         settings.sockets = !Setting("RACE_IGNORE_SOCKETS");
+        settings.locks = !Setting("RACE_NO_DEADLOCKS");
         verbose = Setting("RACE_VERBOSE");
         internal = Setting("RACE_FRAMEWORK");
         Options options;
@@ -123,6 +125,7 @@ public:
         if (module) modules[id] = module;
         totals.modules += added.modules, totals.methods += added.methods, totals.sites += added.sites;
         totals.atomics += added.atomics, totals.skipped += added.skipped, totals.failed += added.failed;
+        if (module && !module->framework && added.failed) Missed(std::to_string(added.failed) + " methods of " + module->name + " couldn't be read, and aren't checked");
         if (verbose && module)
             fprintf(log, "#%s%s: %zu methods, %zu accesses, %zu atomics, %zu skipped, %zu failed\n", module->name.c_str(),
                     module->framework ? " (framework)" : "", added.methods, added.sites, added.atomics, added.skipped, added.failed);
@@ -172,6 +175,18 @@ public:
         if (reporter.joinable()) reporter.join();
         if (verbose)
         {
+            for (uint32_t stack : StillHeld())
+            {
+                uintptr_t frames[kMaxFrames];
+                int count = StackFrames(stack, frames);
+                std::string where;
+                for (int i = 0; i < count; i++)
+                {
+                    Frame f;
+                    if (Resolve(frames[i], f)) where += (where.empty() ? "" : " < ") + f.name;
+                }
+                fprintf(log, "#still held: %s\n", where.c_str());
+            }
             Counters c = GetCounters();
             fprintf(log, "#%zu races, %zu hidden in the framework, %llu GCs, %llu words evicted, %llu stacks (%llu lost)\n",
                     reported.size(), hidden, (unsigned long long)c.barriers, (unsigned long long)c.evictions,
@@ -191,7 +206,8 @@ private:
         uint64_t key = (a + b) * 0x9E3779B97F4A7C15ull ^ (a ^ b);
         if (seen[key >> 52].exchange(key) == key) return;
         std::lock_guard<std::mutex> hold(racesLock);
-        if (stopping || races.size() > 10000) return;
+        if (stopping) return;
+        if (races.size() > 10000) return Hit(kReportsWaiting);
         races.push_back(race);
         for (Access* access : {&races.back().current, &races.back().previous}) NameOfThread(access->thread, access->threadName);
         racesReady.notify_one();
@@ -201,7 +217,8 @@ private:
     {
         for (LockStep& step : cycle.steps) NameOfThread(step.thread, step.threadName);
         std::lock_guard<std::mutex> hold(racesLock);
-        if (stopping || cycles.size() > 1000) return;
+        if (stopping) return;
+        if (cycles.size() > 1000) return Hit(kReportsWaiting);
         cycles.push_back(std::move(cycle));
         racesReady.notify_one();
     }
@@ -225,6 +242,7 @@ private:
             }
             for (const Race& race : batch) Report(race);
             for (const LockCycle& cycle : locked) Report(cycle);
+            ReportLimits();
             fflush(log);
             if (last) return;
             auto time = std::chrono::steady_clock::now();
@@ -359,6 +377,49 @@ private:
         fwrite(line.data(), 1, line.size(), log);
     }
 
+    // Silence after one of these doesn't mean that all is well.
+    void ReportLimits()
+    {
+        uint32_t now = LimitsHit(), added = now & ~limitsReported;
+        limitsReported = now;
+        if (added & kStacksFull) Missed("there were too many different stacks to keep, so some accesses aren't checked");
+        if (added & kLocksHeld) Missed("a thread held more than 32 locks, and deadlocks with the rest aren't seen");
+        if (added & kLockOrders) Missed("there were more than 262,144 orders of locks, and later ones aren't checked for deadlocks");
+        if (added & kReportsWaiting) Missed("there were too many reports at once");
+    }
+
+    void Missed(const std::string& what) { fprintf(log, "{\"missed\":%s}\n", Quote(what).c_str()); }
+
+    std::string TypeOf(uintptr_t id)
+    {
+        CorElementType element;
+        ClassID of;
+        ULONG rank;
+        if (!id) return "";
+        if (profiler->IsArrayClass(id, &element, &of, &rank) == S_OK) return "array";
+        ModuleID module;
+        mdTypeDef type;
+        ULONG32 arguments;
+        if (FAILED(profiler->GetClassIDInfo2(id, &module, &type, nullptr, 0, &arguments, nullptr))) return "";
+        ModuleInfo* info = Find(module);
+        return info ? TypeName(info->import, type) : "";
+    }
+
+    std::string Describe(const LockSite* site)
+    {
+        ModuleInfo* module = site ? Find(site->module) : nullptr;
+        if (!module) return "null";
+        static const char* const kinds[] = {"", "this", "parameter", "local", "field", "type", "method"};
+        std::string name;
+        if (site->kind == LockSite::Parameter) name = ParameterName(module->import, site->method, site->token);
+        if (site->kind == LockSite::Field || site->kind == LockSite::Result)
+            name = TypeFromToken(site->token) == mdtMethodDef ? MethodName(module->import, site->token) : MemberName(module->import, site->token);
+        if (site->kind == LockSite::Type) name = TypeName(module->import, site->token);
+        return std::string("{\"kind\":\"") + kinds[site->kind] + "\",\"name\":" + Quote(name) + ",\"element\":" + (site->element ? "true" : "false") +
+               ",\"module\":" + Quote(module->path) + ",\"method\":" + std::to_string(site->method) + ",\"offset\":" + std::to_string(site->offset) +
+               ",\"local\":" + std::to_string(site->kind == LockSite::Local ? static_cast<int>(site->token) : -1) + "}";
+    }
+
     // A lock that the framework takes for itself isn't the program's business,
     // unless one of its own is in the same cycle.
     void Report(const LockCycle& cycle)
@@ -384,7 +445,8 @@ private:
                 users |= !frames.empty() && !frames[0].module->framework;
                 line += std::string(holds ? ",\"holds\":" : ",\"asks\":") + Describe(frames);
             }
-            line += std::string(",\"back\":") + (step.back ? "true" : "false") + "}";
+            line += std::string(",\"back\":") + (step.back ? "true" : "false") + ",\"type\":" + Quote(TypeOf(step.type)) +
+                    ",\"holdsLock\":" + Describe(step.holdsSite) + ",\"asksLock\":" + Describe(step.asksSite) + "}";
         }
         line += "]}\n";
         if (!users && !internal) hidden++;

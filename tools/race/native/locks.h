@@ -6,6 +6,19 @@
 
 namespace race
 {
+// A call that takes a lock, and where the code got that lock from. Its address
+// is compiled into the method, like that of a Site.
+struct LockSite
+{
+    enum Kind { Unknown, This, Parameter, Local, Field, Type, Result };
+    uintptr_t module; // ModuleID
+    uint32_t method;  // methodDef token
+    uint32_t offset;  // in the original IL
+    Kind kind;
+    uint32_t token;   // of the field, type or method, or the number of the parameter or local
+    bool element;     // the lock is in an array or list that came from there
+};
+
 struct LockStack
 {
     uintptr_t frames[kMaxFrames];
@@ -18,6 +31,8 @@ struct LockStep
     int thread;
     char threadName[16];
     LockStack holds, asks;
+    const LockSite *holdsSite, *asksSite; // null if it's not the program that took it
+    uintptr_t type;                       // ClassID of the lock it holds, or 0
     bool back; // it let go of that one in Monitor.Wait, and needs it again
 };
 
@@ -38,11 +53,18 @@ void FindStuckThreads();
 std::vector<uintptr_t> LockAddresses();
 void MoveLocks(const std::vector<uintptr_t>& from, const std::vector<uintptr_t>& to);
 
+// The stacks that took locks which nobody let go of. For --verbose: one in the
+// framework means that kEdges misses a way to do that.
+std::vector<uint32_t> StillHeld();
+
 // This thread caught an exception. If it was asking for a lock, it no longer is.
 extern "C" void LockCallFailed();
 
 extern "C"
 {
+    void HookLocksIgnore();                  // until HookLocksFollow
+    void HookLocksFollow();
+    void HookLockSite(const LockSite* site); // the next call is to take a lock
     void HookLockAsk(void* lock);   // about to wait for it as long as it takes
     void HookLockTry(void* lock);   // the same, but may give up
     void HookLockTryFor(void* lock, int32_t milliseconds); // one of the two: -1 is forever

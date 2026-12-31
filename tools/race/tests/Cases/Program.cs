@@ -61,12 +61,19 @@ var cases = new Dictionary<string, Action>
     ["deadlock-wait"] = Deadlocks.Wait,
     ["deadlock-interrupted"] = Deadlocks.Interrupted,
     ["deadlock-interrupted-wait"] = Deadlocks.InterruptedWait,
+    ["deadlock-names"] = Names.Run,
+    ["deadlock-after-waits"] = Limits.Waits,
+    ["deadlock-after-dictionaries"] = Limits.Dictionaries,
+    ["deadlock-limit-held"] = Limits.Held,
+    ["deadlock-limit-orders"] = Limits.Orders,
+    ["racy-limit-stacks"] = Limits.Stacks,
     ["stuck-try-forever"] = Deadlocks.StuckTryForever,
     ["stuck-wait"] = Deadlocks.StuckWait,
     ["stuck-two"] = Deadlocks.StuckTwo,
     ["stuck-three"] = Deadlocks.StuckThree,
     ["clean-order-same"] = CleanOrder.Same,
     ["clean-order-gate"] = CleanOrder.Gate,
+    ["clean-order-event"] = CleanOrder.Event,
     ["clean-order-contention"] = CleanOrder.Contention,
     ["clean-order-one-thread"] = CleanOrder.OneThread,
     ["clean-order-try"] = CleanOrder.Try,
@@ -281,6 +288,128 @@ static class Deadlocks
     }
 }
 
+/// <summary>Each place where a lock can come from. run.sh checks what the report calls it.</summary>
+class Names
+{
+    readonly object gate = new();
+    static readonly Lock Modern = new();
+    readonly object[] stripes = [new(), new()];
+    object Root { [MethodImpl(MethodImplOptions.NoInlining)] get; } = new();
+
+    static void Both(Action one, Action other) => Deadlocks.InTurn(one, other);
+
+    public static void Run()
+    {
+        var n = new Names();
+        Both(n.FieldThenStatic, n.StaticThenField);
+        Both(n.ElementThenProperty, n.PropertyThenElement);
+        Both(() => n.ThisThenParameter(n.stripes), () => ParameterThenOther(n.stripes, n));
+        Both(TypeThenLocal, LocalThenType);
+        Both(() => n.Either(true), () => n.Either(false));
+        n.InAsync().Wait();
+    }
+
+    void FieldThenStatic() { lock (gate) lock (Modern) { } }
+    void StaticThenField() { lock (Modern) lock (gate) { } }
+    void ElementThenProperty() { lock (stripes[1]) lock (Root) { } }
+    void PropertyThenElement() { lock (Root) lock (stripes[1]) { } }
+    void ThisThenParameter(object[] wanted) { lock (this) lock (wanted) { } }
+    static void ParameterThenOther(object[] first, Names second) { lock (first) lock (second) { } }
+    static object Make() => shared ??= new List<int>();
+    static object? shared;
+
+    static void TypeThenLocal()
+    {
+        object mine = Make();
+        for (int i = 0; i < 1; i++) lock (typeof(Names)) lock (mine) { }
+    }
+    static void LocalThenType()
+    {
+        object mine = Make();
+        for (int i = 0; i < 1; i++) lock (mine) lock (typeof(Names)) { }
+    }
+
+    // It can't be told which one it is, so it must not be called by either name.
+    void Either(bool first)
+    {
+        lock (first ? gate : stripes[0]) lock (first ? stripes[0] : gate) { }
+    }
+
+    async Task InAsync()
+    {
+        object kept = new(), other = new();
+        await Task.Yield();
+        Both(() => { lock (kept) lock (other) { } }, () => { lock (other) lock (kept) { } });
+        lock (kept) { }
+    }
+}
+
+/// <summary>More than there is room for. The detector has to say so.</summary>
+static class Limits
+{
+    static readonly long[] Cells = new long[1 << 20]; // one each, or most accesses need no stack
+
+    // Reports a pair before the limit too, so that the run ends like the other cases.
+    public static void Held()
+    {
+        var locks = Enumerable.Range(0, 40).Select(_ => new object()).ToArray();
+        Deadlocks.Order();
+        foreach (var l in locks) Monitor.Enter(l);
+        foreach (var l in locks) Monitor.Exit(l);
+    }
+
+    // One of these takes all of its locks, up to 1,024, each time it grows. That must not use up
+    // the room for the program's own.
+    public static void Dictionaries()
+    {
+        var all = new List<System.Collections.Concurrent.ConcurrentDictionary<int, int>>();
+        for (int d = 0; d < 12; d++)
+        {
+            all.Add(new());
+            Parallel.For(0, 20_000, i => all[^1][i] = i);
+        }
+        Deadlocks.Order();
+        GC.KeepAlive(all);
+    }
+
+    // Waiting for a task takes a lock inside the framework and lets go of it.
+    public static void Waits()
+    {
+        for (int i = 0; i < 60; i++) Task.Run(() => Thread.Sleep(5)).Wait();
+        object outer = new(), a = new(), b = new();
+        lock (outer) lock (a) lock (b) { }
+        Deadlocks.InTurn(() => { lock (b) lock (a) { } });
+    }
+
+    public static void Orders()
+    {
+        var locks = Enumerable.Range(0, 760).Select(_ => new object()).ToArray();
+        Deadlocks.Order();
+        for (int i = 0; i < locks.Length; i++)
+            for (int j = i + 1; j < locks.Length; j++)
+                lock (locks[i]) lock (locks[j]) { }
+    }
+
+    public static void Stacks()
+    {
+        Racy.Field();
+        for (int i = 0; i < 1 << 20; i++) Descend(i, 10, i);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.NoOptimization)]
+    static void Descend(int path, int depth, int cell)
+    {
+        if (depth == 0) { Cells[cell]++; return; }
+        switch (path & 3)
+        {
+            case 0: Descend(path >> 2, depth - 1, cell); break;
+            case 1: Descend(path >> 2, depth - 1, cell); break;
+            case 2: Descend(path >> 2, depth - 1, cell); break;
+            default: Descend(path >> 2, depth - 1, cell); break;
+        }
+    }
+}
+
 static class CleanOrder
 {
     public static void Same()
@@ -302,6 +431,17 @@ static class CleanOrder
             lock (second) { }
         });
         Run.Together(() => Two(a, b), () => Two(b, c), () => Two(c, a), () => Two(b, a), () => Two(c, b), () => Two(a, c));
+    }
+
+    // Neither thread keeps the lock inside the event while it takes the other one.
+    public static void Event()
+    {
+        object a = new();
+        using var set = new ManualResetEventSlim();
+        Run.Together(
+            () => { set.Wait(); lock (a) { } },
+            () => { lock (a) set.Wait(); },
+            () => { Thread.Sleep(300); set.Set(); });
     }
 
     // The two orders can't happen at the same time.

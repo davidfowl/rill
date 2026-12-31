@@ -177,7 +177,13 @@ A lock call can also end with an exception, for example after `Thread.Interrupt`
 
 The runtime's lock methods call each other. Only the outermost call counts, which is recognized by its place on the stack (`Nested`).
 
-The limits are 32 locks held by a thread, five threads in a cycle of the graph, and 262,144 edges. Beyond those it misses deadlocks silently.
+The limits are 32 locks held by a thread, five threads in a cycle of the graph, and 262,144 edges. Reaching the first or the last is reported (`Hit`). A cycle of more threads isn't noticed.
+
+**Names.** Before a call that takes a lock, the rewriter adds one that says where the lock came from (`NameLock`): a field, a parameter, an element, and so on. It knows because `Simulate` follows where each value on the IL stack came from, as well as its type. Where branches meet it forgets, since a wrong name is worse than none. The first lock method that is called picks the name up. The lock's type is read from the object itself, and names of local variables come from the PDB.
+
+**A lock that is never let go of is a bug in `kEdges`.** The framework has more than one way to release a lock, and one that is missing there makes the thread hold it for good. That fills its 32 places and leads to orders that never happened. `--verbose` lists what is still held when the program ends.
+
+`ConcurrentDictionary` is a special case. When it grows, it takes all of its locks in a row, always in the same order. Only the first is followed.
 
 ## Garbage collections
 

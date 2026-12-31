@@ -58,9 +58,31 @@ $race --verbose obj/cases/Cases.dll clean-shared-framework 2>&1 | grep -q 'netst
 # Wait asks for a lock too, though it doesn't look like it.
 grep -q 'calls Monitor.Wait on lock' "$out/deadlock-wait.1" || { echo "FAILED: Wait isn't named"; cat "$out/deadlock-wait.1"; exit 1; }
 
+# What the locks are called, whichever is first, and whether it owns up to its limits.
+expect() { grep -qF "$2" "$out/$1.1" || { echo "FAILED: $1 doesn't say: $2"; cat "$out/$1.1"; exit 1; }; }
+for name in ' is Names.gate' ' is Names.Modern' ' is an element of Names.stripes' ' is Names.Root' ' is an array' ' is an object of type Names' \
+    ' is typeof(Names)' ' is an object of type System.Collections.Generic.List`1' ' (this)' ' (wanted)' ' (mine)' ' (kept)'; do
+    expect deadlock-names "$name"
+done
+# It can't know what `first ? gate : stripes[0]` is, so the names are there for one report only.
+for name in ' is Names.gate' ' is an element of Names.stripes'; do
+    [ "$(grep -cF "$name" "$out/deadlock-names.1")" = 1 ] || { echo "FAILED: a wrong name"; cat "$out/deadlock-names.1"; exit 1; }
+done
+expect deadlock-limit-held 'may be missed: a thread held more than 32 locks'
+expect deadlock-limit-orders 'may be missed: there were more than 262,144 orders'
+expect racy-limit-stacks 'may be missed: there were too many different stacks'
+[ "$(cat "$out"/*.1 | grep -c 'may be missed')" = 3 ] || { echo "FAILED: a limit that wasn't hit"; grep 'may be missed' "$out"/*.1; exit 1; }
+
+# Every lock that the framework took was seen to be let go of. One that wasn't hides deadlocks and makes them up.
+for name in clean-tasks clean-concurrent deadlock-after-waits; do
+    $race --verbose obj/cases/Cases.dll $name 2>&1 | grep 'still held' && { echo "FAILED: $name leaves locks behind"; exit 1; }
+done
+
 # Hiding a race that is known, and a program that fails by itself.
 echo '*Racy.Field*   # known' >"$out/suppressions"
 $race --suppress "$out/suppressions" obj/cases/Cases.dll racy-field >/dev/null 2>&1 || { echo "FAILED: --suppress"; exit 1; }
+echo 'Names.*' >"$out/locks"
+$race --suppress "$out/locks" obj/cases/Cases.dll deadlock-names >/dev/null 2>&1 || { echo "FAILED: --suppress for locks"; exit 1; }
 $race obj/cases/Cases.dll no-such-case >/dev/null 2>&1
 case $? in 0 | 66) false ;; esac || { echo "FAILED: the program's own exit code"; exit 1; }
 # The report names the field and the line of both sides.

@@ -7,12 +7,14 @@ namespace RaceDetector;
 
 record Race(string Address, int Pid, Access Current, Access Previous);
 record LockCycle(bool Stuck, int Pid, LockStep[] Steps);
-record LockStep(int Thread, string ThreadName, Frame[] Holds, Frame[] Asks, bool Back);
+record LockStep(int Thread, string ThreadName, Frame[] Holds, Frame[] Asks, bool Back, string Type, LockName? HoldsLock, LockName? AsksLock);
+record LockName(string Kind, string Name, bool Element, string Module, int Method, int Offset, int Local);
+record Limit(string Missed);
 record Access(bool Write, int Thread, string ThreadName, string Member, Frame[] Frames);
 record Frame(string Module, int Token, int Offset, string Name, bool Framework);
 
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
-[JsonSerializable(typeof(Race)), JsonSerializable(typeof(LockCycle))]
+[JsonSerializable(typeof(Race)), JsonSerializable(typeof(LockCycle)), JsonSerializable(typeof(Limit))]
 sealed partial class ReportJson : JsonSerializerContext;
 
 /// <summary>Follows the files that the detector writes, one for each process, and prints each race once.</summary>
@@ -71,6 +73,12 @@ sealed partial class Reports
             return;
         }
         json?.WriteLine(line);
+        if (line.StartsWith("{\"missed\""))
+        {
+            string missed = JsonSerializer.Deserialize(line, ReportJson.Default.Limit)!.Missed;
+            if (seen.Add(missed)) Console.Error.WriteLine($"race: something may be missed: {missed}.");
+            return;
+        }
         if (line.StartsWith("{\"stuck\""))
         {
             Print(JsonSerializer.Deserialize(line, ReportJson.Default.LockCycle)!);
@@ -79,14 +87,14 @@ sealed partial class Reports
         var race = JsonSerializer.Deserialize(line, ReportJson.Default.Race)!;
         string now = Describe(race.Current, "", out string first), before = Describe(race.Previous, "Previous ", out string second);
         if (!seen.Add(string.CompareOrdinal(first, second) < 0 ? first + second : second + first)) return;
-        if (IsSuppressed(race.Current.Frames.Concat(race.Previous.Frames))) return;
+        if (IsSuppressed(race.Current.Frames.Concat(race.Previous.Frames).Select(f => f.Name))) return;
         Count++;
         Console.Error.Write($"==================\nWARNING: DATA RACE\n{now}\n{before}==================\n");
     }
 
-    bool IsSuppressed(IEnumerable<Frame> frames)
+    bool IsSuppressed(IEnumerable<string> names)
     {
-        if (!frames.Any(f => suppressions.Any(s => s.IsMatch(f.Name) || s.IsMatch(Pretty(f.Name))))) return false;
+        if (!names.Any(n => suppressions.Any(s => s.IsMatch(n) || s.IsMatch(Pretty(n))))) return false;
         Suppressed++;
         return true;
     }
@@ -96,14 +104,28 @@ sealed partial class Reports
         var text = new StringBuilder("==================\n");
         text.Append(cycle.Stuck ? "DEADLOCK: these threads are waiting for each other\n"
             : "WARNING: POSSIBLE DEADLOCK: threads take the same locks in different orders\n");
+        var titles = new string[cycle.Steps.Length];
+        for (int i = 0; i < titles.Length; i++)
+        {
+            // This step holds the lock that the one before asks for.
+            var asker = cycle.Steps[(i + titles.Length - 1) % titles.Length];
+            titles[i] = GlobalName(cycle.Steps[i].HoldsLock) ?? GlobalName(asker.AsksLock) ?? "";
+            string type = Pretty(cycle.Steps[i].Type);
+            // A plain object, a Lock or a Type says nothing more about itself.
+            bool plain = type is "" or "System.Object" or "System.Threading.Lock" or "System.RuntimeType" or "array";
+            if (titles[i].Length > 0) text.Append($"  Lock {(char)('A' + i)} is {titles[i]}{(plain ? "" : $", of type {type}")}\n");
+            else if (type.Length > 0) text.Append($"  Lock {(char)('A' + i)} is {(type == "array" ? "an array" : $"an object of type {type}")}\n");
+        }
+        text.Append('\n');
         var places = new List<string>();
         for (int i = 0; i < cycle.Steps.Length; i++)
         {
             var step = cycle.Steps[i];
             string name = step.ThreadName.Length > 0 ? $" ({step.ThreadName})" : "";
-            text.Append($"Thread {step.Thread}{name} took lock {(char)('A' + i)}:\n");
+            text.Append($"Thread {step.Thread}{name} took lock {(char)('A' + i)}{Here(step.HoldsLock, titles[i])}:\n");
             string holds = Append(text, step.Holds);
-            string next = $"lock {(char)('A' + (i + 1) % cycle.Steps.Length)}";
+            int wanted = (i + 1) % cycle.Steps.Length;
+            string next = $"lock {(char)('A' + wanted)}{Here(step.AsksLock, titles[wanted])}";
             text.Append(step.Back ? $"and calls Monitor.Wait on {next}, which it needs back to go on:\n"
                 : cycle.Stuck ? $"and is waiting for {next}:\n" : $"and then {next}:\n");
             places.Add(holds + " " + Append(text, step.Asks));
@@ -114,10 +136,38 @@ sealed partial class Reports
         // The order of the locks is usually reported just before the threads get stuck.
         bool first = seen.Add(key);
         if (!first && !cycle.Stuck || cycle.Stuck && !seen.Add("stuck " + key)) return;
-        if (IsSuppressed(cycle.Steps.SelectMany(s => s.Holds.Concat(s.Asks)))) return;
+        if (IsSuppressed(cycle.Steps.SelectMany(s => s.Holds.Concat(s.Asks)).Select(f => f.Name).Concat(titles))) return;
         if (first) Deadlocks++;
         Stuck |= cycle.Stuck;
         Console.Error.Write(text);
+    }
+
+    // What the lock is called everywhere: a field, a type, or what a property or method returned.
+    static string? GlobalName(LockName? name)
+    {
+        if (name is null || name.Kind is not ("field" or "type" or "method") || IsVariable(name)) return null;
+        string of = Pretty(name.Name);
+        if (name.Kind == "type") of = $"typeof({of})";
+        if (name.Kind == "method") of = of.Contains(".get_") ? of.Replace(".get_", ".") : of + "()";
+        return name.Element ? $"an element of {of}" : of;
+    }
+
+    // A variable that a lambda or an async method uses is a field of a class the compiler makes.
+    static bool IsVariable(LockName name) => name.Kind == "field" && (name.Name.Contains("+<>c__DisplayClass") || Hoisted().IsMatch(name.Name));
+
+    // What it's called at one place, if that adds something.
+    string Here(LockName? name, string title)
+    {
+        string? here = name is null ? null : name.Kind switch
+        {
+            "this" => "this",
+            "parameter" => name.Name,
+            "local" => symbols.Local(name),
+            "field" when IsVariable(name) => Pretty(name.Name[(name.Name.LastIndexOf('.') + 1)..]),
+            _ => GlobalName(name),
+        };
+        if (string.IsNullOrEmpty(here) || here == title) return "";
+        return name!.Element && GlobalName(name) is null ? $" (an element of {here})" : $" ({here})";
     }
 
     string Describe(Access access, string prefix, out string where)
