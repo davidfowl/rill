@@ -10,6 +10,7 @@ struct Settings
 {
     std::vector<std::string> include, exclude; // assembly names, `*` at the end allowed
     bool sockets = true;
+    bool locks = true;
 };
 
 struct Totals
@@ -33,6 +34,7 @@ struct ModuleInfo
 std::string Narrow(const WCHAR* text);
 std::string TypeName(IMetaDataImport2* import, mdToken type);
 std::string MethodName(IMetaDataImport2* import, mdToken method);
+std::string ParameterName(IMetaDataImport2* import, mdToken method, uint32_t number); // from 1
 std::string MemberName(IMetaDataImport2* import, mdToken member);
 
 // Null when the module can't be read. `info` lives as long as the process.

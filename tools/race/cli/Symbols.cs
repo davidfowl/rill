@@ -27,6 +27,28 @@ sealed class Symbols
         catch (Exception e) when (e is BadImageFormatException or ArgumentOutOfRangeException) { return null; }
     }
 
+    /// <summary>The name of a local variable, or null if it's one that the compiler made.</summary>
+    public string? Local(LockName name)
+    {
+        if (!readers.TryGetValue(name.Module, out var reader)) readers[name.Module] = reader = Open(name.Module);
+        if (reader is null) return null;
+        try
+        {
+            foreach (var handle in reader.GetLocalScopes(((MethodDefinitionHandle)MetadataTokens.EntityHandle(name.Method)).ToDebugInformationHandle()))
+            {
+                var scope = reader.GetLocalScope(handle);
+                if (name.Offset < scope.StartOffset || name.Offset >= scope.EndOffset) continue;
+                foreach (var variable in scope.GetLocalVariables())
+                {
+                    var local = reader.GetLocalVariable(variable);
+                    if (local.Index == name.Local && (local.Attributes & LocalVariableAttributes.DebuggerHidden) == 0) return reader.GetString(local.Name);
+                }
+            }
+        }
+        catch (Exception e) when (e is BadImageFormatException or ArgumentOutOfRangeException) { }
+        return null;
+    }
+
     static MetadataReader? Open(string path)
     {
         try

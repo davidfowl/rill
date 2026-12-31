@@ -36,16 +36,25 @@ If one thread takes lock A and then B, and another takes B and then A, they can 
 
 ```text
 WARNING: POSSIBLE DEADLOCK: threads take the same locks in different orders
-Thread 28066 (dotnet) took lock A:
-  Bank.Transfer
-      Bank.cs:12
-and then lock B:
-  Bank.Transfer
-      Bank.cs:13
+  Lock A is Bank.audit
+  Lock B is an object of type Account
 
-Thread 28065 (dotnet) took lock B:
-  ...
+Thread 30680 (dotnet) took lock A:
+  Bank.Close
+      Bank.cs:15
+and then lock B (account):
+  Bank.Close
+      Bank.cs:16
+
+Thread 30688 took lock B (from):
+  Bank.Transfer
+      Bank.cs:7
+and then lock A:
+  Bank.Transfer
+      Bank.cs:10
 ```
+
+**Locks have names where the code gives them one**: a field, a property or method that returns it, an element of an array, or a type. The words in brackets are what the lock is called at that place, such as a parameter or `this`. If the code could mean one of several locks, as in `lock (first ? a : b)`, the report gives no name rather than a wrong one.
 
 If threads really are waiting for each other, it says `DEADLOCK` within about a second. The program stays stuck, as it would without the tool. `--stop-on-deadlock` ends it, which is useful in CI.
 
@@ -62,7 +71,7 @@ It follows `lock`, `Monitor`, `Lock` and synchronized methods, and cycles of up 
 | Option | |
 |---|---|
 | `--delay[=N]` | Wait a little at about one check in N, near the end of locks and hand-overs. Finds races in windows a few instructions wide. Try `--delay=100` in a second run |
-| `--suppress <file>` | Hide reports with a method that matches a line of the file. `*` matches anything and `#` starts a comment |
+| `--suppress <file>` | Hide reports with a method or a named lock that matches a line of the file. `*` matches anything and `#` starts a comment |
 | `--include`, `--exclude <names>` | Assemblies to check or not, separated by commas. By default everything except `System.*`, `Microsoft.*` and the installed shared frameworks |
 | `--no-socket-order` | See [sockets](#what-counts-as-order) |
 | `--no-deadlocks` | Only look for races |
@@ -108,6 +117,16 @@ This is the short version. [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
 | Parts of a copy over 4 KB | Only some of its words are checked |
 | Races inside the framework, or on native memory it allocated by other means than `NativeMemory` | It isn't instrumented, or the allocator isn't known |
 | Code from `DynamicMethod` and compiled expressions | It belongs to no module |
+
+**It says when it runs out of room.** After one of these, a line that starts with `race: something may be missed` appears once, because no reports no longer means much:
+
+- a thread holds more than 32 locks
+- more than 262,144 different orders of locks
+- more than about a million different stacks
+- too many reports waiting to be written
+- a method of your program that the detector can't read
+
+The rows in the table above are normal in any longer run, so they give no such line. `--verbose` prints numbers for some of them at the end.
 
 **What it reports may be harmless.** A lazily set field that every thread would set to the same value is a data race and will be reported. Use `Volatile` to say that it is meant, or `--suppress`. It does not understand a bare `Interlocked.MemoryBarrier`, so code ordered only by one is reported.
 
@@ -162,11 +181,13 @@ docker run --rm -v "$PWD:/rill" almalinux:8 sh /rill/tools/race/tests/container.
 
 ## Tests
 
-`tests/run.sh` runs 64 small programs, each three times. The 15 racy ones and the 15 that deadlock or could must be reported and the 34 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. To add a case, add a method to [Cases](tests/Cases/Program.cs).
+`tests/run.sh` runs 71 small programs, each three times. The 16 racy ones and the 20 that deadlock or could must be reported and the 35 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. To add a case, add a method to [Cases](tests/Cases/Program.cs).
 
 `tests/fuzz.sh` tests the deadlock half with [random programs](tests/Fuzz/Program.cs). They take and leave locks in every way there is, with collections and exceptions in between, and write down what each thread did. A slow and simple search then says whether that could deadlock, and the detector must say the same. CI runs 80 of them on each platform. The same number always makes the same program, though threads that run at the same time can still take turns differently.
 
 When this was new, it disagreed with the detector about half of the programs that could deadlock. The detector took a `TryEnter` without a limit for one that gives up, and didn't know that `Monitor.Wait` takes its lock again. The cases written for those also showed that a thread whose `Enter` was ended by `Thread.Interrupt` still counted as waiting, which could report a deadlock that wasn't there. All three are fixed.
+
+Making the detector admit its limits found two more. A `ConcurrentDictionary` takes all of its locks each time it grows, up to 1,024, and a dozen large ones used up the room for everyone else's. And each `Task.Wait` that really waited left behind a lock that the thread seemed to hold forever, which hid deadlocks and could make one up. `run.sh` now checks that no lock is left over at the end.
 
 ### What it found
 

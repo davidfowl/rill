@@ -22,6 +22,7 @@ struct Held
 {
     std::atomic<uintptr_t> lock;
     std::atomic<uint32_t> stack;
+    std::atomic<const LockSite*> site;
     std::atomic<bool> away; // inside Monitor.Wait
 };
 
@@ -37,6 +38,8 @@ struct LockThread
     // which is the one highest on the stack.
     uintptr_t pending, pendingFrame;
     uint32_t pendingStack;
+    const LockSite *nextSite, *pendingSite;
+    bool ignoring;
 
     std::atomic<uintptr_t> waiting; // for this lock, while holding others
     std::atomic<uint64_t> turn;     // changes whenever waiting does
@@ -50,12 +53,13 @@ struct Edge
     uint64_t serial;
     int thread;
     uint32_t holds, asks;     // stacks
+    const LockSite *holdsSite, *asksSite;
     bool back;                // it is in Monitor.Wait, see LockStep
     std::vector<Node*> locks; // everything the thread held
 };
 struct Node
 {
-    uintptr_t lock;
+    uintptr_t lock, type;
     std::vector<Edge> out;
 };
 
@@ -95,6 +99,8 @@ __attribute__((noinline)) LockThread* Start()
     t->id = id;
     t->serial = ++serials;
     t->pending = 0;
+    t->nextSite = nullptr;
+    t->ignoring = false;
     std::fill(std::begin(t->known), std::end(t->known), 0);
     threads.push_back(t);
     selfHolder.thread = t;
@@ -113,16 +119,21 @@ uint64_t Mix(uint64_t h, uint64_t x)
     return h ^ h >> 32;
 }
 
+// Only in a hook, where the object can't move.
 Node* NodeOf(uintptr_t lock)
 {
     Node*& node = nodes[lock];
-    if (!node) node = new Node{lock, {}};
+    // An object starts with a pointer to its type, which is also its ClassID.
+    if (!node) node = new Node{lock, *reinterpret_cast<uintptr_t*>(lock), {}};
     return node;
 }
 
-LockStep Describe(int thread, uint32_t holds, uint32_t asks, bool back)
+LockStep Describe(int thread, uint32_t holds, uint32_t asks, bool back, const LockSite* holdsSite, const LockSite* asksSite, uintptr_t type)
 {
     LockStep step{};
+    step.holdsSite = holdsSite;
+    step.asksSite = asksSite;
+    step.type = type;
     step.back = back;
     step.thread = thread;
     step.holds.count = StackFrames(holds, step.holds.frames);
@@ -162,7 +173,7 @@ bool IsAway(const LockThread* t, uintptr_t lock)
 void Remember(LockThread* t, uintptr_t lock, uint32_t stack)
 {
     std::lock_guard<std::mutex> hold(lockGraph);
-    if (edges >= kMaxEdges) return;
+    if (edges >= kMaxEdges) return Hit(kLockOrders);
     std::vector<Node*> held;
     int count = t->count.load(std::memory_order_relaxed);
     for (int i = 0; i < count; i++)
@@ -174,10 +185,11 @@ void Remember(LockThread* t, uintptr_t lock, uint32_t stack)
         if (t->held[i].away) continue;
         Node* from = held[at++];
         uint32_t holds = t->held[i].stack;
+        const LockSite* site = t->held[i].site;
         bool have = false;
         for (Edge& e : from->out) have |= e.to == to && e.serial == t->serial && e.locks == held;
         if (have) continue;
-        from->out.push_back({to, t->serial, t->id, holds, stack, IsAway(t, lock), held});
+        from->out.push_back({to, t->serial, t->id, holds, stack, site, t->pendingSite, IsAway(t, lock), held});
         edges++;
         Edge added = from->out.back(); // the vector may not grow below, but be safe
         std::vector<const Edge*> path{&added};
@@ -186,7 +198,12 @@ void Remember(LockThread* t, uintptr_t lock, uint32_t stack)
         for (const Edge* e : path) key += Mix(Mix(1, e->holds), e->asks);
         if (!reported.insert(key).second) continue;
         LockCycle cycle{false, {}};
-        for (const Edge* e : path) cycle.steps.push_back(Describe(e->thread, e->holds, e->asks, e->back));
+        for (size_t s = 0; s < path.size(); s++)
+        {
+            const Edge* e = path[s];
+            const Node* holding = path[(s + path.size() - 1) % path.size()]->to;
+            cycle.steps.push_back(Describe(e->thread, e->holds, e->asks, e->back, e->holdsSite, e->asksSite, holding->type));
+        }
         report(std::move(cycle));
     }
 }
@@ -201,7 +218,10 @@ inline bool Nested(LockThread* t, void* frame)
 
 bool Begin(LockThread* t, void* lock, void* frame)
 {
-    if (!report || !lock || Nested(t, frame)) return false;
+    const LockSite* site = t->nextSite;
+    t->nextSite = nullptr;
+    if (!report || !lock || t->ignoring || Nested(t, frame)) return false;
+    t->pendingSite = site;
     t->pending = reinterpret_cast<uintptr_t>(lock);
     t->pendingFrame = reinterpret_cast<uintptr_t>(frame);
     t->pendingStack = SaveStack(frame);
@@ -303,13 +323,25 @@ void FindStuckThreads()
             LockThread* c = circle[i];
             uintptr_t wanted = circle[(i + circle.size() - 1) % circle.size()]->waiting;
             uint32_t holds = 0;
+            const LockSite* site = nullptr;
             for (int h = 0; h < c->count; h++)
-                if (c->held[h].lock == wanted && !holds) holds = c->held[h].stack;
-            cycle.steps.push_back(Describe(c->id, holds, c->pendingStack, IsAway(c, c->waiting)));
+                if (c->held[h].lock == wanted && !holds) holds = c->held[h].stack, site = c->held[h].site;
+            auto node = nodes.find(wanted);
+            cycle.steps.push_back(Describe(c->id, holds, c->pendingStack, IsAway(c, c->waiting), site, c->pendingSite,
+                                           node == nodes.end() ? 0 : node->second->type));
         }
         report(std::move(cycle));
     }
     suspects.swap(now);
+}
+
+std::vector<uint32_t> StillHeld()
+{
+    std::lock_guard<std::mutex> hold(lockGraph);
+    std::vector<uint32_t> stacks;
+    for (LockThread* t : threads)
+        for (int i = 0; i < t->count; i++) stacks.push_back(t->held[i].stack);
+    return stacks;
 }
 
 std::vector<uintptr_t> LockAddresses()
@@ -334,7 +366,19 @@ void MoveLocks(const std::vector<uintptr_t>& from, const std::vector<uintptr_t>&
 
     for (LockThread* t : threads)
     {
-        for (int i = 0; i < t->count; i++) t->held[i].lock = now(t->held[i].lock);
+        // One that is gone isn't held, whatever we missed.
+        int kept = 0;
+        for (int i = 0; i < t->count; i++)
+        {
+            uintptr_t lock = now(t->held[i].lock);
+            if (!lock) continue;
+            Held& to = t->held[kept++];
+            to.stack = t->held[i].stack.load();
+            to.site = t->held[i].site.load();
+            to.away = t->held[i].away.load();
+            to.lock = lock;
+        }
+        t->count = kept;
         if (t->pending) t->pending = now(t->pending);
         if (t->waiting) t->waiting = now(t->waiting);
         std::fill(std::begin(t->known), std::end(t->known), 0);
@@ -366,6 +410,12 @@ void MoveLocks(const std::vector<uintptr_t>& from, const std::vector<uintptr_t>&
 
 extern "C"
 {
+void HookLocksIgnore() { Self()->ignoring = true; }
+
+void HookLocksFollow() { Self()->ignoring = false; }
+
+void HookLockSite(const LockSite* site) { Self()->nextSite = site; }
+
 WALKED void HookLockAsk(void* lock) { AskFor(Self(), lock, FRAME); }
 
 WALKED void HookLockTry(void* lock) { Begin(Self(), lock, FRAME); }
@@ -384,9 +434,10 @@ void HookLockTaken(void* lock)
     t->pending = 0;
     StopWaiting(t);
     int count = t->count.load(std::memory_order_relaxed);
-    if (count == kMaxHeld) return;
+    if (count == kMaxHeld) return Hit(kLocksHeld);
     t->held[count].lock.store(key, std::memory_order_relaxed);
     t->held[count].stack.store(t->pendingStack, std::memory_order_relaxed);
+    t->held[count].site.store(t->pendingSite, std::memory_order_relaxed);
     t->held[count].away.store(false, std::memory_order_relaxed);
     t->count.store(count + 1, std::memory_order_release);
 }
@@ -410,6 +461,7 @@ void HookLockFree(void* lock)
     {
         t->held[at].lock.store(t->held[at + 1].lock.load(std::memory_order_relaxed), std::memory_order_relaxed);
         t->held[at].stack.store(t->held[at + 1].stack.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        t->held[at].site.store(t->held[at + 1].site.load(std::memory_order_relaxed), std::memory_order_relaxed);
         t->held[at].away.store(t->held[at + 1].away.load(std::memory_order_relaxed), std::memory_order_relaxed);
     }
     t->count.store(count - 1, std::memory_order_release);
@@ -438,7 +490,9 @@ void HookLockWaited(void* lock)
 void LockCallFailed()
 {
     LockThread* t = self;
-    if (!t || !t->pending) return;
+    if (!t) return;
+    t->ignoring = false;
+    if (!t->pending) return;
     uintptr_t key = t->pending;
     t->pending = 0;
     StopWaiting(t);

@@ -375,6 +375,7 @@ uint32_t SaveStack(Thread* t, void* frame, const Site* site)
         }
     }
     stacksLost.fetch_add(1, std::memory_order_relaxed);
+    Hit(kStacksFull);
     return 0;
 }
 
@@ -543,6 +544,13 @@ void Barrier()
             FreeVar(v);
         }
 }
+
+static std::atomic<uint32_t> limits;
+void Hit(Limit limit)
+{
+    if (!(limits.load(std::memory_order_relaxed) & limit)) limits.fetch_or(limit);
+}
+uint32_t LimitsHit() { return limits.load(); }
 
 uint32_t SaveStack(void* frame) { return SaveStack(Self(), frame, nullptr); }
 

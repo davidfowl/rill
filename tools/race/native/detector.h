@@ -54,6 +54,11 @@ struct Counters
 };
 Counters GetCounters();
 
+// Room that ran out, after which something may be missed. Each is a bit.
+enum Limit : uint32_t { kStacksFull = 1, kLocksHeld = 2, kLockOrders = 4, kReportsWaiting = 8 };
+void Hit(Limit limit);
+uint32_t LimitsHit();
+
 // For locks.cpp. A hook's own frame, and what comes back is 0 if there is no
 // room. The frames are return addresses, innermost first.
 uint32_t SaveStack(void* frame);

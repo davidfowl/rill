@@ -77,6 +77,16 @@ std::string MemberName(IMetaDataImport2* import, mdToken member)
     return TypeName(import, owner) + "." + Narrow(name);
 }
 
+std::string ParameterName(IMetaDataImport2* import, mdToken method, uint32_t number)
+{
+    mdParamDef parameter;
+    WCHAR name[512] = {};
+    ULONG length = 0;
+    if (FAILED(import->GetParamForMethodIndex(method, number, &parameter)) ||
+        FAILED(import->GetParamProps(parameter, nullptr, nullptr, name, 512, &length, nullptr, nullptr, nullptr, nullptr))) return "";
+    return Narrow(name);
+}
+
 namespace
 {
 const mdToken kTables[] = {mdtTypeDef, mdtTypeRef, mdtTypeSpec, 0};
@@ -109,6 +119,8 @@ struct Callee
     mdToken owner = 0;
     Atomic atomic = Atomic::No;
     int io = 0; // what it asks of the OS: see kSends
+    bool locks = false;      // takes the lock that is its first argument
+    bool typeObject = false; // Type.GetTypeFromHandle
 };
 
 // What a method means to the detector beyond the code in it. The framework's
@@ -130,7 +142,8 @@ struct Edge
 // L/T: about to wait for/try the lock in argument 0, N: either, as argument 1
 // is a number of milliseconds or -1 for no limit, K/k: got it, or if the
 // result is true, U: let go of it, W/w: before and after Monitor.Wait
-// (/): stop and resume following synchronization, f/m: memory freed/allocated
+// (/): stop and resume following synchronization, x/X: the same for deadlocks,
+// f/m: memory freed/allocated
 const Edge kEdges[] = {
     {"System.Threading.Monitor", "Enter", 1, "L", "a0K"},
     {"System.Threading.Monitor", "TryEnter", 1, "T", "ik"},
@@ -145,7 +158,14 @@ const Edge kEdges[] = {
     {"System.Threading.Lock", "TryEnter", 0, "T", "k"},
     {"System.Threading.Lock", "TryEnter_Outlined", 1, "N", "k"},
     {"System.Threading.Lock", "Exit", 0, "U", ""},
+    // What a wait on the lock's own condition does, as in ManualResetEventSlim
+    // and so in Task.Wait. Reenter calls Enter.
+    {"System.Threading.Lock", "ExitAll", 0, "U", ""},
     {"System.Threading.Lock", "Exit", 1, "U", ""},
+    // A dictionary that grows takes up to 1,024 locks, always in the same order.
+    // The first is taken elsewhere, and stands for all of them. Following the
+    // rest would leave no room for the program's own.
+    {"System.Collections.Concurrent.ConcurrentDictionary`2", "AcquirePostFirstLock", 2, "x", "X"},
     {"System.Threading.Thread", "StartCore", 0, "r0", ""},
     {"System.Threading.Thread", "StartCallback", 1, "E0", "D0"},
     {"System.Threading.Thread", "JoinInternal", 1, "", "i"},
@@ -259,6 +279,7 @@ private:
     std::vector<bool> addedInUse;
     bool changed;
     bool initializer; // a static constructor
+    bool hasThis;
 
     std::unordered_map<uint32_t, Field> fields;
     std::unordered_map<uint32_t, Callee> callees;
@@ -266,7 +287,7 @@ private:
     std::unordered_set<uint32_t> valueTypes, classTypes;
     bool typesScanned = false;
 
-    mdSignature sigAddressSite, sigAddressSiteSize, sigAddress, sigObject, sigObjectTime, sigIfObject, sigNothing, sigCopy, sigFill;
+    mdSignature sigAddressSite, sigAddressSiteSize, sigAddress, sigObject, sigSite, sigObjectTime, sigIfObject, sigNothing, sigCopy, sigFill;
 
     mdSignature Signature(std::initializer_list<uint8_t> parameters)
     {
@@ -289,6 +310,7 @@ private:
         sigAddressSiteSize = Signature({ref, u1, i, ELEMENT_TYPE_U4});
         sigAddress = Signature({ref, u1});
         sigObject = Signature({ELEMENT_TYPE_OBJECT});
+        sigSite = Signature({i});
         sigObjectTime = Signature({ELEMENT_TYPE_OBJECT, ELEMENT_TYPE_I4});
         sigIfObject = Signature({ELEMENT_TYPE_I4, ELEMENT_TYPE_OBJECT});
         sigNothing = Signature({});
@@ -359,6 +381,7 @@ private:
         addedInUse.clear();
         ReadLocals();
         argumentTypes.clear();
+        hasThis = sig.HasThis();
         if (sig.HasThis()) argumentTypes.push_back(kObject);
         for (Sig& p : sig.parameters) argumentTypes.push_back(p);
 
@@ -630,6 +653,9 @@ private:
         }
         if (TypeFromToken(c.owner) != mdtTypeRef && TypeFromToken(c.owner) != mdtTypeDef) return c;
         std::string type = TypeName(import, c.owner), name = Narrow(wide);
+        c.locks = (type == "System.Threading.Monitor" && (name == "Enter" || name == "TryEnter" || name == "Wait")) ||
+                  (type == "System.Threading.Lock" && (name == "Enter" || name == "TryEnter" || name == "EnterScope"));
+        c.typeObject = type == "System.Type" && name == "GetTypeFromHandle";
         if (c.sig.parameters.empty() || !IsAddress(c.sig.parameters[0])) return c;
         if (type == "System.Threading.Volatile") c.atomic = name == "Read" ? Atomic::Load : name == "Write" ? Atomic::Store : Atomic::No;
         if (type == "System.Threading.Interlocked") c.atomic = name == "Read" ? Atomic::Load : Atomic::Exchange;
@@ -769,9 +795,93 @@ private:
         return s;
     }
 
+    // Where a value on the stack came from, to give locks a name. A name that
+    // is wrong is worse than none, so everything is forgotten where branches
+    // meet.
+    struct Origin
+    {
+        LockSite::Kind kind = LockSite::Unknown;
+        uint32_t token = 0;
+        bool element = false;
+    };
+    std::vector<Origin> origins; // as long as the stack
+    std::vector<Origin> localOrigins;
+
+    std::vector<bool> BranchTargets()
+    {
+        std::vector<bool> targets(body.code.size());
+        for (const Instruction& code : body.code)
+        {
+            Operand kind = Info(code.op).operand;
+            if (kind == Operand::Branch1 || kind == Operand::Branch4) targets[code.operand] = true;
+            for (int t : code.targets) targets[t] = true;
+        }
+        for (Clause& c : body.clauses)
+        {
+            targets[c.handlerStart] = true;
+            if (c.flags & 1) targets[c.token] = true;
+        }
+        return targets;
+    }
+
+    // What the instruction leaves on top of the stack, if anything.
+    Origin OriginOf(const Instruction& code)
+    {
+        uint32_t token = static_cast<uint32_t>(code.operand);
+        Origin top = origins.empty() ? Origin() : origins.back();
+        auto below = [&](size_t n) { return origins.size() > n ? origins[origins.size() - 1 - n] : Origin(); };
+        auto argument = [&](uint32_t n) { return n == 0 && hasThis ? Origin{LockSite::This} : Origin{LockSite::Parameter, n + !hasThis}; };
+        auto local = [&](uint32_t n)
+        {
+            return n < localOrigins.size() && localOrigins[n].kind != LockSite::Unknown ? localOrigins[n] : Origin{LockSite::Local, n};
+        };
+        auto element = [](Origin o)
+        {
+            if (o.element) return Origin();
+            o.element = o.kind != LockSite::Unknown;
+            return o;
+        };
+        switch (code.op)
+        {
+        case CEE_LDARG_0: case CEE_LDARG_1: case CEE_LDARG_2: case CEE_LDARG_3: return argument(code.op - CEE_LDARG_0);
+        case CEE_LDARG_S: case CEE_LDARG: return argument(token);
+        case CEE_LDLOC_0: case CEE_LDLOC_1: case CEE_LDLOC_2: case CEE_LDLOC_3: return local(code.op - CEE_LDLOC_0);
+        case CEE_LDLOC_S: case CEE_LDLOC: return local(token);
+        case CEE_LDFLD: case CEE_LDSFLD: return {LockSite::Field, token};
+        case CEE_LDTOKEN: return TypeFromToken(token) == mdtTypeDef || TypeFromToken(token) == mdtTypeRef ? Origin{LockSite::Type, token} : Origin();
+        case CEE_LDELEM_REF: case CEE_LDELEM: return element(below(1));
+        case CEE_DUP: case CEE_CASTCLASS: return top;
+        case CEE_CALL: case CEE_CALLVIRT:
+        {
+            const Callee& c = GetCallee(token);
+            if (c.typeObject) return top;
+            if (!c.known || c.sig.parameters.size() > 0 || TypeFromToken(token) == mdtMethodSpec) return {};
+            return {LockSite::Result, token};
+        }
+        }
+        return {};
+    }
+
+    void StoreOrigin(const Instruction& code)
+    {
+        size_t n;
+        switch (code.op)
+        {
+        case CEE_STLOC_0: case CEE_STLOC_1: case CEE_STLOC_2: case CEE_STLOC_3: n = code.op - CEE_STLOC_0; break;
+        case CEE_STLOC_S: case CEE_STLOC: case CEE_LDLOCA_S: case CEE_LDLOCA: n = code.operand; break;
+        default: return;
+        }
+        if (n >= localOrigins.size()) return;
+        bool store = code.op != CEE_LDLOCA_S && code.op != CEE_LDLOCA;
+        localOrigins[n] = store && !origins.empty() ? origins.back() : Origin();
+    }
+
     void Simulate()
     {
         size_t count = body.code.size() - 1;
+        std::vector<bool> targets = BranchTargets();
+        origins.clear();
+        localOrigins.assign(localTypes.size(), Origin());
         std::map<size_t, Stack> at;
         for (Clause& c : body.clauses)
         {
@@ -784,8 +894,16 @@ private:
             auto known = at.find(i);
             if (known != at.end()) stack = known->second;
             Instruction& code = body.code[i];
+            if (targets[i]) origins.clear(), localOrigins.assign(localTypes.size(), Origin());
+            origins.resize(stack.size());
             Visit(i, stack);
+            StoreOrigin(code);
+            Origin made = OriginOf(code);
             Step(i, stack);
+            origins.resize(stack.size());
+            // Except for dup, which leaves the one below as it was, an
+            // instruction adds at most one value.
+            if (!stack.empty() && strcmp(Info(code.op).push, "Push0")) origins.back() = made;
             Operand kind = Info(code.op).operand;
             if (kind == Operand::Branch4 && code.op != CEE_LEAVE) at.emplace(code.operand, stack);
             for (int t : code.targets) at.emplace(t, stack);
@@ -1144,6 +1262,7 @@ private:
     {
         if (!atomics) return;
         const Callee& c = GetCallee(token);
+        if (c.locks && !module.framework && settings.locks) NameLock(i, c);
         Bytes& to = Start(i).before;
         if (c.io & (kSends | kReceives) && settings.sockets) SystemCall(i, c.io);
         bool signals = c.io & kSignals && c.known && !c.sig.parameters.empty() && c.sig.parameters[0] == kNativeInt;
@@ -1160,6 +1279,18 @@ private:
         if (c.atomic == Atomic::Store || c.atomic == Atomic::Exchange) ReleaseBefore(to);
         if (c.atomic == Atomic::Load || c.atomic == Atomic::Exchange) AcquireAfter(i);
         for (size_t n = values.size(); n > 0; n--) Local(to, CEE_LDLOC, values[n - 1]);
+    }
+
+    // Tells the hooks in the method that is called where its lock came from.
+    void NameLock(size_t i, const Callee& c)
+    {
+        size_t depth = c.sig.parameters.size() - !c.sig.HasThis(); // of the lock on the stack
+        if (!c.known || depth >= origins.size()) return;
+        const Origin& from = origins[origins.size() - 1 - depth];
+        const LockSite* site = new LockSite{module.id, method, body.code[i].offset, from.kind, from.token, from.element};
+        Bytes& to = Start(i).before;
+        Constant(to, site);
+        Call(to, sigSite, reinterpret_cast<void*>(&HookLockSite));
     }
 
     // -------------------------------------------------------------- edges --
@@ -1200,6 +1331,8 @@ private:
             case 'U': Argument(to, 0); call(sigObject, &HookLockFree); break;
             case 'W': Argument(to, 0); call(sigObject, &HookLockWait); break;
             case 'w': Argument(to, 0); call(sigObject, &HookLockWaited); break;
+            case 'x': call(sigNothing, &HookLocksIgnore); break;
+            case 'X': call(sigNothing, &HookLocksFollow); break;
             case '(': call(sigNothing, &HookIgnoreEnter); break;
             case ')': call(sigNothing, &HookIgnoreLeave); break;
             case 'f': Constant(to, reinterpret_cast<void*>(kFreedMemory)); call(sigAddress, &HookRelease); break;
