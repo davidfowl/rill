@@ -62,7 +62,6 @@ static class OutputTests
         Check(server.Stats is { Active: 0, Faults: 0 }, $"left {server.Stats}");
     }
 
-    static volatile string progress = "";
     internal static void Run()
     {
         var options = Enum.GetValues<Scheduling>().Select(policy => new Options { Workers = 2, Policy = policy, MaxResponseBytes = 3000 }).ToList();
@@ -77,10 +76,8 @@ static class OutputTests
                     ["order"] = Order(option, fromCaller), ["limit"] = Limit(option, fromCaller),
                     ["closes"] = Closes(option, fromCaller), ["quiet"] = Quiet(option, fromCaller),
                 };
-                var clock = System.Diagnostics.Stopwatch.StartNew();
-                foreach (var (name, part) in parts) _ = part.ContinueWith(_ => Console.WriteLine($"Connection output: {option.Policy} {fromCaller} {name} {clock.Elapsed.TotalSeconds:F1} s"));
-                if (!Task.WhenAll(parts.Values).Wait(100_000))
-                    throw new TimeoutException($"Connection output: {option.Policy} {fromCaller}: {string.Join(", ", parts.Where(p => !p.Value.IsCompleted).Select(p => p.Key))}. {progress}");
+                if (!Task.WhenAll(parts.Values).Wait(30_000))
+                    throw new TimeoutException($"Connection output: {option.Policy} {fromCaller}: {string.Join(", ", parts.Where(p => !p.Value.IsCompleted).Select(p => p.Key))}.");
             }
         });
         Console.WriteLine("Connection output: order, concurrent senders, limits and closes passed");
@@ -160,17 +157,18 @@ static class OutputTests
     // client has them all. No later send can rescue a byte that was left behind.
     static async Task Quiet(Options options, bool fromCaller)
     {
-        const int Rounds = 3000, Senders = 3;
+        const int Senders = 3;
+        // A thread can't interrupt WSAPoll, so a round there takes about 14 ms, not 0.02.
+        int rounds = OperatingSystem.IsWindows() && !options.UseIocp ? 300 : 3000;
         using var start = new Barrier(Senders + 1);
         using var server = Serve(options, fromCaller, async output =>
         {
             await output.SendAsync("!"u8);
             await Task.WhenAll(Enumerable.Range(0, Senders).Select(_ => Task.Factory.StartNew(() =>
             {
-                for (int i = 0; i < Rounds; i++)
+                for (int i = 0; i < rounds; i++)
                 {
                     start.SignalAndWait();
-                    progress = $"round {i}";
                     output.SendAsync("x"u8).AsTask().Wait();
                 }
             }, TaskCreationOptions.LongRunning)));
@@ -181,11 +179,10 @@ static class OutputTests
         await Task.Factory.StartNew(() =>
         {
             Check(stream.ReadByte() == '!', "sent from OnOpen");
-            for (int i = 0; i < Rounds; i++)
+            for (int i = 0; i < rounds; i++)
             {
                 start.SignalAndWait();
                 for (int n = 0; n < Senders; n++) Check(stream.ReadByte() == 'x', "a byte from each sender");
-                if (i % 500 == 499) Console.WriteLine($"  {options.Policy} {fromCaller} round {i + 1} at {Environment.TickCount64 % 1_000_000} ms");
             }
             Check(stream.ReadByte() == -1, "nothing more");
         }, TaskCreationOptions.LongRunning);
