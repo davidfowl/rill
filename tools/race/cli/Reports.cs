@@ -7,7 +7,8 @@ namespace RaceDetector;
 
 record Race(string Address, int Pid, Access Current, Access Previous);
 record LockCycle(bool Stuck, int Pid, LockStep[] Steps);
-record LockStep(int Thread, string ThreadName, Frame[] Holds, Frame[] Asks, bool Back, string Type, LockName? HoldsLock, LockName? AsksLock);
+record LockStep(int Thread, string ThreadName, Frame[] Holds, Frame[] Asks, bool Back, string Type, LockName? HoldsLock, LockName? AsksLock,
+    string Runs = "", string Awaits = "", bool Indirect = false); // "task" or "thread" in place of a lock
 record LockName(string Kind, string Name, bool Element, string Module, int Method, int Offset, int Local);
 record Limit(string Missed);
 record Access(bool Write, int Thread, string ThreadName, string Member, Frame[] Frames, bool Atomic = false);
@@ -104,12 +105,14 @@ sealed partial class Reports
         var text = new StringBuilder("==================\n");
         text.Append(cycle.Stuck ? "DEADLOCK: these threads are waiting for each other\n"
             : "WARNING: POSSIBLE DEADLOCK: threads take the same locks in different orders\n");
+        if (cycle.Steps.Length == 1) text = new("==================\nDEADLOCK: this thread is waiting for itself\n");
         var titles = new string[cycle.Steps.Length];
         for (int i = 0; i < titles.Length; i++)
         {
             // This step holds the lock that the one before asks for.
             var asker = cycle.Steps[(i + titles.Length - 1) % titles.Length];
             titles[i] = GlobalName(cycle.Steps[i].HoldsLock) ?? GlobalName(asker.AsksLock) ?? "";
+            if (cycle.Steps[i].Runs.Length > 0) continue;
             string type = Pretty(cycle.Steps[i].Type);
             // A plain object, a Lock or a Type says nothing more about itself.
             bool plain = type is "" or "System.Object" or "System.Threading.Lock" or "System.RuntimeType" or "array";
@@ -122,10 +125,18 @@ sealed partial class Reports
         {
             var step = cycle.Steps[i];
             string name = step.ThreadName.Length > 0 ? $" ({step.ThreadName})" : "";
-            text.Append($"Thread {step.Thread}{name} took lock {(char)('A' + i)}{Here(step.HoldsLock, titles[i])}:\n");
+            text.Append($"Thread {step.Thread}{name} ");
+            text.Append(step.Runs switch
+            {
+                "task" => step.Indirect ? $"runs a task that task {(char)('A' + i)} waits for\n" : $"runs task {(char)('A' + i)}\n",
+                "thread" => "has to end first\n",
+                _ => $"took lock {(char)('A' + i)}{Here(step.HoldsLock, titles[i])}:\n",
+            });
             string holds = Append(text, step.Holds);
             int wanted = (i + 1) % cycle.Steps.Length;
             string next = $"lock {(char)('A' + wanted)}{Here(step.AsksLock, titles[wanted])}";
+            if (step.Awaits == "task") next = $"task {(char)('A' + wanted)}";
+            if (step.Awaits == "thread") next = $"thread {cycle.Steps[wanted].Thread} to end";
             text.Append(step.Back ? $"and calls Monitor.Wait on {next}, which it needs back to go on:\n"
                 : cycle.Stuck ? $"and is waiting for {next}:\n" : $"and then {next}:\n");
             places.Add(holds + " " + Append(text, step.Asks));

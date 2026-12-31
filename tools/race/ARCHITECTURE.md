@@ -13,6 +13,7 @@ This is for someone who wants to change the detector, or to know how far to trus
 - [Reporting](#reporting)
 - [Rules for code in a hook](#rules-for-code-in-a-hook)
 - [Where to make a change](#where-to-make-a-change)
+- [Related work](#related-work)
 
 ## The parts
 
@@ -92,6 +93,14 @@ Copies, clears and fills are the exception: the framework methods behind them ar
 
 The rewriter follows the type of each value on the IL stack (`Simulate`). It needs that to keep a value in a temporary local while it calls a hook, and to tell a field of an object from a field of a struct that is only a copy.
 
+**Most of the framework needs no change.** `AnyAtomics` looks for that with one quick pass over a method's bytes, before anything is taken apart. It has to know everything that the rewriter reacts to in the framework, or a new kind of hook there never runs.
+
+**Three rules keep the new code valid:**
+
+- What runs on entry goes in `Method::entry`, not in front of the first instruction. A loop can go back to that one, and would run it again.
+- A `tail.` call must be the last thing before `ret`, so it becomes an ordinary call if a hook comes after it (`NoTailCalls`). Very deep recursion that needs the tail call can then run out of stack.
+- Code that is added goes in front of an instruction's prefixes (`Start`), never between them.
+
 **What is left out on purpose** (`Ignored`): `readonly` fields, thread statics, the fields that the compiler makes up for async methods and cached delegates, and a few fields that collections create on demand.
 
 **If a method can't be understood, it is left alone** and counted as failed. One access whose type isn't known is counted as skipped. `--verbose` prints both, so a gap shows.
@@ -113,6 +122,10 @@ Three kinds of code do this:
 **Too much order hides races, too little reports false ones.** The thread pool shows the balance. Its counters are atomics that all threads touch, so following them would order almost everything. Its types are therefore in `kOpaque`, and two entries in `kEdges` say what really matters: queueing an item is before running it.
 
 Static constructors are special. The runtime makes other threads wait for one, but no code shows it. The end of a static constructor releases one shared clock, and a use of a static acquires it.
+
+**An ordinary store of a reference counts too, but only when it matters.** .NET promises that whoever reads the reference sees the object as it was then. A release at every such store would cost far too much. The store is in shadow memory anyway, so when an atomic operation gets a reference (`HookAcquireReference`), or an ordinary read of one turns out to be a race, `Learn` takes the time of the thread that stored it. It takes that thread's clock as it is now, which is a little more than it should.
+
+**The keys' clocks** are in a table of a million lists. Acquire is by far the most common operation, so it takes no lock. That works because nothing is ever removed from a list. A garbage collection empties them all at once, by changing the number that a list has to have to count, and the memory is used again from the start.
 
 ## Finding a race
 
@@ -143,7 +156,7 @@ For each access, `Touch`:
 3. Compares with each cell. It is a race if the bytes overlap, one of the two is a write, and this thread's clock hasn't reached the other's count.
 4. Stores the access, over one that no longer adds anything if there is one, or else over the three in turn.
 
-The table has 2 million entries and no overflow. Two words that map to the same entry replace each other, which can only lose a race and never make one up. A thread's own stack isn't checked.
+The table has 2 million entries and no overflow. Each 64 KB of memory has its entries next to each other, in the same order. Memory that is used together then has entries that are used together, which the CPU's caches need: with each word somewhere else, reading a large array was five times slower. Two words that map to the same entry replace each other, which can only lose a race and never make one up. A thread's own stack isn't checked.
 
 **`--delay`** makes threads wait at random just before a release and at the first access after one. Those are the two moments when a hand-over that is slightly wrong shows.
 
@@ -154,6 +167,8 @@ A race is only useful with both stacks, and the earlier one has to be saved befo
 **On Linux, macOS and Windows Arm64**, compiled .NET code keeps a chain of frame pointers. Reading a stack is a few loads.
 
 **On Windows x64** there is no such chain. Windows has tables that say how to undo each method's frame, but reading them takes far longer than the rest of a hook. `FindUnwind` does it once for each return address and boils it down to three facts: where the caller's stack pointer is, whether that is counted from the stack or the frame pointer, and where the caller's frame pointer was saved. Each thread remembers up to 1,024 of these.
+
+It reads the tables itself. `RtlVirtualUnwind` would do that too, but it also reads the stack without checking where, and not every return address is one. .NET replaces some for a while to stop a thread, and above the place where Windows interrupted a thread there is none at all. That happens each time a program uses a null reference. The stack ends there, so a race in a `catch` or a filter after that doesn't show the method that used the null.
 
 Method names and lines are looked up only for stacks that are reported.
 
@@ -171,6 +186,12 @@ A thread that asks with a time limit gives up, so it adds no edge. `TryEnter` wi
 **A real deadlock** comes from looking at what threads wait for. The reporter thread does it about twice a second. It can't stop the threads, so what it sees may be a mix of different moments. That is why each thread has a number, `turn`, that changes whenever it starts or stops waiting. A cycle is reported only if every thread in it has the same `turn` at two looks in a row. None of them has moved in between, so none ever will.
 
 This matters. With a pause added in the middle of each look, `clean-order-contention` was reported as stuck in 7 of 8 runs when one look was enough, and in none of 8 with two.
+
+**Tasks and threads** are part of the second search only. A thread holds up each task that it runs, and the thread that it is, just as it holds up whoever wants its locks. An async method is run by a different thread after each `await`, and by none in between. So the detector also notes which task needs which other one (`Need`), and follows those from the task that is waited for until it finds one that a thread runs. Two things make this safe:
+- **All of a task's needs have to end first**, so one that never does is enough. For `WhenAny` that isn't true, so it isn't noted.
+- **Old notes do no harm.** They are only ever overwritten, but a task that has ended isn't run by any thread, so nothing comes of them. `FinishContinuations` is where a task stops being run. The thread can go on to other work inside the same call, and that no longer holds anyone up.
+
+They aren't in the graph of orders, because each task is a new object. That graph would grow with every task that takes a lock.
 
 A thread in `Monitor.Wait` counts as waiting for the lock from the start, before anyone wakes it. That is right for a cycle: only a thread that has the lock can wake it, and that one is stuck.
 
@@ -224,4 +245,14 @@ A hook runs in the middle of someone's method. The thread counts as running mana
 
 **For a change to deadlocks, run `tests/fuzz.sh` with a few hundred programs.** It compares the detector with a separate and simpler answer, and finds what nobody thought of.
 
+**For a change to the rewriter, run `tests/rewrite.sh` with a few hundred programs.** A failure prints the methods whose results differ.
+
+**For a change to a hook, run `tests/Speed` before and after.** `HookRead` and `HookWrite` first look for a repeated access without any call (`Quick`). Everything else is in functions of its own, to keep that path short.
+
 **Add a case for each change** in [tests/Cases](tests/Cases/Program.cs), and check that it fails without the change. For a new kind of order that is a `clean-` case, which must stay silent. The `SetEvent` entry is an example of why: every existing case passed without it, because an event's reference count happened to order the same threads. `clean-registered-wait` is the case that needs it.
+
+## Related work
+
+**[SharpDetect](https://github.com/acizmarik/sharpdetect)** by Andrej Čižmárik is an open source race and deadlock detector for .NET, and also a CLR profiler. Its test programs helped here: running them led to fixes for older versions of .NET, `WaitAny`, abandoned mutexes and read locks. No code was taken from it.
+
+The two make different choices. SharpDetect knows each synchronization type and orders threads by what that type means. This detector mostly follows the atomics inside those types. So SharpDetect finds races that an unrelated `Interlocked` hides here, and this one needs no entry for a type it has never heard of. SharpDetect watches fields, and this one watches memory, including arrays and spans.

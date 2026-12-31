@@ -57,6 +57,7 @@ var cases = new Dictionary<string, Action>
     ["deadlock-after-gc"] = Deadlocks.AfterCollections,
     ["deadlock-inside-gc"] = Deadlocks.HeldInCollections,
     ["deadlock-exception"] = Deadlocks.AfterException,
+    ["deadlock-try-taken"] = Deadlocks.TryTaken,
     ["deadlock-try-forever"] = Deadlocks.TryForever,
     ["deadlock-exception-in-method"] = Deadlocks.SynchronizedThrows,
     ["racy-interlocked"] = Racy.PlainWriteAndInterlocked,
@@ -84,6 +85,24 @@ var cases = new Dictionary<string, Action>
     ["deadlock-limit-orders"] = Limits.Orders,
     ["racy-limit-stacks"] = Limits.Stacks,
     ["stuck-try-forever"] = Deadlocks.StuckTryForever,
+    ["stuck-task-wait"] = Deadlocks.StuckTaskWait,
+    ["stuck-task-result"] = Deadlocks.StuckTaskResult,
+    ["stuck-task-chain"] = Deadlocks.StuckTaskChain,
+    ["stuck-task-all"] = Deadlocks.StuckTaskAll,
+    ["stuck-task-when-all"] = Deadlocks.StuckTaskWhenAll,
+    ["stuck-task-continue"] = Deadlocks.StuckTaskContinue,
+    ["stuck-task-self"] = Deadlocks.StuckTaskSelf,
+    ["stuck-task-moved"] = Deadlocks.StuckTaskMoved,
+    ["stuck-join"] = Deadlocks.StuckJoin,
+    ["clean-synchronized-loop"] = Clean.SynchronizedLoop,
+    ["clean-object-pool"] = Clean.ObjectPool,
+    ["racy-reference"] = Racy.Reference,
+    ["racy-filter"] = Racy.Filter,
+    ["clean-fill"] = Clean.Fill,
+    ["racy-fill"] = Racy.Fill,
+    ["racy-copy-block"] = Racy.CopyBlock,
+    ["clean-task-gives-up"] = Clean.TaskGivesUp,
+    ["clean-task-nested"] = Clean.TaskNested,
     ["stuck-wait"] = Deadlocks.StuckWait,
     ["stuck-two"] = Deadlocks.StuckTwo,
     ["stuck-three"] = Deadlocks.StuckThree,
@@ -124,7 +143,7 @@ static class Run
     }
 }
 
-class Box { public int Value; public string? Text; }
+class Box { public int Value; public string? Text; public Box? Next; }
 struct Pair { public int A; public string? C; }
 class Holder<T> { public T? Item; public Pair Pair; public T?[] Items = new T?[8]; }
 
@@ -256,6 +275,19 @@ static class Deadlocks
         }, () => b.Both());
     }
 
+    // It gave up on no lock, so it holds one like any other.
+    public static void TryTaken()
+    {
+        object a = new(), b = new();
+        InTurn(() =>
+        {
+            bool taken = false;
+            Monitor.TryEnter(a, ref taken);
+            lock (b) { }
+            Monitor.Exit(a);
+        }, () => { lock (b) lock (a) { } });
+    }
+
     // TryEnter without a limit never gives up, so it is no different from Enter.
     public static void TryForever()
     {
@@ -331,6 +363,84 @@ static class Deadlocks
         Run.Together(
             () => { lock (a) lock (b) { ready.Set(); Monitor.Wait(a); } },
             () => { ready.Wait(); lock (a) { Monitor.Pulse(a); lock (b) { } } });
+    }
+
+    // Each holds a lock while it waits for a task that needs it.
+    public static void StuckTaskWait()
+    {
+        object a = new();
+        lock (a) Task.Run(() => { lock (a) { } }).Wait();
+    }
+
+    public static void StuckTaskResult()
+    {
+        object a = new();
+        async Task<int> Get()
+        {
+            await Task.Delay(1);
+            lock (a) return 1;
+        }
+        lock (a) _ = Get().Result;
+    }
+
+    // The task that needs it is far from the one that is waited for.
+    public static void StuckTaskChain()
+    {
+        object a = new();
+        async Task<int> Inner() { await Task.Yield(); lock (a) return 1; }
+        async ValueTask<int> Middle() { await Task.Yield(); return await Inner().ConfigureAwait(false); }
+        async Task<int> Outer() => await Middle() + 1;
+        lock (a) Task.Run(Outer).GetAwaiter().GetResult();
+    }
+
+    public static void StuckTaskAll()
+    {
+        object a = new();
+        lock (a) Task.WaitAll(Task.Delay(1), Task.Run(() => { lock (a) { } }), Task.Delay(1));
+    }
+
+    public static void StuckTaskWhenAll()
+    {
+        object a = new();
+        async Task<int> Get(int i) { await Task.Delay(1); if (i == 1) lock (a) { } return i; }
+        lock (a) Task.WhenAll(Get(0), Get(1), Get(2)).Wait();
+    }
+
+    public static void StuckTaskContinue()
+    {
+        object a = new();
+        lock (a) Task.Run(() => { lock (a) { } }).ContinueWith(_ => { }).Wait();
+    }
+
+    // No lock at all.
+    public static void StuckTaskSelf()
+    {
+        Task task = null!;
+        using var ready = new ManualResetEventSlim();
+        task = Task.Run(async () => { ready.Wait(); await Task.Yield(); task.Wait(); });
+        ready.Set();
+        task.Wait();
+    }
+
+    public static void StuckTaskMoved()
+    {
+        object a = new();
+        using var waits = new ManualResetEventSlim();
+        async Task Get() { await Task.Yield(); waits.Wait(); Collect(); lock (a) { } }
+        _ = new byte[1000];
+        var thread = new Thread(() => { lock (a) Task.Run(Get).Wait(); });
+        thread.Start();
+        Thread.Sleep(100);
+        Collect();
+        waits.Set();
+        thread.Join();
+    }
+
+    public static void StuckJoin()
+    {
+        object a = new();
+        var thread = new Thread(() => { lock (a) { } });
+        lock (a) { thread.Start(); thread.Join(); }
     }
 
     public static void StuckTwo()
@@ -601,6 +711,49 @@ static class Racy
         Run.Together(() => table[1] = "x", () => table[2] = "x");
     }
 
+    // Only the reference is a race. That the box is whole is guaranteed.
+    // The stack has what Windows puts there when a program uses a null reference. The
+    // stackalloc moves it, since how much that is depends on where the stack ends.
+    public static void Filter()
+    {
+        var box = new Box();
+        Run.Together(() => Faults(box), () => Faults(box));
+        static void Faults(Box box) { for (int i = 1; i < 300; i++) Fault(box, i); }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static unsafe void Fault(Box box, int size)
+        {
+            byte* p = stackalloc byte[size];
+            Box? none = null;
+            try { none!.Value = 1; }
+            catch (NullReferenceException) when (++box.Value > p[size - 1]) { box.Value++; }
+        }
+    }
+
+    public static void Reference()
+    {
+        Box? shared = null;
+        Run.Together(() => shared = new Box { Value = 5, Next = new Box { Value = 6 } }, () =>
+        {
+            Box? seen;
+            while ((seen = shared) is null) Thread.Sleep(1);
+            if (seen.Value + seen.Next!.Value != 11) throw new Exception();
+        });
+    }
+
+    public static void Fill()
+    {
+        var bytes = new byte[1000];
+        int size = bytes.Length;
+        Run.Together(() => System.Runtime.CompilerServices.Unsafe.InitBlock(ref bytes[0], 1, (uint)size), () => bytes[500] = 1);
+    }
+
+    public static void CopyBlock()
+    {
+        byte[] from = new byte[1000], to = new byte[1000];
+        int size = from.Length;
+        Run.Together(() => System.Runtime.CompilerServices.Unsafe.CopyBlock(ref to[0], ref from[0], (uint)size), () => from[500] = 1);
+    }
+
     // Any number of threads can have it at once.
     public static void WriteUnderReaderLock()
     {
@@ -773,6 +926,116 @@ static class Clean
         if (epoll_ctl(poll, 1, ready, change) != 0) throw new Exception("epoll_ctl");
         waiter.Join();
         if (box.Value != 2) throw new Exception("lost");
+    }
+
+    // Puts objects back with an ordinary write, as many pools do. .NET says that whoever
+    // finds the object there sees what was written to it before.
+    public static void ObjectPool()
+    {
+        Box? slot = null;
+        void Pass()
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                Box? box;
+                while ((box = Interlocked.Exchange(ref slot, null)) is null) Thread.Sleep(0);
+                box.Value++;
+                box.Next = new Box { Value = box.Value };
+                slot = box;
+                Thread.Sleep(0);
+            }
+        }
+        slot = new Box();
+        Run.Together(Pass, Pass);
+        Check(slot.Value == 200);
+    }
+
+    // The loop starts at the first instruction, and takes the lock only once all the same.
+    class Loop
+    {
+        public int Value;
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.Synchronized)]
+        public void Run() { do Value++; while (Value % 10 != 0); }
+    }
+
+    public static void SynchronizedLoop()
+    {
+        var loop = new Loop();
+        object other = new();
+        Deadlocks.InTurn(() => { loop.Run(); lock (other) { } }, () => { lock (other) loop.Run(); });
+        Check(loop.Value == 20);
+    }
+
+    // initblk and cpblk, which the runtime does in methods of its own if they're large.
+    public static unsafe void Fill()
+    {
+        for (int size = 0; size < 5000; size += 1 + size / 3)
+        {
+            var bytes = new byte[size + 1];
+            var copy = new byte[size + 1];
+            fixed (byte* p = bytes, q = copy)
+            {
+                System.Runtime.CompilerServices.Unsafe.InitBlock(p, 7, (uint)size);
+                System.Runtime.CompilerServices.Unsafe.CopyBlock(q, p, (uint)size);
+            }
+            System.Runtime.CompilerServices.Unsafe.InitBlockUnaligned(ref bytes[0], 9, (uint)size);
+            bytes.AsSpan(0, size).Fill(8);
+            Check(copy.AsSpan(0, size).IndexOfAnyExcept((byte)7) < 0 && bytes.AsSpan(0, size).IndexOfAnyExcept((byte)8) < 0 && copy[size] == 0 && bytes[size] == 0);
+        }
+    }
+
+    // Each looks stuck for a while, but isn't.
+    public static void TaskGivesUp()
+    {
+        object a = new();
+        Task Ask() => Task.Run(() => { lock (a) { } });
+        lock (a)
+        {
+            Check(!Ask().Wait(1000));
+            using var cancel = new CancellationTokenSource(1000);
+            try { Ask().Wait(cancel.Token); Check(false); } catch (OperationCanceledException) { }
+            Check(Task.WhenAny(Ask(), Task.Delay(1000)).Wait(Timeout.Infinite));
+            Check(Task.WaitAny(Ask(), Task.Delay(1000)) == 1);
+            using var other = new CancellationTokenSource(1000);
+            try { Ask().ContinueWith(_ => { }, other.Token).Wait(); Check(false); } catch (AggregateException) { }
+            var thread = new Thread(() => { lock (a) { } });
+            thread.Start();
+            Check(!thread.Join(1000));
+        }
+        lock (a) { }
+    }
+
+    // Waits inside waits, some of which run the task themselves, and a lock that is let go of in time.
+    public static void TaskNested()
+    {
+        object a = new();
+        int total = 0;
+        async Task<int> Count(int depth)
+        {
+            if (depth == 0) { await Task.Yield(); lock (a) total++; return 1; }
+            var both = await Task.WhenAll(Count(depth - 1), Task.Run(() => Count(depth - 1)));
+            lock (a) total++;
+            return both[0] + both[1];
+        }
+        for (int i = 0; i < 20; i++)
+        {
+            Check(Task.Run(() => Count(5).Result).Result == 32);
+            var slow = Task.Run(() => { Thread.Sleep(5); lock (a) total++; });
+            var after = slow.ContinueWith(_ => { lock (a) total++; });
+            try { Task.WaitAll(after, Task.Run(() => throw new InvalidOperationException())); } catch (AggregateException) { }
+            lock (a) Task.Run(() => { }).Wait();
+        }
+        // The task is over, though the thread that ran it goes on to something that waits.
+        lock (a)
+        {
+            var source = new TaskCompletionSource();
+            var first = Task.Run(async () => { await source.Task; });
+            var then = first.ContinueWith(_ => { lock (a) total++; }, TaskContinuationOptions.ExecuteSynchronously);
+            source.SetResult();
+            first.Wait();
+            Thread.Sleep(1000);
+        }
+        lock (a) Check(total > 0);
     }
 
     // What dependency injection does: code made at run time takes the lock, where no

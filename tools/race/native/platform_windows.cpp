@@ -123,38 +123,80 @@ const char* Setting(const char* name)
 }
 
 #ifdef RACE_UNWIND
-Unwind FindUnwind(uintptr_t pc, uintptr_t stack, uintptr_t frame)
+Unwind FindUnwind(uintptr_t pc)
 {
-    // One real step, which Windows works out from the tables that every
-    // method has, says how to take the same step the next time.
-    Unwind to{pc, 8, 0, false};
+    // Every method has a table that says how its start changed the stack
+    // pointer and where it saved registers. RtlVirtualUnwind could undo that,
+    // but it reads the stack without checks, and a return address isn't always
+    // one: .NET replaces some for a while to stop a thread.
+    const Unwind end{pc, 0, 0, false};
     DWORD64 image = 0;
     // From the return address into the call, which may be the last instruction.
     PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(pc - 1, &image, nullptr);
-    if (!function) return to; // it has saved nothing
+    if (!function) return {pc, 8, Unwind::kUnchanged, false}; // it has saved nothing
 
+    bool fromFrame = false;
+    int64_t base = 0, at = 0, rbp = INT64_MAX; // from the stack pointer, or the frame pointer
     for (PRUNTIME_FUNCTION f = function; f;)
     {
         auto* info = reinterpret_cast<const uint8_t*>(image + f->UnwindData);
-        int pointer = info[3] & 15;
-        if (pointer != 0 && pointer != 5) return {pc, 0, 0, false}; // native code that doesn't use rbp
-        to.fromFrame |= pointer != 0;
+        auto* codes = reinterpret_cast<const uint16_t*>(info + 4);
+        int version = info[0] & 7, count = info[2], pointer = info[3] & 15;
+        if (version != 1 && version != 2) return end;
+        if (pointer != 0 && pointer != 5) return end; // native code that doesn't use rbp
+        if (f == function && pc - image - f->BeginAddress < info[1]) return end; // not done with its start
+        if (pointer) base = -16 * (info[3] >> 4);
+        for (int i = 0; i < count;)
+        {
+            int operation = codes[i] >> 8 & 15, more = codes[i] >> 12;
+            auto large = [&] { return codes[i + 1] | static_cast<int64_t>(codes[i + 2]) << 16; };
+            switch (operation)
+            {
+            case 0: // a register is pushed
+                if (more == 5) rbp = at;
+                at += 8;
+                i += 1;
+                break;
+            case 1: // much space is taken
+                at += more ? large() : codes[i + 1] * 8;
+                i += more ? 3 : 2;
+                break;
+            case 2: // a little space is taken
+                at += more * 8 + 8;
+                i += 1;
+                break;
+            case 3: // the frame pointer is set
+                fromFrame = true;
+                at = base;
+                i += 1;
+                break;
+            case 4: // a register is stored
+                if (more == 5) rbp = base + codes[i + 1] * 8;
+                i += 2;
+                break;
+            case 5: // and further away
+                if (more == 5) rbp = base + large();
+                i += 3;
+                break;
+            case 6: // about the end of the method
+            case 8: // a vector register is stored
+                i += 2;
+                break;
+            case 9: // and further away
+                i += 3;
+                break;
+            default:
+                // 10 is where Windows interrupted a thread, such as when it used a
+                // null reference. What is above it isn't a call. The rest is unknown.
+                return end;
+            }
+        }
         bool chained = (info[0] >> 3 & 4) != 0;
-        f = chained ? reinterpret_cast<PRUNTIME_FUNCTION>(const_cast<uint8_t*>(info + 4 + 2 * ((info[2] + 1) & ~1))) : nullptr;
+        f = chained ? reinterpret_cast<PRUNTIME_FUNCTION>(const_cast<uint8_t*>(info + 4 + 2 * ((count + 1) & ~1))) : nullptr;
     }
-    CONTEXT context{};
-    KNONVOLATILE_CONTEXT_POINTERS saved{};
-    context.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
-    context.Rip = pc;
-    context.Rsp = stack;
-    context.Rbp = frame;
-    void* handler = nullptr;
-    DWORD64 establisher = 0;
-    RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, pc, function, &context, &handler, &establisher, &saved);
-    to.caller = static_cast<uint32_t>(context.Rsp - (to.fromFrame ? frame : stack));
-    // The integer registers come after 16 others. Not every SDK names them.
-    if (PDWORD64 rbp = reinterpret_cast<PDWORD64*>(&saved)[16 + 5]) to.saved = static_cast<uint16_t>(context.Rsp - reinterpret_cast<uintptr_t>(rbp));
-    return to;
+    int64_t caller = at + 8; // over the return address
+    if (caller != static_cast<int32_t>(caller)) return end;
+    return {pc, static_cast<int32_t>(caller), rbp == INT64_MAX ? Unwind::kUnchanged : static_cast<int32_t>(caller - rbp), fromFrame};
 }
 #endif
 }

@@ -62,7 +62,20 @@ It follows `lock`, `Monitor`, `Lock` and synchronized methods, the write and upg
 
 `Monitor.Wait` is easy to overlook. It lets go of its own lock only, keeps the others, and needs its own back before it returns. The report says so when that is one of the two steps.
 
-**It doesn't see waits for anything but these locks.** Blocking on a task with `.Result` or `.Wait()`, joining a thread that needs your lock, a semaphore, an event and the read locks of `ReaderWriterLockSlim` can all deadlock without a report.
+**Blocking on a task or a thread counts too, once it happens.** This one gets stuck if the task starts before the lock is free:
+
+```csharp
+lock (gate) Load().Wait();   // and Load has a lock (gate) after an await
+```
+
+The tool reports it as a `DEADLOCK`, with both stacks. It follows `.Result`, `.Wait()`, `GetAwaiter().GetResult()`, `Task.WaitAll` and `Thread.Join`. The task that needs the lock can be far from the one you wait for: it goes through `await`, `Task.WhenAll`, `ContinueWith` and the task that `Task.Run` returns for an async method. A task that waits for itself is found as well.
+
+The tradeoffs:
+- **It has to happen.** For locks, a dangerous order is enough for a warning. For tasks and threads there is no such warning yet, so a run where the timing is lucky says nothing.
+- **A wait that can end is never reported.** That is one with a time limit or a `CancellationToken`, or for `Task.WhenAny`.
+- **It remembers about 4,000 links between tasks.** In a program that awaits a great deal at once, it can forget the one that matters and miss the deadlock.
+
+**These can deadlock without a report:** semaphores, events, the read locks of `ReaderWriterLockSlim`, a `TaskCompletionSource` that nobody completes, a thread pool with no free threads, and a UI thread that blocks on a task which needs that thread to go on.
 
 **A report may be impossible in practice.** Two orders that something else keeps apart, such as a startup phase that has ended, are still reported. Hide one with `--suppress`.
 
@@ -103,6 +116,8 @@ This is the short version. [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
 
 **An `Interlocked` update next to an ordinary write** of the same number is reported, because one of them can get lost. It says `Interlocked update` in place of read or write. For references it says nothing, since pools of objects do that on purpose.
 
+**Who gets a reference to an object sees the object whole.** .NET guarantees that what was written to an object before an ordinary store of its reference is visible through that reference. Pools rely on it: they put an object back with an ordinary write, and take it with `Interlocked`. So taking it that way is ordered after the write. If the reference is read with an ordinary read, that read is reported as a race, but what it leads to isn't. The detector orders everything the other thread did up to that point, not just what it did to this object, so it can miss another race between the same two threads.
+
 **A read lock doesn't order readers with each other.** So two threads that write under the read lock of a `ReaderWriterLockSlim` are a race.
 
 **`Volatile` on one side only** is not reported. The .NET memory model gives an atomic plain access more meaning than C++ does, and code relies on it.
@@ -136,18 +151,21 @@ The rows in the table above are normal in any longer run, so they give no such l
 
 **What it reports may be harmless.** A lazily set field that every thread would set to the same value is a data race and will be reported. Use `Volatile` to say that it is meant, or `--suppress`. Newtonsoft.Json has several of these, for example: a file with the line `Newtonsoft.Json.*` hides them. It does not understand a bare `Interlocked.MemoryBarrier`, so code ordered only by one is reported.
 
-**It is slow.** These are tight loops on one 4-CPU x64 cloud machine, so they are close to the worst case. A program that waits for I/O slows down much less.
+**It is slow.** These are tight loops that do nothing else, on one 4-CPU x64 cloud machine, so they are close to the worst case ([the program](tests/Speed/Program.cs)):
 
-| | Normally | Under the detector | |
-|---|---:|---:|---:|
-| Walk a 4 MB array | 2.5 ms | 510 ms | 206x |
-| `Dictionary` writes | 0.5 ms | 28 ms | 54x |
-| Allocate and walk a list | 4.2 ms | 143 ms | 34x |
-| `await Task.Yield()` | 4.3 ms | 31 ms | 7x |
-| Copy 64 KB blocks | 2.8 ms | 8.3 ms | 3x |
-| `lock` | 20 ms | 44 ms | 2x |
+| One operation | Normally | Under the detector |
+|---|---:|---:|
+| Add to a field | 0.4 ns | 10 ns |
+| Read an element of a 16 KB array | 0.4 ns | 4 ns |
+| Read an element of an 8 MB array | 0.4 ns | 30 ns |
+| Add to a `Dictionary` | 4 ns | 110 ns |
+| Make a small object | 9 ns | 70 ns |
+| Take a free lock | 25 ns | 170 ns |
+| `Interlocked.Increment` | 6 ns | 85 ns |
+| `await` a free `SemaphoreSlim` | 45 ns | 340 ns |
+| `await Task.Run` | 0.7 us | 2.2 us |
 
-A small ASP.NET Core program took 2.3 s instead of 1.3 s, including startup. The simplest program starts in about 0.7 s instead of 0.1 s. Expect at least 200 MB more memory.
+Real programs do other things too. The C# compiler, on 200 files and all four CPUs, took 14 s instead of 7.5 s. With the compiler's own code checked as well, it took 23 s. A small ASP.NET Core program took 4.1 s instead of 1.3 s, most of it for startup, because every method is compiled from scratch. The simplest program takes about 0.2 s longer. Expect at least 200 MB more memory.
 
 ## Platforms
 
@@ -189,30 +207,34 @@ docker run --rm -v "$PWD:/rill" almalinux:8 sh /rill/tools/race/tests/container.
 
 ## Tests
 
-`tests/run.sh` runs 87 small programs, each three times. The 20 racy ones and the 23 that deadlock or could must be reported and the 44 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. `tests/versions.sh` runs them on .NET 8, 9 and 10. To add a case, add a method to [Cases](tests/Cases/Program.cs).
+`tests/run.sh` runs 106 small programs, each three times. The 24 racy ones and the 33 that deadlock or could must be reported and the 49 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. `tests/versions.sh` runs them and the random programs below on .NET 8, 9 and 10. To add a case, add a method to [Cases](tests/Cases/Program.cs).
 
 `tests/fuzz.sh` tests the deadlock half with [random programs](tests/Fuzz/Program.cs). They take and leave locks in every way there is, with collections and exceptions in between, and write down what each thread did. A slow and simple search then says whether that could deadlock, and the detector must say the same. CI runs 80 of them on each platform. The same number always makes the same program, though threads that run at the same time can still take turns differently.
 
-When this was new, it disagreed with the detector about half of the programs that could deadlock. The detector took a `TryEnter` without a limit for one that gives up, and didn't know that `Monitor.Wait` takes its lock again. The cases written for those also showed that a thread whose `Enter` was ended by `Thread.Interrupt` still counted as waiting, which could report a deadlock that wasn't there. All three are fixed.
+When this was new, it disagreed with the detector about half of the programs that could deadlock. The detector took a `TryEnter` without a limit for one that gives up, and didn't know that `Monitor.Wait` takes its lock again. The cases written for those also showed that a thread whose `Enter` was ended by `Thread.Interrupt` still counted as waiting, which could report a deadlock that wasn't there. All three are fixed. A longer run on a busy machine found one more: on .NET 8 and 9, the detector didn't notice a lock that was taken with `Monitor.TryEnter(object, ref bool)`.
 
 Making the detector admit its limits found two more. A `ConcurrentDictionary` takes all of its locks each time it grows, up to 1,024, and a dozen large ones used up the room for everyone else's. And each `Task.Wait` that really waited left behind a lock that the thread seemed to hold forever, which hid deadlocks and could make one up. `run.sh` now checks that no lock is left over at the end.
 
-### Other people's programs
+### The rewriting
 
-Tests by the same author as the code share its blind spots, so two kinds of programs came from elsewhere.
+A mistake in rewriting code is worse than a missed race, because it breaks a program that works. Compilers use only a part of what .NET's code format allows, so C# test programs alone don't show such mistakes.
 
-**[SharpDetect](https://github.com/acizmarik/sharpdetect)** is another race and deadlock detector for .NET, also a CLR profiler. Its tests are 240 small programs that say in their name whether there is a race. The first run here gave 7 false races, and they led to most of the entries for older versions, `WaitAny`, abandoned mutexes and read locks. There are none now. 17 of the programs still get no report on .NET 10 where SharpDetect's authors expect one:
+`tests/rewrite.sh` makes [programs of random but valid IL](tests/Rewrite/Program.cs), with tail calls, exception filters, `switch`, unaligned and volatile access, block copies, generics and loops back to the first instruction. Each runs with and without the detector and must print the same. As they have one thread, any report is wrong too. CI runs 12 of them on each platform, 150 methods each, and some with collections and delays all the time. Now and then one makes .NET's own compiler crash or go wrong, more often on Arm64. A crash without the detector is left out. If the results differ, both run again without optimization, where only a mistake of the detector would still show. The script says when either happens.
 
-| Programs | Why |
-|---:|---|
-| 8 | They order threads in a way that SharpDetect doesn't follow, such as `Volatile` on an array element. This detector does, so to it they are correct |
-| 3 | They collect garbage between the two accesses |
-| 2 | An ordinary write to a flag that is read with `Volatile` |
-| 1 | A `CompareExchange` that fails counts as order here |
-| 1 | It needs a preview feature of .NET 10 |
-| 2 | They deadlock on `Thread.Join` |
+About 5,000 of the .NET runtime's own compiler tests were also run on .NET 8, 10 and 11, with and without the detector. They aren't part of CI, since building them takes a large checkout. Two differences are left on .NET 11: a program that isn't valid but happens to work, and one that adds to a field a billion times, which takes too long. A few more on older versions depend on how .NET optimizes code that isn't well defined.
 
-**A web program** sends 900 requests, 24 at a time, through ASP.NET Core, Entity Framework Core, Dapper, Serilog, Polly, MediatR, AutoMapper, FluentValidation and Newtonsoft.Json. On each version of .NET the only races reported are in Newtonsoft.Json, which fills fields on demand without a lock. The run also found that .NET's dependency injection takes locks in code made at run time, which used to look like locks that were never let go of on .NET 8 and 9.
+This found:
+
+- **Programs that broke.** A method that uses `initblk`, such as with `Unsafe.InitBlock`, threw `BadImageFormatException`. A `tail.` call to a method that the detector follows threw `InvalidProgramException`. F# emits those.
+- **A false deadlock** in a `[MethodImpl(MethodImplOptions.Synchronized)]` method that starts with a loop, on .NET 8 and 9.
+- **A crash on Windows x64** after a program used a null reference, if the detector had to read the stack while .NET dealt with that.
+- **Missed races** through `Unsafe.CopyBlock` and `InitBlock`, and the instructions behind them.
+
+Running the C# compiler under the detector found false races in objects that come from a pool, and a table that was far too small for large programs. That compiler run took 92 s then.
+
+### Other people's code
+
+Tests by the same author as the tool share its blind spots, so it also runs on code from elsewhere. A web program sends 900 requests, 24 at a time, through ASP.NET Core, Entity Framework Core, Dapper, Serilog, Polly, MediatR, AutoMapper, FluentValidation and Newtonsoft.Json. On each version of .NET the only races reported are in Newtonsoft.Json, which fills fields on demand without a lock. The run also found that .NET's dependency injection takes locks in code made at run time, which used to look like locks that were never let go of on .NET 8 and 9.
 
 ### What it found
 

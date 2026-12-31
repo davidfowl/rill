@@ -53,6 +53,9 @@ for frame in InnerFrame MiddleFrame OuterFrame Together StartCallback; do
     [ "$(grep -c "\.$frame" "$out/racy-stackalloc.1")" -ge 2 ] || { echo "FAILED: no $frame"; cat "$out/racy-stackalloc.1"; exit 1; }
 done
 
+# Only the reference is a race, and not what it leads to.
+[ "$(grep -c 'WARNING: DATA RACE' "$out/racy-reference.1")" = 1 ] || { echo "FAILED: more than the reference"; cat "$out/racy-reference.1"; exit 1; }
+
 # Files of .NET are told from the program's by their folder.
 $race --verbose $cases/Cases.dll clean-shared-framework 2>&1 | grep -q 'netstandard (framework)' ||
     { echo "FAILED: netstandard isn't seen as part of .NET"; exit 1; }
@@ -70,6 +73,10 @@ done
 for name in ' is Names.gate' ' is an element of Names.stripes'; do
     [ "$(grep -cF "$name" "$out/deadlock-names.1")" = 1 ] || { echo "FAILED: a wrong name"; cat "$out/deadlock-names.1"; exit 1; }
 done
+expect stuck-task-chain 'runs a task that task '
+expect stuck-task-wait 'and is waiting for task '
+expect stuck-task-self 'this thread is waiting for itself'
+expect stuck-join 'to end:'
 expect deadlock-limit-held 'may be missed: a thread held more than 32 locks'
 expect deadlock-limit-orders 'may be missed: there were more than 262,144 orders'
 expect racy-limit-stacks 'may be missed: there were too many different stacks'

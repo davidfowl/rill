@@ -48,6 +48,8 @@ struct Thread
     uint32_t lastStack;
     uint64_t lastHash;
     char name[16];
+    char *arena, *arenaEnd; // for its next SyncVars
+    uint64_t arenaFrom;     // the GC after which it got that
 #ifdef RACE_UNWIND
     Unwind unwinds[1024]; // by return address, since the last GC
     uint64_t unwindsFrom;
@@ -71,6 +73,11 @@ struct ThreadHolder
     }
 };
 
+#ifdef __GLIBC__
+// A plain load instead of a call. glibc keeps room for a few of these in libraries
+// that are loaded late, as this one is. Others don't.
+__attribute__((tls_model("initial-exec")))
+#endif
 thread_local Thread* current;
 thread_local ThreadHolder holder;
 
@@ -146,6 +153,8 @@ inline void MaybeDelay(Thread* t)
 
 // ----------------------------------------------------- synchronization keys --
 
+// What was released to one address. They live until the next GC, which moves
+// objects, so none is ever taken out of its list. That's why Find needs no lock.
 struct SyncVar
 {
     uintptr_t key;
@@ -155,17 +164,21 @@ struct SyncVar
     uint64_t clock[1];
 };
 
-constexpr size_t kBuckets = 1 << 14;
+uint64_t generation; // goes up at each GC, while every thread is stopped
+
+constexpr size_t kBuckets = 1 << 20;
 struct Bucket
 {
-    SpinLock lock;
-    SyncVar* first = nullptr;
+    SpinLock lock; // to add to the list, or to change what's in it
+    std::atomic<uint32_t> generation; // the list is empty if this isn't the current one
+    std::atomic<SyncVar*> first;
 };
-Bucket buckets[kBuckets];
+Bucket buckets[kBuckets]; // memory is only used for the pages that are written to
 
-SpinLock varsLock;
-SyncVar* freeVars[16]; // by the logarithm of their room
-char *arena, *arenaEnd;
+SpinLock chunksLock;
+std::vector<char*> chunks;
+size_t chunksUsed; // since the last GC
+constexpr size_t kChunk = 256 << 10;
 
 size_t Hash(uintptr_t x)
 {
@@ -174,86 +187,74 @@ size_t Hash(uintptr_t x)
     return x >> 32;
 }
 
+Bucket& BucketOf(uintptr_t key) { return buckets[Hash(key) % kBuckets]; }
+
 SyncVar* Find(Bucket& bucket, uintptr_t key)
 {
-    for (SyncVar* v = bucket.first; v; v = v->next)
+    if (bucket.generation.load(std::memory_order_acquire) != generation) return nullptr;
+    for (SyncVar* v = bucket.first.load(std::memory_order_acquire); v; v = v->next)
         if (v->key == key) return v;
     return nullptr;
 }
 
-SyncVar* NewVar(int threads)
+SyncVar* NewVar(Thread* t, int threads)
 {
-    int size = 3;
-    while ((1 << size) < threads) size++;
-    std::lock_guard<SpinLock> hold(varsLock);
-    SyncVar* v = freeVars[size];
-    if (v)
+    int room = 8;
+    while (room < threads) room *= 2;
+    size_t bytes = offsetof(SyncVar, clock) + sizeof(uint64_t) * room;
+    if (t->arenaFrom != generation || t->arena + bytes > t->arenaEnd)
     {
-        freeVars[size] = v->next;
+        std::lock_guard<SpinLock> hold(chunksLock);
+        if (chunksUsed == chunks.size()) chunks.push_back(static_cast<char*>(Reserve(kChunk)));
+        t->arena = chunks[chunksUsed++];
+        t->arenaEnd = t->arena + kChunk;
+        t->arenaFrom = generation;
     }
-    else
-    {
-        size_t bytes = offsetof(SyncVar, clock) + (sizeof(uint64_t) << size);
-        if (arena == nullptr || arena + bytes > arenaEnd)
-        {
-            constexpr size_t kChunk = 16 << 20;
-            arena = static_cast<char*>(Reserve(kChunk));
-            arenaEnd = arena + kChunk;
-        }
-        v = reinterpret_cast<SyncVar*>(arena);
-        arena += bytes;
-    }
-    v->room = 1 << size;
+    SyncVar* v = reinterpret_cast<SyncVar*>(t->arena);
+    t->arena += bytes;
+    v->room = room;
     v->holder = 0;
-    memset(v->clock, 0, sizeof(uint64_t) << size);
+    memset(v->clock, 0, sizeof(uint64_t) * room);
     return v;
-}
-
-void FreeVar(SyncVar* v)
-{
-    int size = __builtin_ctz(v->room);
-    std::lock_guard<SpinLock> hold(varsLock);
-    v->next = freeVars[size];
-    freeVars[size] = v;
 }
 
 inline bool IsKey(void* key) { return reinterpret_cast<uintptr_t>(key) != 0; }
 
+// A release at the same time may be seen in part. What this thread has to see was
+// all there before the real operation let it get here, and a little more only
+// means more order.
 void Acquire(Thread* t, uintptr_t key)
 {
-    Bucket& bucket = buckets[Hash(key) % kBuckets];
-    std::lock_guard<SpinLock> hold(bucket.lock);
-    if (SyncVar* v = Find(bucket, key)) Join(t->clock, v->clock, v->room);
+    if (SyncVar* v = Find(BucketOf(key), key)) Join(t->clock, v->clock, v->room);
 }
 
 // With room for every thread. The bucket's lock is held.
-SyncVar* Ensure(Bucket& bucket, uintptr_t key, int threads)
+SyncVar* Ensure(Thread* t, Bucket& bucket, uintptr_t key, int threads)
 {
     SyncVar* v = Find(bucket, key);
     if (v && v->room >= threads) return v;
-    SyncVar* bigger = NewVar(threads);
+    SyncVar* bigger = NewVar(t, threads);
     bigger->key = key;
     if (v)
     {
         bigger->holder = v->holder;
         Join(bigger->clock, v->clock, v->room);
-        SyncVar** link = &bucket.first;
-        while (*link != v) link = &(*link)->next;
-        *link = v->next;
-        FreeVar(v);
     }
-    bigger->next = bucket.first;
-    bucket.first = bigger;
+    // The smaller one stays behind it, where nobody looks any more.
+    bool empty = bucket.generation.load(std::memory_order_relaxed) != generation;
+    bigger->next = empty ? nullptr : bucket.first.load(std::memory_order_relaxed);
+    bucket.first.store(bigger, std::memory_order_release);
+    bucket.generation.store(generation, std::memory_order_release);
     return bigger;
 }
 
 void Release(Thread* t, uintptr_t key, bool free = false)
 {
     {
-        Bucket& bucket = buckets[Hash(key) % kBuckets];
+        Bucket& bucket = BucketOf(key);
         std::lock_guard<SpinLock> hold(bucket.lock);
         int threads = threadsUsed.load();
-        SyncVar* v = Ensure(bucket, key, threads);
+        SyncVar* v = Ensure(t, bucket, key, threads);
         if (free) v->holder = 0;
         // Joined, not replaced: this runs before the real store, so when two
         // threads store at once it can't tell whose value will be read.
@@ -307,10 +308,16 @@ inline int Capture(Thread* t, void* frame, uintptr_t* frames, uint64_t* hash)
         h = Add(h, pc);
         if (n == kMaxFrames || stack < t->stackLow || stack + 8 > t->stackHigh) break;
         Unwind& u = t->unwinds[(pc ^ pc >> 10) & 1023];
-        if (u.pc != pc) u = FindUnwind(pc, stack, pointer);
+        if (u.pc != pc) u = FindUnwind(pc);
+        if (!u.caller) break;
         uintptr_t caller = (u.fromFrame ? pointer : stack) + u.caller;
-        if (caller <= stack || caller > t->stackHigh || u.saved > caller - stack) break;
-        if (u.saved) pointer = *reinterpret_cast<uintptr_t*>(caller - u.saved);
+        if (caller <= stack || caller > t->stackHigh) break;
+        if (u.saved != Unwind::kUnchanged)
+        {
+            uintptr_t saved = caller - u.saved;
+            if (saved < stack || saved + 8 > t->stackHigh) break;
+            pointer = *reinterpret_cast<uintptr_t*>(saved);
+        }
         pc = *reinterpret_cast<uintptr_t*>(caller - 8);
         stack = caller;
     }
@@ -412,7 +419,16 @@ struct alignas(64) Entry
 static_assert(sizeof(Entry) == 64, "an entry is one cache line");
 
 Entry* shadow;
-uint64_t generation; // only changes while every thread is stopped
+
+// Each 64 KB of memory has its entries together, in the same order. A thread mostly
+// touches memory near what it touched before, so the entries are in the CPU's caches
+// too, and what a program has just allocated can't push itself out of the table.
+constexpr int kBlockBits = 13; // of words
+inline Entry& EntryOf(uintptr_t word)
+{
+    size_t block = Hash(word >> kBlockBits) << kBlockBits;
+    return shadow[(block | (word & ((1 << kBlockBits) - 1))) & (options.shadowEntries - 1)];
+}
 
 __attribute__((noinline)) void Report(Thread* t, uintptr_t word, const Cell& cell, uint32_t stack, uint16_t access)
 {
@@ -434,20 +450,37 @@ __attribute__((noinline)) void Report(Thread* t, uintptr_t word, const Cell& cel
     options.report(race);
 }
 
-inline void Touch(Thread* t, uintptr_t word, uint16_t access, const Site* site, void* frame, uint32_t& stack)
+// Who gets a reference to an object sees what was written to the object before the
+// reference was stored, even if that was an ordinary write. .NET guarantees that,
+// and pools of objects rely on it. So this thread comes after the one that stored it.
+// The time it takes from there is that of now, which is a little too much.
+void Learn(Thread* t, uint64_t stored)
 {
-    Entry& entry = shadow[Hash(word) & (options.shadowEntries - 1)];
-    uint64_t tag = generation << 45 | (word & ((1ull << 45) - 1));
-    uint64_t epoch = t->clock[t->slot] << 16 | static_cast<uint64_t>(t->slot);
+    int from = stored & 0xFFFF;
+    uint64_t seen = std::max(t->clock[from], stored >> 16);
+    Join(t->clock, slots[from]->clock, threadsUsed.load());
+    t->clock[from] = seen;
+}
 
-    // Most accesses repeat one this thread made since it last synchronized.
-    if (entry.tag.load(std::memory_order_acquire) == tag)
-        for (Cell& c : entry.cells)
-        {
-            uint16_t had = c.access.load(std::memory_order_relaxed);
-            if (c.epoch.load(std::memory_order_relaxed) == epoch && (had & access) == access) return;
-        }
+inline uint64_t TagOf(uintptr_t word) { return generation << 45 | (word & ((1ull << 45) - 1)); }
+inline uint64_t EpochOf(Thread* t) { return t->clock[t->slot] << 16 | static_cast<uint64_t>(t->slot); }
 
+// Most accesses repeat one this thread made since it last synchronized.
+inline bool Repeats(Thread* t, uintptr_t word, uint16_t access)
+{
+    Entry& entry = EntryOf(word);
+    if (entry.tag.load(std::memory_order_acquire) != TagOf(word)) return false;
+    uint64_t epoch = EpochOf(t);
+    for (Cell& c : entry.cells)
+        if (c.epoch.load(std::memory_order_relaxed) == epoch && (c.access.load(std::memory_order_relaxed) & access) == access) return true;
+    return false;
+}
+
+__attribute__((noinline)) void Touch(Thread* t, uintptr_t word, uint16_t access, const Site* site, void* frame, uint32_t& stack)
+{
+    if (Repeats(t, word, access)) return;
+    Entry& entry = EntryOf(word);
+    uint64_t tag = TagOf(word), epoch = EpochOf(t);
     if (stack == 0) stack = SaveStack(t, frame, site);
 
     std::lock_guard<SpinLock> hold(entry.lock);
@@ -475,6 +508,8 @@ inline void Touch(Thread* t, uintptr_t word, uint16_t access, const Site* site, 
         if (!before && (had & access & 0xFF) && ((had | access) & kWrite))
         {
             Report(t, word, c, stack, access);
+            // Else everything in the object that it reads here would be a race too.
+            if (site && site->reference && !(access & kWrite)) Learn(t, was);
             before = true; // reported: the new access can take its place
         }
         // An older access is covered when anything that races with it would
@@ -492,6 +527,21 @@ inline void Touch(Thread* t, uintptr_t word, uint16_t access, const Site* site, 
     put->access.store(access, std::memory_order_release);
 }
 
+// An atomic operation got the reference in this word.
+void LearnFrom(Thread* t, uintptr_t word)
+{
+    Entry& entry = EntryOf(word);
+    uint64_t tag = TagOf(word);
+    if (entry.tag.load(std::memory_order_acquire) != tag) return;
+    std::lock_guard<SpinLock> hold(entry.lock);
+    if (entry.tag.load(std::memory_order_relaxed) != tag) return;
+    for (Cell& c : entry.cells)
+    {
+        uint64_t was = c.epoch.load(std::memory_order_relaxed);
+        if (was && (c.access.load(std::memory_order_relaxed) & kWrite) && was >> 16 > t->clock[was & 0xFFFF]) Learn(t, was);
+    }
+}
+
 inline bool Watched(Thread* t, uintptr_t address)
 {
     // Null and small offsets from it are about to throw. A thread's own stack
@@ -499,7 +549,7 @@ inline bool Watched(Thread* t, uintptr_t address)
     return address >= 0x10000 && !(address >= t->stackLow && address < t->stackHigh);
 }
 
-inline void Range(Thread* t, void* pointer, size_t size, bool write, const Site* site, void* frame)
+__attribute__((noinline)) void Range(Thread* t, void* pointer, size_t size, bool write, const Site* site, void* frame)
 {
     if (UNLIKELY(t->released))
     {
@@ -527,6 +577,15 @@ inline void Range(Thread* t, void* pointer, size_t size, bool write, const Site*
     int end = ((address + size - 1) & 7) + 1;
     Touch(t, last, kind | ((1u << end) - 1), site, frame, stack);
 }
+
+// Whether an access within one word was here before. Everything else takes longer.
+inline bool Quick(Thread* t, void* pointer, size_t size, uint16_t kind)
+{
+    if (size > 8) return false;
+    uintptr_t address = reinterpret_cast<uintptr_t>(pointer);
+    unsigned bytes = ((1u << size) - 1) << (address & 7);
+    return bytes <= 0xFF && !t->released && Repeats(t, address >> 3, kind | bytes);
+}
 } // namespace
 
 void Initialize(const Options& chosen)
@@ -543,14 +602,11 @@ void Barrier()
     if (++generation == 1 << 19)
     {
         memset(static_cast<void*>(shadow), 0, options.shadowEntries * sizeof(Entry));
+        memset(static_cast<void*>(buckets), 0, sizeof(buckets));
+        for (int i = 0; i < threadsUsed.load(); i++) slots[i]->arenaFrom = 0;
         generation = 1;
     }
-    for (Bucket& bucket : buckets)
-        while (SyncVar* v = bucket.first)
-        {
-            bucket.first = v->next;
-            FreeVar(v);
-        }
+    chunksUsed = 0; // and every list is empty
 }
 
 static std::atomic<uint32_t> limits;
@@ -582,12 +638,14 @@ extern "C"
 WALKED void HookRead(void* address, const Site* site)
 {
     Thread* t = Self();
+    if (Quick(t, address, site->size, 0)) return;
     Range(t, address, site->size, false, site, FRAME);
 }
 
 WALKED void HookWrite(void* address, const Site* site)
 {
     Thread* t = Self();
+    if (Quick(t, address, site->size, kWrite)) return;
     Range(t, address, site->size, true, site, FRAME);
 }
 
@@ -617,6 +675,14 @@ void HookAcquire(void* key)
 {
     Thread* t = Self();
     if (t->ignoreSync == 0 && IsKey(key)) Acquire(t, reinterpret_cast<uintptr_t>(key));
+}
+
+void HookAcquireReference(void* key)
+{
+    Thread* t = Self();
+    if (t->ignoreSync != 0 || !IsKey(key)) return;
+    Acquire(t, reinterpret_cast<uintptr_t>(key));
+    LearnFrom(t, reinterpret_cast<uintptr_t>(key) >> 3);
 }
 
 void HookAcquireIf(int32_t taken, void* key)
@@ -663,10 +729,10 @@ void HookMonitorTaken(int32_t taken, void* lock)
     Thread* t = Self();
     if (!(taken & 0xFF) || t->ignoreSync != 0 || !IsKey(lock)) return;
     uintptr_t key = reinterpret_cast<uintptr_t>(lock);
-    Bucket& bucket = buckets[Hash(key) % kBuckets];
+    Bucket& bucket = BucketOf(key);
     std::lock_guard<SpinLock> hold(bucket.lock);
     int threads = threadsUsed.load();
-    SyncVar* v = Ensure(bucket, key, threads);
+    SyncVar* v = Ensure(t, bucket, key, threads);
     Join(t->clock, v->clock, v->room);
     // The last holder let go where the detector can't see it. That was at some
     // time before now, so what it has done by now is a little too much.

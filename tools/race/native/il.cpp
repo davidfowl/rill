@@ -51,6 +51,17 @@ template <class T> T Load(const uint8_t* at)
     return value;
 }
 
+
+uint16_t LongForm(uint16_t op)
+{
+    if (op == CEE_LEAVE_S) return CEE_LEAVE;
+    if (op >= CEE_BR_S && op <= CEE_BLT_UN_S) return op - CEE_BR_S + CEE_BR;
+    return op;
+}
+}
+
+const OpInfo& Info(uint16_t op) { return infos[op]; }
+
 int OperandSize(Operand o)
 {
     switch (o)
@@ -62,16 +73,6 @@ int OperandSize(Operand o)
     default: return 0;
     }
 }
-
-uint16_t LongForm(uint16_t op)
-{
-    if (op == CEE_LEAVE_S) return CEE_LEAVE;
-    if (op >= CEE_BR_S && op <= CEE_BLT_UN_S) return op - CEE_BR_S + CEE_BR;
-    return op;
-}
-}
-
-const OpInfo& Info(uint16_t op) { return infos[op]; }
 
 void Append16(Bytes& to, uint16_t v) { to.append(reinterpret_cast<uint8_t*>(&v), 2); }
 void Append32(Bytes& to, uint32_t v) { to.append(reinterpret_cast<uint8_t*>(&v), 4); }
@@ -97,25 +98,28 @@ int Method::IndexOf(uint32_t offset) const
     return at != code.end() && at->offset == offset ? static_cast<int>(at - code.begin()) : -1;
 }
 
-bool Method::Read(const uint8_t* body)
+const uint8_t* CodeOf(const uint8_t* body, size_t length, uint32_t& size)
+{
+    bool tiny = length > 0 && (body[0] & 3) == 2;
+    if (!tiny && length < 12) return nullptr;
+    size_t header = tiny ? 1 : (body[1] >> 4) * 4;
+    size = tiny ? body[0] >> 2 : Load<uint32_t>(body + 4);
+    return header <= length && size <= length - header ? body + header : nullptr;
+}
+
+bool Method::Read(const uint8_t* body, size_t length)
 {
     uint32_t size;
-    const uint8_t* il;
+    const uint8_t* il = CodeOf(body, length, size);
+    if (!il || size == 0) return false;
     bool sections = false;
-    if ((body[0] & 3) == 2)
-    {
-        size = body[0] >> 2;
-        il = body + 1;
-    }
-    else
+    if ((body[0] & 3) != 2)
     {
         uint16_t flags = Load<uint16_t>(body);
         maxStack = Load<uint16_t>(body + 2);
-        size = Load<uint32_t>(body + 4);
         locals = Load<uint32_t>(body + 8);
         initLocals = flags & 0x10;
         sections = flags & 8;
-        il = body + (flags >> 12) * 4;
     }
 
     for (uint32_t at = 0; at < size;)
@@ -132,16 +136,17 @@ bool Method::Read(const uint8_t* body)
         Operand kind = infos[i.op].operand;
         if (kind == Operand::Switch)
         {
+            if (size - at < 4) return false;
             uint32_t count = Load<uint32_t>(il + at);
             at += 4;
-            if (count > size || at + count * 4 > size) return false;
+            if (count > (size - at) / 4) return false;
             for (uint32_t n = 0; n < count; n++) i.targets.push_back(at + count * 4 + Load<int32_t>(il + at + n * 4));
             at += count * 4;
         }
         else
         {
             int bytes = OperandSize(kind);
-            if (at + bytes > size) return false;
+            if (size - at < static_cast<uint32_t>(bytes)) return false;
             memcpy(&i.operand, il + at, bytes);
             if (kind == Operand::Branch1) i.operand = at + 1 + static_cast<int8_t>(il[at]);
             if (kind == Operand::Branch4) i.operand = at + 4 + Load<int32_t>(il + at);
@@ -171,13 +176,16 @@ bool Method::Read(const uint8_t* body)
     const uint8_t* section = il + size;
     while (sections)
     {
+        // Aligned as in the file, where the body is.
         section = reinterpret_cast<const uint8_t*>((reinterpret_cast<uintptr_t>(section) + 3) & ~uintptr_t(3));
+        const uint8_t* bodyEnd = body + length;
+        if (section > bodyEnd || bodyEnd - section < 4) return false;
         uint8_t kind = section[0];
         bool fat = kind & 0x40;
         uint32_t bytes = fat ? Load<uint32_t>(section) >> 8 : section[1];
-        if (!(kind & 1)) return false;
+        if (!(kind & 1) || bytes < 4 || bytes > static_cast<size_t>(bodyEnd - section)) return false;
         const uint8_t* at = section + 4;
-        for (uint32_t n = bytes / (fat ? 24 : 12); n > 0; n--, at += fat ? 24 : 12)
+        for (uint32_t n = (bytes - 4) / (fat ? 24 : 12); n > 0; n--, at += fat ? 24 : 12)
         {
             uint32_t f[6];
             if (fat) memcpy(f, at, 24);
@@ -191,7 +199,12 @@ bool Method::Read(const uint8_t* body)
                 f[5] = Load<uint32_t>(at + 8);
             }
             Clause c{f[0], IndexOf(f[1]), IndexOf(f[1] + f[2]), IndexOf(f[3]), IndexOf(f[3] + f[4]), f[5]};
-            if (c.flags & 1) c.token = IndexOf(f[5]);
+            if (c.flags & 1)
+            {
+                int filter = IndexOf(f[5]);
+                if (filter < 0) return false;
+                c.token = filter;
+            }
             if (c.tryStart < 0 || c.tryEnd < 0 || c.handlerStart < 0 || c.handlerEnd < 0) return false;
             clauses.push_back(c);
         }
@@ -203,7 +216,7 @@ bool Method::Read(const uint8_t* body)
 
 Bytes Method::Write()
 {
-    uint32_t at = 0;
+    uint32_t at = entry.size();
     for (Instruction& i : code)
     {
         i.newOffset = at;
@@ -217,6 +230,7 @@ Bytes Method::Write()
     Append16(to, maxStack);
     Append32(to, at);
     Append32(to, locals);
+    to += entry;
     for (Instruction& i : code)
     {
         if (&i == &code.back()) break;

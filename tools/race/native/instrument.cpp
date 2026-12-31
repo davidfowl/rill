@@ -18,7 +18,8 @@ std::string Narrow(const WCHAR* text)
 
 std::string TypeName(IMetaDataImport2* import, mdToken type)
 {
-    WCHAR name[1024] = {};
+    WCHAR name[1024];
+    name[0] = 0;
     ULONG length = 0;
     if (TypeFromToken(type) == mdtTypeDef)
     {
@@ -56,7 +57,8 @@ std::string TypeName(IMetaDataImport2* import, mdToken type)
 std::string MethodName(IMetaDataImport2* import, mdToken method)
 {
     mdTypeDef type;
-    WCHAR name[1024] = {};
+    WCHAR name[1024];
+    name[0] = 0;
     ULONG length;
     if (FAILED(import->GetMethodProps(method, &type, name, 1024, &length, nullptr, nullptr, nullptr, nullptr, nullptr))) return "?";
     std::string owner = TypeName(import, type);
@@ -66,7 +68,8 @@ std::string MethodName(IMetaDataImport2* import, mdToken method)
 std::string MemberName(IMetaDataImport2* import, mdToken member)
 {
     mdToken owner = 0;
-    WCHAR name[1024] = {};
+    WCHAR name[1024];
+    name[0] = 0;
     ULONG length = 0;
     if (TypeFromToken(member) == mdtFieldDef)
         import->GetFieldProps(member, &owner, name, 1024, &length, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
@@ -80,7 +83,8 @@ std::string MemberName(IMetaDataImport2* import, mdToken member)
 std::string ParameterName(IMetaDataImport2* import, mdToken method, uint32_t number)
 {
     mdParamDef parameter;
-    WCHAR name[512] = {};
+    WCHAR name[512];
+    name[0] = 0;
     ULONG length = 0;
     if (FAILED(import->GetParamForMethodIndex(method, number, &parameter)) ||
         FAILED(import->GetParamProps(parameter, nullptr, nullptr, name, 512, &length, nullptr, nullptr, nullptr, nullptr))) return "";
@@ -151,7 +155,12 @@ struct Edge
 // L/T: about to wait for/try the lock in argument 0, N: either, as argument 1
 // is a number of milliseconds or -1 for no limit, K/k: got it, or if the
 // result is true, U: let go of it, W/w: before and after Monitor.Wait
-// b: like i and k, but the result is in the bool that argument 2 points to
+// [/]: starts and stops running the task in an argument, { as E, D: the task in
+// the first argument waits for the second, C: the same, unless cancelled by 3
+// P: about to join thread 0, Y: about to wait for tasks, for the milliseconds
+// in 1 or until cancelled by 2, V: this is one of them, G: about to have the
+// promise in 0 wait for tasks, y: no longer waits
+// b: like i and k, but the result is in the bool that the last argument points to
 // (/): stop and resume following synchronization, x/X: the same for deadlocks,
 // f/m: memory freed/allocated
 const Edge kEdges[] = {
@@ -167,6 +176,7 @@ const Edge kEdges[] = {
     {"System.Threading.Monitor", "Enter", 2, "L", "a0K", 0, 9, false, true},
     {"System.Threading.Monitor", "TryEnter", 1, "T", "ik", 0, 9, false, true},
     {"System.Threading.Monitor", "TryEnter", 2, "N", "ik", 0, 9, false, true},
+    {"System.Threading.Monitor", "TryEnter", 2, "T", "b", 0, 9, false, true}, // with a ref bool
     {"System.Threading.Monitor", "TryEnter", 3, "N", "b", 0, 9, false, true},
     {"System.Threading.Monitor", "ReliableEnter", 2, "", "h", 0, 9},
     {"System.Threading.Monitor", "ReliableEnterTimeout", 3, "", "h", 0, 9},
@@ -190,13 +200,27 @@ const Edge kEdges[] = {
     // rest would leave no room for the program's own.
     {"System.Collections.Concurrent.ConcurrentDictionary`2", "AcquirePostFirstLock", 2, "x", "X"},
     {"System.Threading.Thread", "StartCore", 0, "r0", ""},
-    {"System.Threading.Thread", "StartCallback", 1, "E0", "", 11},
+    {"System.Threading.Thread", "StartCallback", 1, "E0{0", "", 11},
     // Who joins this thread goes on before StartCallback is over.
-    {"System.Threading.Thread", "OnThreadExited", 0, "r0", "", 11},
-    {"System.Threading.Thread", "StartCallback", 0, "a0", "r0", 0, 10},
+    {"System.Threading.Thread", "OnThreadExited", 0, "r0]0", "", 11},
+    {"System.Threading.Thread", "StartCallback", 0, "a0[0", "]0r0", 0, 10},
     {"System.Threading.Thread+StartHelper", "Run", 0, "", "e"},
-    {"System.Threading.Thread", "JoinInternal", 1, "", "i", 11},
-    {"System.Threading.Thread", "Join", 1, "", "i", 0, 10},
+    {"System.Threading.Thread", "JoinInternal", 1, "P", "iy", 11},
+    {"System.Threading.Thread", "Join", 1, "P", "iy", 0, 10},
+    // A wait for a task can never end if it is stuck itself. An async method is
+    // a task too, which a thread runs from one await to the next.
+    {"System.Threading.Tasks.Task", "ExecuteWithThreadLocal", 2, "[0", "]0"},
+    {"System.Threading.Tasks.Task", "FinishContinuations", 0, "]0", ""},
+    {"System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1", "MoveNext", 1, "[0", "]0"},
+    {"System.Runtime.CompilerServices.TaskAwaiter", "UnsafeOnCompletedInternal", 3, "D10", ""},
+    {"System.Threading.Tasks.Task", "SpinThenBlockingWait", 2, "Y", "y"},
+    {"System.Threading.Tasks.Task", "WaitAllBlockingCore", 3, "Y", "y"},
+    {"System.Threading.Tasks.Task", "AddCompletionAction", 2, "V", ""},
+    {"System.Threading.Tasks.Task", "ContinueWithCore", 4, "C", ""},
+    {"System.Threading.Tasks.Task+WhenAllPromise", ".ctor", 1, "G", "y"},
+    {"System.Threading.Tasks.Task+WhenAllPromise`1", ".ctor", 1, "G", "y"},
+    {"System.Threading.Tasks.UnwrapPromise`1", ".ctor", 2, "D01", ""},
+    {"System.Threading.Tasks.UnwrapPromise`1", "ProcessInnerTask", 1, "D01", ""},
     {"System.Threading.ThreadPoolWorkQueue", "Enqueue", 2, "r1(", ")"},
     {"System.Threading.ThreadPoolWorkQueue", "EnqueueAtHighPriority", 1, "r1(", ")"},
     {"System.Threading.ThreadPoolWorkQueue", "Dequeue", 2, "(", ")t"},
@@ -231,6 +255,12 @@ const Edge kEdges[] = {
     {"System.SpanHelpers", "ClearWithoutReferences", 2, "z", ""},
     {"System.SpanHelpers", "ClearWithReferences", 2, "Z", ""},
     {"System.SpanHelpers", "Fill", 3, "F", ""},
+    {"System.SpanHelpers", "Fill", 3, "B", "", 9}, // of bytes, for initblk
+    // The code of these is made by the runtime. Later versions use the ones above.
+    {"System.Runtime.CompilerServices.Unsafe", "CopyBlock", 3, "c", "", 0, 8, false, true},
+    {"System.Runtime.CompilerServices.Unsafe", "CopyBlockUnaligned", 3, "c", "", 0, 8, false, true},
+    {"System.Runtime.CompilerServices.Unsafe", "InitBlock", 3, "B", "", 0, 8, false, true},
+    {"System.Runtime.CompilerServices.Unsafe", "InitBlockUnaligned", 3, "B", "", 0, 8, false, true},
 };
 
 // Their atomics aren't followed. The first group is described by the edges
@@ -325,7 +355,7 @@ private:
     std::unordered_set<uint32_t> valueTypes, classTypes;
     bool typesScanned = false;
 
-    mdSignature sigAddressSite, sigAddressSiteSize, sigAddress, sigObject, sigSite, sigObjectTime, sigIfObject, sigIfAddress, sigWaitedMany, sigNothing, sigCopy, sigFill;
+    mdSignature sigAddressSite, sigAddressSiteSize, sigAddress, sigObject, sigSite, sigObjectTime, sigIfObject, sigTwoObjects, sigThreeObjects, sigIfAddress, sigWaitedMany, sigNothing, sigCopy, sigFill;
 
     mdSignature Signature(std::initializer_list<uint8_t> parameters)
     {
@@ -350,6 +380,8 @@ private:
         sigObject = Signature({ELEMENT_TYPE_OBJECT});
         sigSite = Signature({i});
         sigObjectTime = Signature({ELEMENT_TYPE_OBJECT, ELEMENT_TYPE_I4});
+        sigTwoObjects = Signature({ELEMENT_TYPE_OBJECT, ELEMENT_TYPE_OBJECT});
+        sigThreeObjects = Signature({ELEMENT_TYPE_OBJECT, ELEMENT_TYPE_OBJECT, ELEMENT_TYPE_OBJECT});
         sigIfObject = Signature({ELEMENT_TYPE_I4, ELEMENT_TYPE_OBJECT});
         sigIfAddress = Signature({ELEMENT_TYPE_I4, ELEMENT_TYPE_I});
         sigWaitedMany = Signature({ELEMENT_TYPE_I4, ELEMENT_TYPE_I, ELEMENT_TYPE_I4});
@@ -442,7 +474,8 @@ private:
 
     void OneMethod(mdTypeDef type, const std::string& typeName)
     {
-        WCHAR wide[512] = {};
+        WCHAR wide[512];
+        wide[0] = 0;
         ULONG length, rva;
         DWORD attributes, implementation;
         PCCOR_SIGNATURE blob;
@@ -466,8 +499,10 @@ private:
         bool synchronized = version < 10 && IsMiSynchronized(implementation);
         if (!memory && !atomics && !edge && nativeEdges.empty()) return;
 
+        if (!memory && !edge && !completion && !synchronized && !AnyAtomics(il, ilSize)) return;
+
         body = Method();
-        if (!body.Read(il))
+        if (!body.Read(il, ilSize))
         {
             totals.failed++;
             return;
@@ -490,18 +525,69 @@ private:
         if (initializer)
             for (size_t i = 0; i + 1 < body.code.size(); i++)
                 if (body.code[i].op == CEE_RET) Call(Start(i).before, sigNothing, reinterpret_cast<void*>(&HookStaticsReady));
-        if (changed) Save();
+        if (changed) NoTailCalls(synchronized), Save();
+    }
+
+    // Most of the framework has nothing for the detector, and this is a much quicker
+    // way to know than to take a method apart.
+    bool AnyAtomics(const uint8_t* body, size_t length)
+    {
+        uint32_t size;
+        const uint8_t* at = CodeOf(body, length, size);
+        if (!at) return true;
+        for (const uint8_t* end = at + size; at < end;)
+        {
+            uint16_t op = *at++;
+            if (op == 0xFE && at < end) op = 0x100 + *at++;
+            if (op >= kOpCount || op == CEE_VOLATILE || op == CEE_CALLI) return true;
+            uint32_t operand = 0;
+            Operand kind = Info(op).operand;
+            if (end - at < (kind == Operand::Switch ? 4 : OperandSize(kind))) return true;
+            if (kind == Operand::I4 || kind == Operand::Switch) memcpy(&operand, at, 4);
+            if (op == CEE_CALL || op == CEE_CALLVIRT)
+            {
+                const Callee& c = GetCallee(operand);
+                if (c.edge || c.io || c.atomic != Atomic::No) return true;
+            }
+            size_t skip = kind == Operand::Switch ? 4 + 4 * size_t(operand) : OperandSize(kind);
+            if (skip > static_cast<size_t>(end - at)) return true;
+            at += skip;
+        }
+        return false;
+    }
+
+    // A tail call has to be followed by ret and can't be in a try, so one that
+    // got code after it becomes an ordinary call.
+    void NoTailCalls(bool all)
+    {
+        for (size_t i = 0; i + 2 < body.code.size(); i++)
+        {
+            if (body.code[i].op != CEE_TAILCALL) continue;
+            size_t call = i + 1;
+            while (call + 2 < body.code.size() && Info(body.code[call].op).flow == Flow::Meta) call++;
+            if (!all && body.code[call].after.empty() && body.code[call + 1].before.empty()) continue;
+            // Its place among the prefixes can't be left empty, but the first one can.
+            size_t first = i;
+            for (; first > 0 && Info(body.code[first - 1].op).flow == Flow::Meta; first--)
+            {
+                body.code[first].op = body.code[first - 1].op;
+                body.code[first].operand = body.code[first - 1].operand;
+            }
+            body.code[first].op = CEE_NOP;
+            body.code[first].operand = 0;
+        }
     }
 
     static bool IsEdge(const Edge& e, const MethodSig& sig)
     {
         if (sig.parameters.size() != static_cast<size_t>(e.parameters)) return false;
         if (!strcmp(e.type, "System.Buffer")) return !sig.generic; // the other counts elements
+        if (!strcmp(e.method, "Fill")) return sig.generic == (e.entry[0] == 'F');
         if (!strcmp(e.method, "Join")) return sig.parameters[0] == kInt32;
         // Overloads with as many parameters: the ones on objects and handles.
         if (!strcmp(e.type, "System.Threading.Monitor"))
             return sig.parameters[0] == kObject && (sig.parameters.size() == 1 || sig.parameters[1] == kInt32 || sig.parameters[1][0] == ELEMENT_TYPE_BYREF) &&
-                   !(e.exit[0] == 'i' && sig.parameters.size() == 2 && sig.parameters[1] != kInt32);
+                   (sig.parameters.size() != 2 || strcmp(e.method, "TryEnter") || (e.exit[0] == 'i') == (sig.parameters[1] == kInt32));
         if (!strcmp(e.type, "System.Threading.WaitSubsystem")) return sig.parameters[0] == kNativeInt;
         return true;
     }
@@ -577,7 +663,7 @@ private:
     void Access(Bytes& to, size_t i, const Sig& type, mdToken typeToken, mdToken member, bool write)
     {
         int size = SizeOf(type);
-        Site* site = new Site{module.id, method, body.code[i].offset, member, static_cast<uint16_t>(size), write};
+        Site* site = new Site{module.id, method, body.code[i].offset, member, static_cast<uint16_t>(size), write, false, IsReference(type)};
         totals.sites++;
         Constant(to, site);
         if (size)
@@ -686,7 +772,8 @@ private:
         if (found != fields.end()) return found->second;
         Field& f = fields[token];
         mdToken parent = 0;
-        WCHAR name[512] = {};
+        WCHAR name[512];
+        name[0] = 0;
         ULONG length, size = 0;
         PCCOR_SIGNATURE sig = nullptr;
         std::vector<Sig> arguments;
@@ -739,7 +826,8 @@ private:
                 methodArguments.push_back(s);
             }
         }
-        WCHAR wide[512] = {};
+        WCHAR wide[512];
+        wide[0] = 0;
         mdToken parent = 0;
         DWORD attributes = 0;
         if (TypeFromToken(target) == mdtMethodDef)
@@ -1115,7 +1203,8 @@ private:
         case CEE_LDIND_I1: case CEE_LDIND_U1: Load(i, Sig{ELEMENT_TYPE_U1}); return;
         case CEE_LDIND_I2: case CEE_LDIND_U2: Load(i, Sig{ELEMENT_TYPE_U2}); return;
         case CEE_LDIND_I4: case CEE_LDIND_U4: case CEE_LDIND_R4: Load(i, kInt32); return;
-        case CEE_LDIND_I8: case CEE_LDIND_R8: case CEE_LDIND_I: case CEE_LDIND_REF: Load(i, kInt64); return;
+        case CEE_LDIND_I8: case CEE_LDIND_R8: case CEE_LDIND_I: Load(i, kInt64); return;
+        case CEE_LDIND_REF: Load(i, kObject); return;
         case CEE_LDOBJ: Load(i, TypeSig(token), token); return;
         case CEE_STIND_I1: Store(i, kInt32, 1); return;
         case CEE_STIND_I2: Store(i, kInt32, 2); return;
@@ -1133,6 +1222,39 @@ private:
                 AppendOp(to, CEE_DUP);
                 const Sig& type = TypeSig(token);
                 Access(to, i, type.empty() ? Sig{ELEMENT_TYPE_VAR} : type, token, 0, true);
+            }
+            return;
+        case CEE_CPOBJ:
+            if (memory)
+            {
+                Bytes& to = Start(i).before;
+                int from = Temporary(kAddress);
+                const Sig type = TypeSig(token).empty() ? Sig{ELEMENT_TYPE_VAR} : TypeSig(token);
+                Local(to, CEE_STLOC, from);
+                AppendOp(to, CEE_DUP);
+                Access(to, i, type, token, 0, true);
+                Local(to, CEE_LDLOC, from);
+                Access(to, i, type, token, 0, false);
+                Local(to, CEE_LDLOC, from);
+            }
+            return;
+        case CEE_CPBLK: case CEE_INITBLK:
+            if (memory)
+            {
+                Bytes& to = Start(i).before;
+                bool copy = code.op == CEE_CPBLK;
+                int size = Temporary(kInt32), second = Temporary(copy ? kAddress : kInt32);
+                Local(to, CEE_STLOC, size);
+                Local(to, CEE_STLOC, second);
+                AppendOp(to, CEE_DUP);
+                if (copy) Local(to, CEE_LDLOC, second);
+                Local(to, CEE_LDLOC, size);
+                AppendOp(to, CEE_CONV_U);
+                Constant(to, new Site{module.id, method, code.offset, 0, 0, true});
+                Call(to, copy ? sigCopy : sigFill, copy ? reinterpret_cast<void*>(&HookCopy) : reinterpret_cast<void*>(&HookFill));
+                Local(to, CEE_LDLOC, second);
+                Local(to, CEE_LDLOC, size);
+                totals.sites++;
             }
             return;
         case CEE_LDELEM_I1: case CEE_LDELEM_U1: LoadElement(i, Sig{ELEMENT_TYPE_U1}); return;
@@ -1177,12 +1299,12 @@ private:
     bool IsVolatile(size_t i) { return atomics && HasPrefix(i, CEE_VOLATILE); }
 
     // The address is on the stack. It's kept for the hook after the read.
-    void AcquireAfter(size_t i)
+    void AcquireAfter(size_t i, bool reference)
     {
         int address = Temporary(kAddress);
         Local(Start(i).before, CEE_STLOC, address);
         Local(body.code[i].after, CEE_LDLOC, address);
-        Call(body.code[i].after, sigAddress, reinterpret_cast<void*>(&HookAcquire));
+        Call(body.code[i].after, sigAddress, reference ? reinterpret_cast<void*>(&HookAcquireReference) : reinterpret_cast<void*>(&HookAcquire));
         totals.atomics++;
     }
 
@@ -1228,7 +1350,7 @@ private:
             Bytes& to = Start(i).before;
             AppendOp(to, CEE_DUP);
             WithToken(to, CEE_LDFLDA, token);
-            AcquireAfter(i);
+            AcquireAfter(i, IsReference(f.type));
             return;
         }
         Bytes& to = Start(i).before;
@@ -1258,7 +1380,7 @@ private:
         if (IsVolatile(i))
         {
             WithToken(Start(i).before, CEE_LDSFLDA, token);
-            AcquireAfter(i);
+            AcquireAfter(i, IsReference(f.type));
         }
         if (!memory || !statics || f.threadStatic) return;
         if (IsVolatile(i) || Ignored(f))
@@ -1294,7 +1416,7 @@ private:
         if (!isVolatile && !memory) return;
         Bytes& to = Start(i).before;
         AppendOp(to, CEE_DUP);
-        if (isVolatile) AcquireAfter(i);
+        if (isVolatile) AcquireAfter(i, IsReference(type));
         else Access(to, i, type.empty() ? Sig{ELEMENT_TYPE_VAR} : type, token, 0, false);
     }
 
@@ -1406,7 +1528,7 @@ private:
         }
         if (c.atomic == Atomic::Exchange) AppendOp(to, CEE_DUP);
         if (c.atomic == Atomic::Store || c.atomic == Atomic::Exchange) ReleaseBefore(to);
-        if (c.atomic == Atomic::Load || c.atomic == Atomic::Exchange) AcquireAfter(i);
+        if (c.atomic == Atomic::Load || c.atomic == Atomic::Exchange) AcquireAfter(i, c.known && !IsNumber(c.sig.parameters[0]));
         for (size_t n = values.size(); n > 0; n--) Local(to, CEE_LDLOC, values[n - 1]);
     }
 
@@ -1467,7 +1589,7 @@ private:
             }
         Bytes enter;
         code(enter, true);
-        body.code[0].before = enter + body.code[0].before;
+        body.entry = enter + body.entry;
         Instruction last = body.code.back(), finally = last, leave = last;
         finally.op = CEE_ENDFINALLY;
         code(finally.before, false);
@@ -1498,9 +1620,17 @@ private:
     {
         Bytes entry;
         EdgeCode(entry, edge.entry, sig);
-        body.code[0].before = entry + body.code[0].before;
+        body.entry = entry + body.entry;
         for (size_t i = 0; i + 1 < body.code.size(); i++)
             if (body.code[i].op == CEE_RET) EdgeCode(Start(i).before, edge.exit, sig);
+    }
+
+    // A CancellationToken is only a reference to its source.
+    static void Cancellation(Bytes& to, int argument)
+    {
+        AppendOp(to, CEE_LDARGA);
+        Append16(to, argument);
+        AppendOp(to, CEE_LDIND_REF);
     }
 
     void EdgeCode(Bytes& to, const char* what, const MethodSig& sig)
@@ -1539,7 +1669,7 @@ private:
             case 'b':
                 for (bool lock : {false, true})
                 {
-                    Argument(to, 2);
+                    Argument(to, sig.parameters.size() - 1);
                     AppendOp(to, CEE_LDIND_U1);
                     Argument(to, 0);
                     if (lock) call(sigIfObject, &HookLockTakenIf);
@@ -1549,6 +1679,16 @@ private:
             case 'U': Argument(to, 0); call(sigObject, &HookLockFree); break;
             case 'W': Argument(to, 0); call(sigObject, &HookLockWait); break;
             case 'w': Argument(to, 0); call(sigObject, &HookLockWaited); break;
+            case '[': Argument(to, *++what - '0'); call(sigObject, &HookRun); break;
+            case ']': Argument(to, *++what - '0'); call(sigObject, &HookRunDone); break;
+            case '{': Argument(to, *++what - '0'); call(sigAddress, &HookRunThrough); break;
+            case 'D': Argument(to, *++what - '0'); Argument(to, *++what - '0'); call(sigTwoObjects, &HookDepends); break;
+            case 'C': Argument(to, 1); Argument(to, 0); Cancellation(to, 3); call(sigThreeObjects, &HookContinues); break;
+            case 'P': Argument(to, 0); Argument(to, 1); call(sigObjectTime, &HookThreadWait); break;
+            case 'Y': Argument(to, 1); Cancellation(to, 2); call(sigIfObject, &HookTaskWait); break;
+            case 'V': Argument(to, 0); call(sigObject, &HookTaskAwaited); break;
+            case 'G': Argument(to, 0); call(sigObject, &HookGather); break;
+            case 'y': call(sigNothing, &HookTaskWaited); break;
             case 'x': call(sigNothing, &HookLocksIgnore); break;
             case 'X': call(sigNothing, &HookLocksFollow); break;
             case '(': call(sigNothing, &HookIgnoreEnter); break;
@@ -1557,11 +1697,13 @@ private:
             case 'm': Constant(to, reinterpret_cast<void*>(kFreedMemory)); call(sigAddress, &HookAcquire); break;
             case 'c':
                 Argument(to, 0), Argument(to, 1), Argument(to, 2);
+                AppendOp(to, CEE_CONV_U);
                 Constant(to, new Site{module.id, method, 0, 0, 0, true});
                 call(sigCopy, &HookCopy);
                 break;
-            case 'z': case 'Z': case 'F':
-                Argument(to, 0), Argument(to, 1);
+            case 'z': case 'Z': case 'F': case 'B':
+                Argument(to, 0), Argument(to, *what == 'B' ? 2 : 1);
+                if (*what == 'B') AppendOp(to, CEE_CONV_U);
                 if (*what == 'Z') AppendOp(to, CEE_LDC_I4_8), AppendOp(to, CEE_MUL);
                 if (*what == 'F')
                 {
@@ -1586,7 +1728,8 @@ bool Matches(const std::vector<std::string>& patterns, const std::string& name)
 ModuleInfo* InstrumentModule(ICorProfilerInfo10* profiler, ModuleID id, const Settings& settings, Totals& totals)
 {
     static std::string frameworkDirectory;
-    WCHAR wide[4096] = {};
+    WCHAR wide[4096];
+    wide[0] = 0;
     ULONG length;
     DWORD flags = 0;
     AssemblyID assembly;
@@ -1595,7 +1738,8 @@ ModuleInfo* InstrumentModule(ICorProfilerInfo10* profiler, ModuleID id, const Se
 
     ModuleInfo* module = new ModuleInfo{id};
     module->path = Narrow(wide);
-    WCHAR name[1024] = {};
+    WCHAR name[1024];
+    name[0] = 0;
     if (SUCCEEDED(profiler->GetAssemblyInfo(assembly, 1024, &length, name, nullptr, nullptr))) module->name = Narrow(name);
     if (FAILED(profiler->GetModuleMetaData(id, ofRead | ofWrite, IID_IMetaDataImport2, reinterpret_cast<IUnknown**>(&module->import))) ||
         FAILED(module->import->QueryInterface(IID_IMetaDataEmit, reinterpret_cast<void**>(&module->emit))))
