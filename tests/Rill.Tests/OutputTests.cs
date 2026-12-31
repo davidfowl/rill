@@ -62,6 +62,7 @@ static class OutputTests
         Check(server.Stats is { Active: 0, Faults: 0 }, $"left {server.Stats}");
     }
 
+    static volatile string progress = "";
     internal static void Run()
     {
         var options = Enum.GetValues<Scheduling>().Select(policy => new Options { Workers = 2, Policy = policy, MaxResponseBytes = 3000 }).ToList();
@@ -70,8 +71,17 @@ static class OutputTests
         Parallel.ForEach(options, new ParallelOptions { MaxDegreeOfParallelism = 2 }, option =>
         {
             foreach (bool fromCaller in (bool[])[true, false])
-                if (!Task.WhenAll(Order(option, fromCaller), Limit(option, fromCaller), Closes(option, fromCaller), Quiet(option, fromCaller)).Wait(30_000))
-                    throw new TimeoutException($"Connection output: {option.Policy} {fromCaller}");
+            {
+                var parts = new Dictionary<string, Task>
+                {
+                    ["order"] = Order(option, fromCaller), ["limit"] = Limit(option, fromCaller),
+                    ["closes"] = Closes(option, fromCaller), ["quiet"] = Quiet(option, fromCaller),
+                };
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                foreach (var (name, part) in parts) _ = part.ContinueWith(_ => Console.WriteLine($"Connection output: {option.Policy} {fromCaller} {name} {clock.Elapsed.TotalSeconds:F1} s"));
+                if (!Task.WhenAll(parts.Values).Wait(30_000))
+                    throw new TimeoutException($"Connection output: {option.Policy} {fromCaller}: {string.Join(", ", parts.Where(p => !p.Value.IsCompleted).Select(p => p.Key))}. {progress}");
+            }
         });
         Console.WriteLine("Connection output: order, concurrent senders, limits and closes passed");
     }
@@ -160,6 +170,7 @@ static class OutputTests
                 for (int i = 0; i < Rounds; i++)
                 {
                     start.SignalAndWait();
+                    progress = $"round {i}";
                     output.SendAsync("x"u8).AsTask().Wait();
                 }
             }, TaskCreationOptions.LongRunning)));
