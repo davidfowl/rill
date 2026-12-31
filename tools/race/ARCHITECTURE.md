@@ -1,0 +1,212 @@
+# How the race and deadlock detector works
+
+This is for someone who wants to change the detector, or to know how far to trust it. The [README](README.md) covers how to use it, what it can miss and what it costs.
+
+- [The parts](#the-parts)
+- [From start to report](#from-start-to-report)
+- [Rewriting code](#rewriting-code)
+- [What orders threads](#what-orders-threads)
+- [Finding a race](#finding-a-race)
+- [Reading stacks](#reading-stacks)
+- [Finding a deadlock](#finding-a-deadlock)
+- [Garbage collections](#garbage-collections)
+- [Reporting](#reporting)
+- [Rules for code in a hook](#rules-for-code-in-a-hook)
+- [Where to make a change](#where-to-make-a-change)
+
+## The parts
+
+There are two programs. The **runner** is a small C# program that starts yours and prints reports. The **detector** is a C++ library that the .NET runtime loads into your process as a profiler. They share only environment variables and a log file.
+
+```mermaid
+flowchart LR
+    subgraph runner["Runner (C#, native AOT in the package)"]
+        cli["Program.cs<br>options, exit code"]
+        reports["Reports.cs, Symbols.cs<br>text, source lines, suppressions"]
+    end
+    subgraph process["Your process"]
+        runtime[".NET runtime"]
+        code["Your code and the framework,<br>rewritten to call hooks"]
+        subgraph library["Detector (C++)"]
+            instrument["instrument.cpp, il.cpp<br>rewrite methods"]
+            detector["detector.cpp<br>clocks, shadow memory"]
+            locks["locks.cpp<br>lock graph"]
+            profiler["profiler.cpp<br>callbacks, reporter thread"]
+        end
+    end
+    cli -- "environment variables" --> runtime
+    runtime -- "module loaded, GC" --> profiler
+    profiler --> instrument
+    instrument -- "new IL" --> code
+    code -- "hooks" --> detector
+    code -- "hooks" --> locks
+    detector -- "race" --> profiler
+    locks -- "cycle" --> profiler
+    profiler -- "log file" --> reports
+```
+
+| File | What it knows about |
+|---|---|
+| [detector.cpp](native/detector.cpp) | Threads, clocks and memory. Nothing about .NET |
+| [locks.cpp](native/locks.cpp) | Which thread holds and wants which lock. Nothing about .NET |
+| [il.cpp](native/il.cpp) | Reading and writing method bodies and signatures |
+| [instrument.cpp](native/instrument.cpp) | What to check, and what orders threads. Most .NET knowledge is here |
+| [profiler.cpp](native/profiler.cpp) | The runtime's profiling interface, and turning addresses into method names |
+| [platform.h](native/platform.h) | What differs between operating systems |
+
+**Why C++ in a process that is already .NET?** The hooks run inside your threads, millions of times a second, at points where a garbage collection must not start. They can't allocate managed memory, take a managed lock or be rewritten themselves.
+
+## From start to report
+
+1. The runner sets `CORECLR_PROFILER_PATH` and the options (`RACE_*`), makes a temporary folder for logs, and starts the program. It also sets `DOTNET_gcConcurrent=0` and a 256 MB `DOTNET_GCgen0size`, unless you set the size. [Garbage collections](#garbage-collections) says why.
+2. The runtime loads the detector. `Profiler::Initialize` asks for module loads and garbage collections, and turns off precompiled code. Every method is then compiled from IL that the detector has seen.
+3. When a module loads, `InstrumentModule` rewrites its methods before any of them runs.
+4. The program runs and calls the hooks. A hook that finds a race copies it into a queue and returns.
+5. A reporter thread names the methods and writes a line of JSON. The runner reads the file ten times a second, finds the source lines and prints the report.
+
+Child processes inherit the environment, so each loads the detector too and writes its own log. The runner follows them all.
+
+## Rewriting code
+
+A read of a field such as `box.Value` is one instruction, `ldfld`. The detector puts this before it:
+
+```text
+dup                      // the object, once more
+ldflda  Box::Value       // the address of the field in it
+ldc.i8  <site>, conv.i   // where this is: module, method, IL offset, field, size
+ldc.i8  <HookRead>, conv.i
+calli   void (uint8&, native int)
+ldfld   Box::Value       // the original
+```
+
+The hook's address is a constant in the code and is called directly, not through P/Invoke. A P/Invoke would let the garbage collector run during the call, and cost more.
+
+**What gets which hooks:**
+
+| Code | Memory | Atomics |
+|---|---|---|
+| Yours | Yes | Yes |
+| The framework | Only collections and `StringBuilder` | Yes, except the types in `kOpaque` |
+
+Copies, clears and fills are the exception: the framework methods behind them are always checked. Framework code that isn't checked can still touch your memory, and those accesses are missed.
+
+The rewriter follows the type of each value on the IL stack (`Simulate`). It needs that to keep a value in a temporary local while it calls a hook, and to tell a field of an object from a field of a struct that is only a copy.
+
+**What is left out on purpose** (`Ignored`): `readonly` fields, thread statics, the fields that the compiler makes up for async methods and cached delegates, and a few fields that collections create on demand.
+
+**If a method can't be understood, it is left alone** and counted as failed. One access whose type isn't known is counted as skipped. `--verbose` prints both, so a gap shows.
+
+## What orders threads
+
+A race is two accesses that nothing orders, so the detector has to know everything that does. Each case becomes one of two operations on a **key**, usually the address of an object:
+
+- **Release:** what this thread did so far can be seen by whoever acquires the key later.
+- **Acquire:** this thread sees what came before the releases of the key.
+
+Three kinds of code do this:
+
+1. **Atomics**, wherever they are: `Interlocked`, `Volatile` and `volatile` fields. The key is the address they use. Most of the framework is built on these, so tasks, channels, semaphores and concurrent collections need nothing more.
+2. **Framework methods** where the order comes from the runtime or the system. They are in the `kEdges` table with a few letters for what to do on entry and exit. `Monitor.Enter`, for example, is `"L", "a0K"`: note that the thread wants the lock, then acquire argument 0 and note that it has it.
+3. **System calls** in `kSystemCalls`. All sockets and files share one key, so anything sent is before anything received later. Functions that signal a Windows handle use the handle as the key.
+
+**Too much order hides races, too little reports false ones.** The thread pool shows the balance. Its counters are atomics that all threads touch, so following them would order almost everything. Its types are therefore in `kOpaque`, and two entries in `kEdges` say what really matters: queueing an item is before running it.
+
+Static constructors are special. The runtime makes other threads wait for one, but no code shows it. The end of a static constructor releases one shared clock, and a use of a static acquires it.
+
+## Finding a race
+
+This is the method of Go and ThreadSanitizer, with **vector clocks**. Each thread counts its own releases. Its clock is an array with the latest count it has seen from each thread. A release merges the thread's clock into the key's. An acquire merges the key's clock into the thread's.
+
+```text
+Thread 1                      Thread 2                 Thread 2's clock [T1, T2]
+write x        (T1 is at 5)                            [0, 3]
+release lock   (T1 goes to 6)
+                              acquire lock             [5, 3]
+                              write x                  5 <= 5: ordered, no race
+```
+
+Without the lock, thread 2 would still have 0 for thread 1. The earlier write was at 5, so nothing ordered the two. It is a race even if a second passed between them.
+
+**Shadow memory** remembers who touched what. It is a hash table with an entry for each 8 bytes of memory in use:
+
+| An entry, 64 bytes | |
+|---|---|
+| Tag | Which 8 bytes, and how many collections there had been |
+| Lock | A spin lock |
+| 3 cells | Thread and its count, which of the 8 bytes, read or write, and the stack |
+
+For each access, `Touch`:
+
+1. Returns at once if a cell shows that this thread already made such an access since it last released something. This is the common case, and it takes no lock and reads no stack.
+2. Otherwise saves the stack and locks the entry.
+3. Compares with each cell. It is a race if the bytes overlap, one of the two is a write, and this thread's clock hasn't reached the other's count.
+4. Stores the access, over one that no longer adds anything if there is one, or else over the three in turn.
+
+The table has 2 million entries and no overflow. Two words that map to the same entry replace each other, which can only lose a race and never make one up. A thread's own stack isn't checked.
+
+**`--delay`** makes threads wait at random just before a release and at the first access after one. Those are the two moments when a hand-over that is slightly wrong shows.
+
+## Reading stacks
+
+A race is only useful with both stacks, and the earlier one has to be saved before anyone knows that it matters. So the stack is read on every access that gets past step 1 above. It has to be fast. The detector keeps up to 12 return addresses and stores each different stack once, in a table that refers to it by number.
+
+**On Linux, macOS and Windows Arm64**, compiled .NET code keeps a chain of frame pointers. Reading a stack is a few loads.
+
+**On Windows x64** there is no such chain. Windows has tables that say how to undo each method's frame, but reading them takes far longer than the rest of a hook. `FindUnwind` does it once for each return address and boils it down to three facts: where the caller's stack pointer is, whether that is counted from the stack or the frame pointer, and where the caller's frame pointer was saved. Each thread remembers up to 1,024 of these.
+
+Method names and lines are looked up only for stacks that are reported.
+
+## Finding a deadlock
+
+Two separate checks share the list of locks that each thread holds.
+
+**A possible deadlock** comes from a graph. Its nodes are locks. There is an edge from A to B when a thread asked for B while holding A, with the thread, both stacks and all the locks it held. A cycle is reported if:
+
+- each step is by a different thread, since one thread can't wait for itself, and
+- no lock was held at two of the steps, since that one would keep the threads apart.
+
+A thread that asks with `TryEnter` gives up, so it adds no edge. Each thread remembers the orders that it has already added, so a repeated one doesn't take the graph's lock.
+
+**A real deadlock** comes from looking at what threads wait for. The reporter thread does it about twice a second. It can't stop the threads, so what it sees may be a mix of different moments. That is why each thread has a number, `turn`, that changes whenever it starts or stops waiting. A cycle is reported only if every thread in it has the same `turn` at two looks in a row. None of them has moved in between, so none ever will.
+
+The runtime's lock methods call each other. Only the outermost call counts, which is recognized by its place on the stack (`Nested`).
+
+The limits are 32 locks held by a thread, five threads in a cycle of the graph, and 262,144 edges. Beyond those it misses deadlocks silently.
+
+## Garbage collections
+
+Objects move, and everything here is known by address. The two halves deal with that differently, at the callbacks around a collection, while all threads are stopped.
+
+**Races: forget everything.** The number of collections is part of an entry's tag, so adding one empties the whole table at once. The keys' clocks go too. That is safe, because an order from before the collection only matters for accesses from before it. Races across a collection are lost, which is why the runner makes collections rare. It also turns off concurrent collection, which would reuse memory while threads run.
+
+**Deadlocks: follow the locks.** The two orders of a deadlock can be minutes apart, so forgetting would miss most of them. Before a collection the detector asks the runtime for a weak handle to each lock in the graph. Afterwards it asks where each went, and drops the ones that are gone.
+
+## Reporting
+
+A hook can't ask the runtime for a method's name, so races and cycles go through a queue to the reporter thread. It turns each return address into a method and an IL offset. It then maps that offset back to the original one, since the rewritten method has more code in it.
+
+**The framework is hidden unless your code is at fault.** Copying a span touches memory inside the framework on your behalf. The report skips such methods (`ForCaller`) until it reaches one of yours. If either side never does, the race is counted and only shown with `--framework`. A deadlock is shown if at least one of its stacks starts in your code.
+
+The same pair of places is reported once in a process, and the runner removes the ones that several processes report.
+
+## Rules for code in a hook
+
+A hook runs in the middle of someone's method. The thread counts as running managed code, so a collection has to wait for it.
+
+- **Never call back into the runtime.** It could start a collection and wait for this very thread.
+- **Don't block for long.** Any thread that wants a collection waits for you. The delays of `--delay` are at most 5 ms.
+- **Take addresses as managed references.** The signatures in `DefineSignatures` do that, so nothing that a hook is given moves during the call.
+- **Mark a hook that reads the stack with `WALKED`,** and give it `FRAME`. Without that, the compiler can turn the last call into a jump and remove the frame that the walk starts from. That bug lost races on Arm64, and nothing else noticed.
+- **Hold no detector lock while taking another**, except as the code already does. The detector doesn't check itself.
+
+## Where to make a change
+
+| To | Change |
+|---|---|
+| Fix a false report about framework code that synchronizes in its own way | `kEdges` in `instrument.cpp` |
+| Teach it a system call | `kSystemCalls` |
+| Stop following atomics that order too much | `kOpaque` |
+| Support another system | `platform.h` and a file like `platform_unix.cpp`, `build.sh`, and the list in `cli/race.csproj` |
+| Support another .NET version | Compare `kEdges` and `kOpaque` with that version's framework. A name that no longer exists is ignored **without a warning**, and shows up as false or missing reports |
+
+**Add a case for each change** in [tests/Cases](tests/Cases/Program.cs), and check that it fails without the change. For a new kind of order that is a `clean-` case, which must stay silent. The `SetEvent` entry is an example of why: every existing case passed without it, because an event's reference count happened to order the same threads. `clean-registered-wait` is the case that needs it.

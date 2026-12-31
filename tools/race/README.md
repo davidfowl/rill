@@ -74,6 +74,8 @@ The program can be any command that starts .NET, such as `dotnet test`. Child pr
 
 ## How it works
 
+This is the short version. [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
+
 1. **Every method is rewritten as its module loads.** The profiler adds a call before each read and write of a field, array element, static or pointer in your code. Framework code gets one only at its `Interlocked`, `Volatile` and `volatile` operations, because that is where order comes from. The ordinary collections and `StringBuilder` also get memory checks, so two threads using one `Dictionary` is a race in your code. ReadyToRun images are turned off, since precompiled code has no checks.
 2. **Each thread keeps a vector clock.** Releasing a lock stores the thread's clock with the lock. Taking the lock merges it into the next thread's. An access is ordered before another if the second thread's clock has caught up with the first.
 3. **Shadow memory remembers the last three accesses** to each 8 bytes, with the thread, its time, the bytes and the stack. A new access that overlaps an unordered one is a race, and both stacks are at hand. Go and C++'s ThreadSanitizer work the same way.
@@ -158,7 +160,7 @@ docker run --rm -v "$PWD:/rill" almalinux:8 sh /rill/tools/race/tests/container.
 
 ## Tests
 
-`tests/run.sh` runs 56 small programs, each three times. The 15 racy ones and the 9 that deadlock or could must be reported and the 32 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. To add a case, add a method to [Cases](tests/Cases/Program.cs).
+`tests/run.sh` runs 57 small programs, each three times. The 15 racy ones and the 9 that deadlock or could must be reported and the 33 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. To add a case, add a method to [Cases](tests/Cases/Program.cs).
 
 ### What it found
 
@@ -181,4 +183,4 @@ To see what it catches, five bugs were put back into `ConnectionOutput`, Rill's 
 
 The last two bugs hold the lock as they should and do the wrong thing under it. **A race detector doesn't replace tests that check results.** Nor is one run enough for a narrow window, as the third row shows.
 
-The code is in [native](native): [detector.cpp](native/detector.cpp) has the clocks and shadow memory, [locks.cpp](native/locks.cpp) has the lock graph, [instrument.cpp](native/instrument.cpp) decides what is checked and what counts as order, [il.cpp](native/il.cpp) reads and writes IL, [profiler.cpp](native/profiler.cpp) talks to the runtime, and [platform.h](native/platform.h) is what differs between operating systems. [cli](cli) starts the program and prints the reports.
+The code is in [native](native) and [cli](cli). [ARCHITECTURE.md](ARCHITECTURE.md) explains how it fits together and where to make a change.

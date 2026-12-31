@@ -49,6 +49,7 @@ var cases = new Dictionary<string, Action>
     ["clean-poll"] = Clean.Poll,
     ["clean-value-task"] = Clean.ValueTaskSource,
     ["clean-shapes"] = Clean.Shapes,
+    ["clean-shared-framework"] = Clean.SharedFramework,
     ["deadlock-order"] = Deadlocks.Order,
     ["deadlock-lock-type"] = Deadlocks.LockType,
     ["deadlock-three"] = Deadlocks.Three,
@@ -570,6 +571,9 @@ static class Clean
         Run.Together(body, body);
         Check(box.Value == 1800 && other.Value == 1200);
     }
+
+    // Part of .NET, but only its folder says so. run.sh checks what the detector takes it for.
+    public static void SharedFramework() => System.Reflection.Assembly.Load("netstandard");
 
     // Nothing but the signal orders the two: the pool's waiting thread doesn't touch the event.
     public static void RegisteredWait()
