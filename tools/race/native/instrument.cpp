@@ -127,13 +127,14 @@ struct Edge
 // R/A: the same for a handle or address, D/E: through a pointer to an object
 // i: acquire argument 0 if the result is true, t: acquire the result
 // s: acquire every handle in the span in argument 0
-// L/T: about to wait for/try the lock in argument 0, K/k: got it, or if the
+// L/T: about to wait for/try the lock in argument 0, N: either, as argument 1
+// is a number of milliseconds or -1 for no limit, K/k: got it, or if the
 // result is true, U: let go of it, W/w: before and after Monitor.Wait
 // (/): stop and resume following synchronization, f/m: memory freed/allocated
 const Edge kEdges[] = {
     {"System.Threading.Monitor", "Enter", 1, "L", "a0K"},
     {"System.Threading.Monitor", "TryEnter", 1, "T", "ik"},
-    {"System.Threading.Monitor", "TryEnter", 2, "T", "ik"},
+    {"System.Threading.Monitor", "TryEnter", 2, "N", "ik"},
     {"System.Threading.Monitor", "Exit", 1, "Ur0", ""},
     {"System.Threading.Monitor", "Wait", 2, "Wr0", "a0w"},
     {"System.Threading.Monitor", "SynchronizedMethodEnter", 2, "L", "a0K"},
@@ -142,7 +143,7 @@ const Edge kEdges[] = {
     {"System.Threading.Lock", "Enter", 0, "L", "K"},
     {"System.Threading.Lock", "EnterAndGetCurrentThreadId", 0, "L", "K"},
     {"System.Threading.Lock", "TryEnter", 0, "T", "k"},
-    {"System.Threading.Lock", "TryEnter_Outlined", 1, "T", "k"},
+    {"System.Threading.Lock", "TryEnter_Outlined", 1, "N", "k"},
     {"System.Threading.Lock", "Exit", 0, "U", ""},
     {"System.Threading.Lock", "Exit", 1, "U", ""},
     {"System.Threading.Thread", "StartCore", 0, "r0", ""},
@@ -265,7 +266,7 @@ private:
     std::unordered_set<uint32_t> valueTypes, classTypes;
     bool typesScanned = false;
 
-    mdSignature sigAddressSite, sigAddressSiteSize, sigAddress, sigObject, sigIfObject, sigNothing, sigCopy, sigFill;
+    mdSignature sigAddressSite, sigAddressSiteSize, sigAddress, sigObject, sigObjectTime, sigIfObject, sigNothing, sigCopy, sigFill;
 
     mdSignature Signature(std::initializer_list<uint8_t> parameters)
     {
@@ -288,6 +289,7 @@ private:
         sigAddressSiteSize = Signature({ref, u1, i, ELEMENT_TYPE_U4});
         sigAddress = Signature({ref, u1});
         sigObject = Signature({ELEMENT_TYPE_OBJECT});
+        sigObjectTime = Signature({ELEMENT_TYPE_OBJECT, ELEMENT_TYPE_I4});
         sigIfObject = Signature({ELEMENT_TYPE_I4, ELEMENT_TYPE_OBJECT});
         sigNothing = Signature({});
         sigCopy = Signature({ref, u1, ref, u1, i, i});
@@ -1192,6 +1194,7 @@ private:
                 break;
             case 'L': Argument(to, 0); call(sigObject, &HookLockAsk); break;
             case 'T': Argument(to, 0); call(sigObject, &HookLockTry); break;
+            case 'N': Argument(to, 0); Argument(to, 1); call(sigObjectTime, &HookLockTryFor); break;
             case 'K': Argument(to, 0); call(sigObject, &HookLockTaken); break;
             case 'k': AppendOp(to, CEE_DUP); Argument(to, 0); call(sigIfObject, &HookLockTakenIf); break;
             case 'U': Argument(to, 0); call(sigObject, &HookLockFree); break;

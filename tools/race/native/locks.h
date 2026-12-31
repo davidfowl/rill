@@ -18,6 +18,7 @@ struct LockStep
     int thread;
     char threadName[16];
     LockStack holds, asks;
+    bool back; // it let go of that one in Monitor.Wait, and needs it again
 };
 
 struct LockCycle
@@ -37,10 +38,14 @@ void FindStuckThreads();
 std::vector<uintptr_t> LockAddresses();
 void MoveLocks(const std::vector<uintptr_t>& from, const std::vector<uintptr_t>& to);
 
+// This thread caught an exception. If it was asking for a lock, it no longer is.
+extern "C" void LockCallFailed();
+
 extern "C"
 {
     void HookLockAsk(void* lock);   // about to wait for it as long as it takes
     void HookLockTry(void* lock);   // the same, but may give up
+    void HookLockTryFor(void* lock, int32_t milliseconds); // one of the two: -1 is forever
     void HookLockTaken(void* lock); // got it
     void HookLockTakenIf(int32_t taken, void* lock);
     void HookLockFree(void* lock);

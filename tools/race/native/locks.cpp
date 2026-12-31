@@ -50,6 +50,7 @@ struct Edge
     uint64_t serial;
     int thread;
     uint32_t holds, asks;     // stacks
+    bool back;                // it is in Monitor.Wait, see LockStep
     std::vector<Node*> locks; // everything the thread held
 };
 struct Node
@@ -119,9 +120,10 @@ Node* NodeOf(uintptr_t lock)
     return node;
 }
 
-LockStep Describe(int thread, uint32_t holds, uint32_t asks)
+LockStep Describe(int thread, uint32_t holds, uint32_t asks, bool back)
 {
     LockStep step{};
+    step.back = back;
     step.thread = thread;
     step.holds.count = StackFrames(holds, step.holds.frames);
     step.asks.count = StackFrames(asks, step.asks.frames);
@@ -150,6 +152,13 @@ bool Close(std::vector<const Edge*>& path, const Node* first)
     return false;
 }
 
+bool IsAway(const LockThread* t, uintptr_t lock)
+{
+    for (int i = 0; i < t->count; i++)
+        if (t->held[i].lock == lock && t->held[i].away) return true;
+    return false;
+}
+
 void Remember(LockThread* t, uintptr_t lock, uint32_t stack)
 {
     std::lock_guard<std::mutex> hold(lockGraph);
@@ -168,7 +177,7 @@ void Remember(LockThread* t, uintptr_t lock, uint32_t stack)
         bool have = false;
         for (Edge& e : from->out) have |= e.to == to && e.serial == t->serial && e.locks == held;
         if (have) continue;
-        from->out.push_back({to, t->serial, t->id, holds, stack, held});
+        from->out.push_back({to, t->serial, t->id, holds, stack, IsAway(t, lock), held});
         edges++;
         Edge added = from->out.back(); // the vector may not grow below, but be safe
         std::vector<const Edge*> path{&added};
@@ -177,15 +186,16 @@ void Remember(LockThread* t, uintptr_t lock, uint32_t stack)
         for (const Edge* e : path) key += Mix(Mix(1, e->holds), e->asks);
         if (!reported.insert(key).second) continue;
         LockCycle cycle{false, {}};
-        for (const Edge* e : path) cycle.steps.push_back(Describe(e->thread, e->holds, e->asks));
+        for (const Edge* e : path) cycle.steps.push_back(Describe(e->thread, e->holds, e->asks, e->back));
         report(std::move(cycle));
     }
 }
 
 inline bool Nested(LockThread* t, void* frame)
 {
-    // One that ended with an exception never said so. Its frame is gone, which
-    // shows when a later call comes from as high on the stack.
+    // One that ended with an exception which nobody caught yet hasn't said so.
+    // Its frame is gone, which shows when a later call comes from as high on
+    // the stack.
     return t->pending && reinterpret_cast<uintptr_t>(frame) < t->pendingFrame;
 }
 
@@ -198,11 +208,51 @@ bool Begin(LockThread* t, void* lock, void* frame)
     return true;
 }
 
+// It won't go on without the pending lock, and keeps the others meanwhile.
+void WaitHolding(LockThread* t)
+{
+    int count = t->count.load(std::memory_order_relaxed);
+    bool any = false;
+    uint64_t order = Mix(Mix(3, t->pending), t->pendingStack);
+    for (int i = 0; i < count; i++)
+    {
+        const Held& h = t->held[i];
+        bool away = h.away.load(std::memory_order_relaxed);
+        any |= !away;
+        order = Mix(order, away ? 0 : h.lock.load(std::memory_order_relaxed));
+        order = Mix(order, h.stack.load(std::memory_order_relaxed));
+    }
+    if (!any) return; // it can't keep anyone waiting
+    uint64_t& known = t->known[order >> 56];
+    if (known != order)
+    {
+        known = order;
+        Remember(t, t->pending, t->pendingStack);
+    }
+    t->turn.fetch_add(1);
+    t->waiting.store(t->pending);
+}
+
+void AskFor(LockThread* t, void* lock, void* frame)
+{
+    if (!Begin(t, lock, frame)) return;
+    int count = t->count.load(std::memory_order_relaxed);
+    for (int i = 0; i < count; i++)
+        if (t->held[i].lock.load(std::memory_order_relaxed) == t->pending) return; // it has it already
+    WaitHolding(t);
+}
+
 void StopWaiting(LockThread* t)
 {
     if (!t->waiting.load(std::memory_order_relaxed)) return;
     t->waiting.store(0);
     t->turn.fetch_add(1);
+}
+
+void SetAway(LockThread* t, uintptr_t key, bool away)
+{
+    for (int i = 0; i < t->count; i++)
+        if (t->held[i].lock == key) t->held[i].away = away;
 }
 }
 
@@ -255,7 +305,7 @@ void FindStuckThreads()
             uint32_t holds = 0;
             for (int h = 0; h < c->count; h++)
                 if (c->held[h].lock == wanted && !holds) holds = c->held[h].stack;
-            cycle.steps.push_back(Describe(c->id, holds, c->pendingStack));
+            cycle.steps.push_back(Describe(c->id, holds, c->pendingStack, IsAway(c, c->waiting)));
         }
         report(std::move(cycle));
     }
@@ -316,31 +366,15 @@ void MoveLocks(const std::vector<uintptr_t>& from, const std::vector<uintptr_t>&
 
 extern "C"
 {
-WALKED void HookLockAsk(void* lock)
-{
-    LockThread* t = Self();
-    if (!Begin(t, lock, FRAME)) return;
-    int count = t->count.load(std::memory_order_relaxed);
-    if (count == 0) return; // it can't keep anyone waiting
-    uint64_t order = Mix(Mix(3, t->pending), t->pendingStack);
-    for (int i = 0; i < count; i++)
-    {
-        const Held& h = t->held[i];
-        if (h.lock.load(std::memory_order_relaxed) == t->pending) return; // it has it already
-        order = Mix(order, h.away ? 0 : h.lock.load(std::memory_order_relaxed));
-        order = Mix(order, h.stack.load(std::memory_order_relaxed));
-    }
-    uint64_t& known = t->known[order >> 56];
-    if (known != order)
-    {
-        known = order;
-        Remember(t, t->pending, t->pendingStack);
-    }
-    t->turn.fetch_add(1);
-    t->waiting.store(t->pending);
-}
+WALKED void HookLockAsk(void* lock) { AskFor(Self(), lock, FRAME); }
 
 WALKED void HookLockTry(void* lock) { Begin(Self(), lock, FRAME); }
+
+WALKED void HookLockTryFor(void* lock, int32_t milliseconds)
+{
+    if (milliseconds == -1) AskFor(Self(), lock, FRAME);
+    else Begin(Self(), lock, FRAME);
+}
 
 void HookLockTaken(void* lock)
 {
@@ -381,16 +415,14 @@ void HookLockFree(void* lock)
     t->count.store(count - 1, std::memory_order_release);
 }
 
-static void SetAway(LockThread* t, uintptr_t key, bool away)
-{
-    for (int i = 0; i < t->count; i++)
-        if (t->held[i].lock == key) t->held[i].away = away;
-}
-
 WALKED void HookLockWait(void* lock)
 {
     LockThread* t = Self();
-    if (Begin(t, lock, FRAME)) SetAway(t, t->pending, true);
+    if (!Begin(t, lock, FRAME)) return;
+    SetAway(t, t->pending, true);
+    // It is woken by a thread that has the lock, or by the time, and then
+    // needs it back. So whoever has it now is already in the way.
+    WaitHolding(t);
 }
 
 void HookLockWaited(void* lock)
@@ -399,7 +431,18 @@ void HookLockWaited(void* lock)
     uintptr_t key = reinterpret_cast<uintptr_t>(lock);
     if (!key || t->pending != key) return;
     t->pending = 0;
+    StopWaiting(t);
     SetAway(t, key, false);
+}
+
+void LockCallFailed()
+{
+    LockThread* t = self;
+    if (!t || !t->pending) return;
+    uintptr_t key = t->pending;
+    t->pending = 0;
+    StopWaiting(t);
+    SetAway(t, key, false); // Wait takes the lock again before it throws
 }
 }
 }

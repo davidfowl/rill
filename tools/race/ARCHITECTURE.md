@@ -165,9 +165,15 @@ Two separate checks share the list of locks that each thread holds.
 - each step is by a different thread, since one thread can't wait for itself, and
 - no lock was held at two of the steps, since that one would keep the threads apart.
 
-A thread that asks with `TryEnter` gives up, so it adds no edge. Each thread remembers the orders that it has already added, so a repeated one doesn't take the graph's lock.
+A thread that asks with a time limit gives up, so it adds no edge. `TryEnter` with a limit of -1 is not one of those. `Monitor.Wait` on A adds an edge from every other lock that the thread holds to A, because it has to take A again. Each thread remembers the orders that it has already added, so a repeated one doesn't take the graph's lock.
 
 **A real deadlock** comes from looking at what threads wait for. The reporter thread does it about twice a second. It can't stop the threads, so what it sees may be a mix of different moments. That is why each thread has a number, `turn`, that changes whenever it starts or stops waiting. A cycle is reported only if every thread in it has the same `turn` at two looks in a row. None of them has moved in between, so none ever will.
+
+This matters. With a pause added in the middle of each look, `clean-order-contention` was reported as stuck in 7 of 8 runs when one look was enough, and in none of 8 with two.
+
+A thread in `Monitor.Wait` counts as waiting for the lock from the start, before anyone wakes it. That is right for a cycle: only a thread that has the lock can wake it, and that one is stuck.
+
+A lock call can also end with an exception, for example after `Thread.Interrupt`. The hook at its end doesn't run then, so the profiler's callback for a caught exception (`LockCallFailed`) says that the thread stopped asking.
 
 The runtime's lock methods call each other. Only the outermost call counts, which is recognized by its place on the stack (`Nested`).
 
@@ -208,5 +214,7 @@ A hook runs in the middle of someone's method. The thread counts as running mana
 | Stop following atomics that order too much | `kOpaque` |
 | Support another system | `platform.h` and a file like `platform_unix.cpp`, `build.sh`, and the list in `cli/race.csproj` |
 | Support another .NET version | Compare `kEdges` and `kOpaque` with that version's framework. A name that no longer exists is ignored **without a warning**, and shows up as false or missing reports |
+
+**For a change to deadlocks, run `tests/fuzz.sh` with a few hundred programs.** It compares the detector with a separate and simpler answer, and finds what nobody thought of.
 
 **Add a case for each change** in [tests/Cases](tests/Cases/Program.cs), and check that it fails without the change. For a new kind of order that is a `clean-` case, which must stay silent. The `SetEvent` entry is an example of why: every existing case passed without it, because an event's reference count happened to order the same threads. `clean-registered-wait` is the case that needs it.

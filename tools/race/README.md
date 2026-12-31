@@ -49,7 +49,9 @@ Thread 28065 (dotnet) took lock B:
 
 If threads really are waiting for each other, it says `DEADLOCK` within about a second. The program stays stuck, as it would without the tool. `--stop-on-deadlock` ends it, which is useful in CI.
 
-It follows `lock`, `Monitor`, `Lock` and synchronized methods, and cycles of up to five threads. It says nothing when a lock that both threads hold keeps them apart, when one side only tries with `TryEnter`, or when a single thread uses both orders.
+It follows `lock`, `Monitor`, `Lock` and synchronized methods, and cycles of up to five threads. It says nothing when a lock that both threads hold keeps them apart, when one side gives up after a while, as `TryEnter` can, or when a single thread uses both orders.
+
+`Monitor.Wait` is easy to overlook. It lets go of its own lock only, keeps the others, and needs its own back before it returns. The report says so when that is one of the two steps.
 
 **It doesn't see waits for anything but these locks.** Blocking on a task with `.Result` or `.Wait()`, joining a thread that needs your lock, a semaphore, an event and `ReaderWriterLockSlim` can all deadlock without a report.
 
@@ -160,7 +162,11 @@ docker run --rm -v "$PWD:/rill" almalinux:8 sh /rill/tools/race/tests/container.
 
 ## Tests
 
-`tests/run.sh` runs 57 small programs, each three times. The 15 racy ones and the 9 that deadlock or could must be reported and the 33 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. To add a case, add a method to [Cases](tests/Cases/Program.cs).
+`tests/run.sh` runs 64 small programs, each three times. The 15 racy ones and the 15 that deadlock or could must be reported and the 34 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. To add a case, add a method to [Cases](tests/Cases/Program.cs).
+
+`tests/fuzz.sh` tests the deadlock half with [random programs](tests/Fuzz/Program.cs). They take and leave locks in every way there is, with collections and exceptions in between, and write down what each thread did. A slow and simple search then says whether that could deadlock, and the detector must say the same. CI runs 80 of them on each platform. The same number always makes the same program, though threads that run at the same time can still take turns differently.
+
+When this was new, it disagreed with the detector about half of the programs that could deadlock. The detector took a `TryEnter` without a limit for one that gives up, and didn't know that `Monitor.Wait` takes its lock again. The cases written for those also showed that a thread whose `Enter` was ended by `Thread.Interrupt` still counted as waiting, which could report a deadlock that wasn't there. All three are fixed.
 
 ### What it found
 
