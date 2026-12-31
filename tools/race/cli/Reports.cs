@@ -7,7 +7,7 @@ namespace RaceDetector;
 
 record Race(string Address, int Pid, Access Current, Access Previous);
 record LockCycle(bool Stuck, int Pid, LockStep[] Steps);
-record LockStep(int Thread, string ThreadName, Frame[] Holds, Frame[] Asks);
+record LockStep(int Thread, string ThreadName, Frame[] Holds, Frame[] Asks, bool Back);
 record Access(bool Write, int Thread, string ThreadName, string Member, Frame[] Frames);
 record Frame(string Module, int Token, int Offset, string Name, bool Framework);
 
@@ -103,7 +103,9 @@ sealed partial class Reports
             string name = step.ThreadName.Length > 0 ? $" ({step.ThreadName})" : "";
             text.Append($"Thread {step.Thread}{name} took lock {(char)('A' + i)}:\n");
             string holds = Append(text, step.Holds);
-            text.Append($"{(cycle.Stuck ? "and is waiting for" : "and then")} lock {(char)('A' + (i + 1) % cycle.Steps.Length)}:\n");
+            string next = $"lock {(char)('A' + (i + 1) % cycle.Steps.Length)}";
+            text.Append(step.Back ? $"and calls Monitor.Wait on {next}, which it needs back to go on:\n"
+                : cycle.Stuck ? $"and is waiting for {next}:\n" : $"and then {next}:\n");
             places.Add(holds + " " + Append(text, step.Asks));
             if (i + 1 < cycle.Steps.Length) text.Append('\n');
         }

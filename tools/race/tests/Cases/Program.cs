@@ -57,10 +57,17 @@ var cases = new Dictionary<string, Action>
     ["deadlock-after-gc"] = Deadlocks.AfterCollections,
     ["deadlock-inside-gc"] = Deadlocks.HeldInCollections,
     ["deadlock-exception"] = Deadlocks.AfterException,
+    ["deadlock-try-forever"] = Deadlocks.TryForever,
+    ["deadlock-wait"] = Deadlocks.Wait,
+    ["deadlock-interrupted"] = Deadlocks.Interrupted,
+    ["deadlock-interrupted-wait"] = Deadlocks.InterruptedWait,
+    ["stuck-try-forever"] = Deadlocks.StuckTryForever,
+    ["stuck-wait"] = Deadlocks.StuckWait,
     ["stuck-two"] = Deadlocks.StuckTwo,
     ["stuck-three"] = Deadlocks.StuckThree,
     ["clean-order-same"] = CleanOrder.Same,
     ["clean-order-gate"] = CleanOrder.Gate,
+    ["clean-order-contention"] = CleanOrder.Contention,
     ["clean-order-one-thread"] = CleanOrder.OneThread,
     ["clean-order-try"] = CleanOrder.Try,
     ["clean-order-again"] = CleanOrder.Again,
@@ -178,6 +185,83 @@ static class Deadlocks
         }, () => { lock (b) lock (a) { } });
     }
 
+    // TryEnter without a limit never gives up, so it is no different from Enter.
+    public static void TryForever()
+    {
+        object a = new();
+        Lock b = new();
+        InTurn(
+            () => { lock (a) if (b.TryEnter(Timeout.InfiniteTimeSpan)) b.Exit(); },
+            () => { lock (b) if (Monitor.TryEnter(a, Timeout.Infinite)) Monitor.Exit(a); });
+    }
+
+    // Both take a and then b. But Wait lets go of a, and wants it back while holding b.
+    public static void Wait()
+    {
+        object a = new(), b = new();
+        InTurn(() => { lock (a) lock (b) Monitor.Wait(a, 1); }, () => { lock (a) lock (b) { } });
+    }
+
+    // They can deadlock, and nearly do. But the first gives up, and only then holds b for long.
+    public static void Interrupted()
+    {
+        object a = new(), b = new();
+        using var taken = new ManualResetEventSlim();
+        var first = new Thread(() =>
+        {
+            taken.Wait();
+            lock (b)
+            {
+                try { lock (a) { } } catch (ThreadInterruptedException) { }
+                Thread.Sleep(2500);
+            }
+        });
+        first.Start();
+        lock (a)
+        {
+            taken.Set();
+            Thread.Sleep(300); // it waits for a by now
+            first.Interrupt();
+            lock (b) { }
+        }
+        first.Join();
+    }
+
+    // Wait has the lock again when it throws.
+    public static void InterruptedWait()
+    {
+        object a = new(), b = new();
+        InTurn(() =>
+        {
+            lock (a)
+            {
+                Thread.CurrentThread.Interrupt();
+                try { Monitor.Wait(a); } catch (ThreadInterruptedException) { }
+                lock (b) { }
+            }
+        }, () => { lock (b) lock (a) { } });
+    }
+
+    public static void StuckTryForever()
+    {
+        object a = new();
+        Lock b = new();
+        using var both = new Barrier(2);
+        Run.Together(
+            () => { lock (a) { both.SignalAndWait(); b.TryEnter(-1); } },
+            () => { lock (b) { both.SignalAndWait(); Monitor.TryEnter(a, -1); } });
+    }
+
+    // The second has a, which the first needs to return from Wait, and wants b, which it kept.
+    public static void StuckWait()
+    {
+        object a = new(), b = new();
+        using var ready = new ManualResetEventSlim();
+        Run.Together(
+            () => { lock (a) lock (b) { ready.Set(); Monitor.Wait(a); } },
+            () => { ready.Wait(); lock (a) { Monitor.Pulse(a); lock (b) { } } });
+    }
+
     public static void StuckTwo()
     {
         object a = new(), b = new();
@@ -204,6 +288,20 @@ static class CleanOrder
         object a = new(), b = new();
         void Both() => Run.Times(1000, () => { lock (a) lock (b) { } });
         Run.Together(Both, Both, Both);
+    }
+
+    // Everyone waits all the time, for changing threads. A look at one after the other
+    // could take that for a circle.
+    public static void Contention()
+    {
+        object gate = new(), a = new(), b = new(), c = new();
+        void Two(object first, object second) => Run.Times(20_000, () =>
+        {
+            lock (gate) lock (first) lock (second) { }
+            lock (first) { }
+            lock (second) { }
+        });
+        Run.Together(() => Two(a, b), () => Two(b, c), () => Two(c, a), () => Two(b, a), () => Two(c, b), () => Two(a, c));
     }
 
     // The two orders can't happen at the same time.

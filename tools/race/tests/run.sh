@@ -26,7 +26,8 @@ check()
     local code=$? want=0
     case $name in
     racy-*) want=66 && grep -q '^WARNING: DATA RACE' "$file" || code="$code, no race" ;;
-    deadlock-*) want=66 && grep -q '^WARNING: POSSIBLE DEADLOCK' "$file" || code="$code, no deadlock" ;;
+    deadlock-*) want=66 && grep -q '^WARNING: POSSIBLE DEADLOCK' "$file" || code="$code, no deadlock"
+        grep -q '^DEADLOCK' "$file" && code="$code, but it isn't stuck" ;;
     stuck-*) want=66 && grep -q '^DEADLOCK' "$file" || code="$code, not stuck" ;;
     esac
     case $name in stuck-*) ;; *) grep -q '^done' "$file.output" || code="$code, not done" ;; esac
@@ -53,6 +54,9 @@ done
 # Files of .NET are told from the program's by their folder.
 $race --verbose obj/cases/Cases.dll clean-shared-framework 2>&1 | grep -q 'netstandard (framework)' ||
     { echo "FAILED: netstandard isn't seen as part of .NET"; exit 1; }
+
+# Wait asks for a lock too, though it doesn't look like it.
+grep -q 'calls Monitor.Wait on lock' "$out/deadlock-wait.1" || { echo "FAILED: Wait isn't named"; cat "$out/deadlock-wait.1"; exit 1; }
 
 # Hiding a race that is known, and a program that fails by itself.
 echo '*Racy.Field*   # known' >"$out/suppressions"

@@ -80,7 +80,9 @@ public:
         if (FAILED(unknown->QueryInterface(IID_ICorProfilerInfo10, reinterpret_cast<void**>(&profiler)))) return E_FAIL;
         // Every method is compiled from the IL we rewrite, never loaded as
         // machine code that was compiled ahead of time.
-        HRESULT hr = profiler->SetEventMask2(COR_PRF_MONITOR_MODULE_LOADS | COR_PRF_DISABLE_ALL_NGEN_IMAGES, COR_PRF_HIGH_BASIC_GC);
+        DWORD events = COR_PRF_MONITOR_MODULE_LOADS | COR_PRF_DISABLE_ALL_NGEN_IMAGES;
+        if (!Setting("RACE_NO_DEADLOCKS")) events |= COR_PRF_MONITOR_EXCEPTIONS;
+        HRESULT hr = profiler->SetEventMask2(events, COR_PRF_HIGH_BASIC_GC);
         if (FAILED(hr)) return hr;
 
         instance = this;
@@ -124,6 +126,13 @@ public:
         if (verbose && module)
             fprintf(log, "#%s%s: %zu methods, %zu accesses, %zu atomics, %zu skipped, %zu failed\n", module->name.c_str(),
                     module->framework ? " (framework)" : "", added.methods, added.sites, added.atomics, added.skipped, added.failed);
+        return S_OK;
+    }
+
+    // Control is about to pass to a catch block.
+    HRESULT STDMETHODCALLTYPE ExceptionCatcherEnter(FunctionID, ObjectID) override
+    {
+        LockCallFailed();
         return S_OK;
     }
 
@@ -375,7 +384,7 @@ private:
                 users |= !frames.empty() && !frames[0].module->framework;
                 line += std::string(holds ? ",\"holds\":" : ",\"asks\":") + Describe(frames);
             }
-            line += "}";
+            line += std::string(",\"back\":") + (step.back ? "true" : "false") + "}";
         }
         line += "]}\n";
         if (!users && !internal) hidden++;
