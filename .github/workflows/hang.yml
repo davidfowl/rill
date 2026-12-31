@@ -7,7 +7,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        to: [rill, node]
     runs-on: windows-latest
     timeout-minutes: 25
     env: { RILL_API: timed }
@@ -20,5 +21,4 @@ jobs:
         with: { node-version: 24 }
       - run: dotnet build Rill.slnx -c Release
       - run: dotnet run --project tests/Rill.Tests -c Release --no-build
-      - run: node .github/hang/cold.mjs
-      - run: node .github/hang/cold.mjs
+      - run: node .github/hang/alone.mjs ${{ matrix.to }}
