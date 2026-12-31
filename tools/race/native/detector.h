@@ -85,6 +85,8 @@ extern "C"
     void HookWaited(int32_t result, void* handle);
     void HookWaitedMany(int32_t result, void** span, int32_t all);
     void HookThreadEnds();
+    void HookMonitorTaken(int32_t taken, void* lock);
+    void HookMonitorFree(void* lock);
     // ReaderWriterLockSlim, where readers aren't ordered with each other.
     void HookWriterTaken(int32_t taken, void* lock);
     void HookUpgraderTaken(int32_t taken, void* lock);

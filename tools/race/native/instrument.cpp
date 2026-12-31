@@ -138,12 +138,14 @@ struct Edge
     const char* exit;
     int from = 0, to = 99;  // major versions of .NET
     bool optional = false;  // not on every system
+    bool callers = false;   // put it where the method is called, though it has IL
 };
 // r/a: release/acquire an object argument, digit = argument index
 // R/A: the same for a handle or address, E: acquire through a pointer to an object
 // i: acquire argument 0 if the result is true, t: acquire the result
 // o: a wait for the handle in an argument is over, s: for the span of them in 0
-// e: this thread ends
+// e: this thread ends, h: this thread took the monitor in 0 if the bool that the
+// last argument points to is true, H: is about to let go of it
 // j/J: got the write lock/upgradeable read lock of a ReaderWriterLockSlim if the
 // result is true, q/Q: about to let go of a read lock/upgradeable read lock
 // L/T: about to wait for/try the lock in argument 0, N: either, as argument 1
@@ -154,15 +156,21 @@ struct Edge
 // f/m: memory freed/allocated
 const Edge kEdges[] = {
     {"System.Threading.Monitor", "Enter", 1, "L", "a0K"},
-    {"System.Threading.Monitor", "TryEnter", 1, "T", "ik"},
-    {"System.Threading.Monitor", "TryEnter", 2, "N", "ik"},
-    // .NET 10 doesn't build these on the ones above, and before that the ones
-    // that they call are native.
+    {"System.Threading.Monitor", "TryEnter", 1, "T", "ik", 10},
+    {"System.Threading.Monitor", "TryEnter", 2, "N", "ik", 10},
+    // .NET 10 doesn't build these on the ones above.
     {"System.Threading.Monitor", "Enter", 2, "L", "a0K", 10, 10},
     {"System.Threading.Monitor", "TryEnter_Timeout_WithLockTaken", 3, "N", "b", 10, 10},
-    {"System.Threading.Monitor", "ReliableEnter", 2, "L", "a0K", 0, 9},
-    {"System.Threading.Monitor", "ReliableEnterTimeout", 3, "N", "b", 0, 9},
-    {"System.Threading.Monitor", "Exit", 1, "Ur0", ""},
+    // Before that, Exit is native, so it's followed where it's called. Code made
+    // at run time can't be changed, and there the detector wouldn't see that it
+    // lets go. So it isn't told of the lock there either, and h makes up for that.
+    {"System.Threading.Monitor", "Enter", 2, "L", "a0K", 0, 9, false, true},
+    {"System.Threading.Monitor", "TryEnter", 1, "T", "ik", 0, 9, false, true},
+    {"System.Threading.Monitor", "TryEnter", 2, "N", "ik", 0, 9, false, true},
+    {"System.Threading.Monitor", "TryEnter", 3, "N", "b", 0, 9, false, true},
+    {"System.Threading.Monitor", "ReliableEnter", 2, "", "h", 0, 9},
+    {"System.Threading.Monitor", "ReliableEnterTimeout", 3, "", "h", 0, 9},
+    {"System.Threading.Monitor", "Exit", 1, "UH", ""},
     {"System.Threading.Monitor", "Wait", 2, "Wr0", "a0w"},
     {"System.Threading.Monitor", "SynchronizedMethodEnter", 2, "L", "a0K", 11},
     {"System.Threading.Monitor", "SynchronizedMethodExit", 2, "Ur0", "", 11},
@@ -359,6 +367,7 @@ private:
         USHORT major = 0;
         COR_PRF_RUNTIME_TYPE kind;
         if (SUCCEEDED(profiler->GetRuntimeInformation(nullptr, &kind, &major, nullptr, nullptr, nullptr, 0, nullptr, nullptr))) version = major;
+        if (version < 8 || version > 11) totals.untested = version;
         for (const Edge& e : kEdges)
         {
             if (!Applies(e)) continue;
@@ -394,7 +403,7 @@ private:
                 if (FAILED(import->GetMethodProps(found, nullptr, nullptr, 0, nullptr, &attributes, &blob, &size, &rva, &implementation)) ||
                     !ReadMethodSig(blob, size, sig, nullptr, nullptr) || !IsEdge(e, sig)) continue;
                 any = true;
-                if (!rva) nativeEdges.insert(&e);
+                if (!rva || e.callers) nativeEdges.insert(&e);
             }
             import->CloseEnum(methods);
             if (!any && !e.optional) totals.unknown.push_back(std::string(e.type) + "." + e.method);
@@ -451,7 +460,7 @@ private:
         const Edge* edge = nullptr;
         if (module.framework)
             for (const Edge& e : kEdges)
-                if (name == e.method && typeName == e.type && Applies(e) && IsEdge(e, sig)) edge = &e;
+                if (name == e.method && typeName == e.type && Applies(e) && !e.callers && IsEdge(e, sig)) edge = &e;
         completion = version < 11 && (typeName == "System.Threading.Tasks.Sources.ManualResetValueTaskSourceCore`1" ||
                                       StartsWith(typeName.c_str(), "System.Threading.Channels.AsyncOperation"));
         bool synchronized = version < 10 && IsMiSynchronized(implementation);
@@ -472,6 +481,8 @@ private:
         hasThis = sig.HasThis();
         if (sig.HasThis()) argumentTypes.push_back(kObject);
         for (Sig& p : sig.parameters) argumentTypes.push_back(p);
+        // It allows any number of readers next to one writer.
+        if (typeName == "System.Collections.Hashtable" && (name == "get_Item" || name == "Contains" || name == "ContainsKey" || name == "KeyEquals")) memory = false;
 
         Simulate();
         if (edge) AddEdge(*edge, sig);
@@ -1513,6 +1524,8 @@ private:
                 call(sigWaitedMany, &HookWaitedMany);
                 break;
             case 'o': AppendOp(to, CEE_DUP); Argument(to, *++what - '0'); call(sigIfAddress, &HookWaited); break;
+            case 'h': Argument(to, sig.parameters.size() - 1); AppendOp(to, CEE_LDIND_U1); Argument(to, 0); call(sigIfObject, &HookMonitorTaken); break;
+            case 'H': Argument(to, 0); call(sigObject, &HookMonitorFree); break;
             case 'e': call(sigNothing, &HookThreadEnds); break;
             case 'j': AppendOp(to, CEE_DUP); Argument(to, 0); call(sigIfObject, &HookWriterTaken); break;
             case 'J': AppendOp(to, CEE_DUP); Argument(to, 0); call(sigIfObject, &HookUpgraderTaken); break;

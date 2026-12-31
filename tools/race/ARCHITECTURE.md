@@ -107,6 +107,7 @@ Three kinds of code do this:
 
 1. **Atomics**, wherever they are: `Interlocked`, `Volatile` and `volatile` fields. The key is the address they use. Most of the framework is built on these, so tasks, channels, semaphores and concurrent collections need nothing more.
 2. **Framework methods** where the order comes from the runtime or the system. They are in the `kEdges` table with a few letters for what to do on entry and exit. `Monitor.Enter`, for example, is `"L", "a0K"`: note that the thread wants the lock, then acquire argument 0 and note that it has it.
+   Older versions of .NET keep some of these in native code, such as `Monitor.Exit` before .NET 10. There is nothing to rewrite in the method then, so the same letters go **around each call** to it (`AroundCall`), in the framework too. Code made at run time can't be rewritten at all, and its `Exit` goes unseen. So `Monitor` also notes who took each lock, and the next thread to take it is ordered after that one.
 3. **System calls** in `kSystemCalls`. All sockets and files share one key, so anything sent is before anything received later. Functions that signal a Windows handle use the handle as the key.
 
 **Too much order hides races, too little reports false ones.** The thread pool shows the balance. Its counters are atomics that all threads touch, so following them would order almost everything. Its types are therefore in `kOpaque`, and two entries in `kEdges` say what really matters: queueing an item is before running it.
@@ -219,7 +220,7 @@ A hook runs in the middle of someone's method. The thread counts as running mana
 | Teach it a system call | `kSystemCalls` |
 | Stop following atomics that order too much | `kOpaque` |
 | Support another system | `platform.h` and a file like `platform_unix.cpp`, `build.sh`, and the list in `cli/race.csproj` |
-| Support another .NET version | Compare `kEdges` and `kOpaque` with that version's framework. A name that no longer exists is ignored **without a warning**, and shows up as false or missing reports |
+| Support another .NET version | `tests/versions.sh`, then `kEdges`: an entry can be for some versions only. `LookAtRuntime` reports names that no longer exist. A method that is still there but no longer called shows up as false or missing reports |
 
 **For a change to deadlocks, run `tests/fuzz.sh` with a few hundred programs.** It compares the detector with a separate and simpler answer, and finds what nobody thought of.
 

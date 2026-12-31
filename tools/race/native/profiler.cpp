@@ -131,6 +131,7 @@ public:
             for (const std::string& n : added.unknown) names += (names.empty() ? "" : ", ") + n;
             Missed("this version of .NET isn't known, and reports may be wrong. It has no " + names);
         }
+        if (added.untested) Missed(".NET " + std::to_string(added.untested) + " isn't tested, and reports may be wrong");
         if (module && !module->framework && added.failed) Missed(std::to_string(added.failed) + " methods of " + module->name + " couldn't be read, and aren't checked");
         if (verbose && module)
             fprintf(log, "#%s%s: %zu methods, %zu accesses, %zu atomics, %zu skipped, %zu failed\n", module->name.c_str(),

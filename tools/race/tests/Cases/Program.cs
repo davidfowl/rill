@@ -63,6 +63,9 @@ var cases = new Dictionary<string, Action>
     ["racy-reader-lock"] = Racy.WriteUnderReaderLock,
     ["racy-wait-any"] = Racy.WaitAnyOther,
     ["clean-many-joins"] = Clean.ManyJoins,
+    ["clean-generated-lock"] = Clean.GeneratedLock,
+    ["clean-hashtable"] = Clean.OneWriterHashtable,
+    ["racy-hashtable"] = Racy.TwoWriterHashtable,
     ["clean-abandoned"] = Clean.Abandoned,
     ["clean-channel-pending"] = Clean.ChannelPending,
     ["clean-upgradeable"] = Clean.Upgradeable,
@@ -592,6 +595,12 @@ static class Racy
     public static void PlainWriteAndInterlocked() =>
         Run.Together(() => Interlocked.Increment(ref s_mixed), () => s_mixed++);
 
+    public static void TwoWriterHashtable()
+    {
+        var table = new System.Collections.Hashtable(1000);
+        Run.Together(() => table[1] = "x", () => table[2] = "x");
+    }
+
     // Any number of threads can have it at once.
     public static void WriteUnderReaderLock()
     {
@@ -764,6 +773,46 @@ static class Clean
         if (epoll_ctl(poll, 1, ready, change) != 0) throw new Exception("epoll_ctl");
         waiter.Join();
         if (box.Value != 2) throw new Exception("lost");
+    }
+
+    // What dependency injection does: code made at run time takes the lock, where no
+    // rewriting reaches. Each object has a lock of its own, more than one thread can hold.
+    public static void GeneratedLock()
+    {
+        var method = new System.Reflection.Emit.DynamicMethod("Locked", null, [typeof(object), typeof(Action)], typeof(Clean).Module, true);
+        var il = method.GetILGenerator();
+        var taken = il.DeclareLocal(typeof(bool));
+        il.BeginExceptionBlock();
+        il.Emit(System.Reflection.Emit.OpCodes.Ldarg_0);
+        il.Emit(System.Reflection.Emit.OpCodes.Ldloca, taken);
+        il.Emit(System.Reflection.Emit.OpCodes.Call, typeof(Monitor).GetMethod("Enter", [typeof(object), typeof(bool).MakeByRefType()])!);
+        il.Emit(System.Reflection.Emit.OpCodes.Ldarg_1);
+        il.Emit(System.Reflection.Emit.OpCodes.Callvirt, typeof(Action).GetMethod("Invoke")!);
+        il.BeginFinallyBlock();
+        il.Emit(System.Reflection.Emit.OpCodes.Ldarg_0);
+        il.Emit(System.Reflection.Emit.OpCodes.Call, typeof(Monitor).GetMethod("Exit")!);
+        il.EndExceptionBlock();
+        il.Emit(System.Reflection.Emit.OpCodes.Ret);
+        var locked = method.CreateDelegate<Action<object, Action>>();
+        var gates = Enumerable.Range(0, 40).Select(_ => new object()).ToArray();
+        var box = new Box();
+        Action body = () => Run.Times(50, () =>
+        {
+            foreach (object gate in gates) locked(gate, () => { });
+            locked(gates[0], () => box.Value++);
+            lock (gates[0]) box.Value++;
+        });
+        Run.Together(body, body, body);
+        Check(box.Value == 300);
+    }
+
+    // It allows readers without a lock next to one writer.
+    public static void OneWriterHashtable()
+    {
+        var table = new System.Collections.Hashtable();
+        Action body = () => { for (int i = 0; i < 300; i++) if (table[i] is null) lock (table) table[i] = "x"; };
+        Run.Together(body, body, body);
+        Check(table.Count == 300);
     }
 
     // Join can be over a moment before the thread is.
