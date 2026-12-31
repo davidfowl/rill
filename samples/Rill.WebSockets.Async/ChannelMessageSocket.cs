@@ -17,9 +17,9 @@ internal readonly struct ChannelProtocol : IProtocol<ChannelState>
 }
 
 // callback -> WebSocket -> channel -> async. OnRead puts each message on a channel, which the
-// app reads on the thread pool. Replies come back on a second channel, and a wake tells the
-// worker to send whatever is on it.
-internal sealed class ChannelMessageSocket(Func<IMessageSocket, Task> handler) : IMessageSocket
+// app reads on the thread pool. Replies go out through Rill's ConnectionOutput, which any
+// thread can use.
+internal sealed class ChannelMessageSocket(Func<IMessageSocket, Task> handler, bool sendFromCaller = true) : IMessageSocket
 {
     // Each item owns a pooled array, and passes it on with the item.
     readonly record struct Item(Opcode Type, byte[] Array, int Length)
@@ -28,23 +28,21 @@ internal sealed class ChannelMessageSocket(Func<IMessageSocket, Task> handler) :
         internal int Cost => 64 + Array.Length;
     }
     static readonly UnboundedChannelOptions anyPending = new() { SingleReader = true, SingleWriter = true };
-    static readonly BoundedChannelOptions fewPending = new(8) { SingleReader = true, SingleWriter = true };
 
     readonly Channel<Item> incoming = Channel.CreateUnbounded<Item>(anyPending); // Limited by queued.
-    readonly Channel<FrameBuffer> outgoing = Channel.CreateBounded<FrameBuffer>(fewPending);
-    int queued, stalled, flushing;
-    volatile bool aborted;
+    int queued, stalled;
     ConnectionWaker waker;
+    ConnectionOutput output = null!; // Set in OnOpen.
     byte[]? closeReply; // Written before incoming completes.
-    Exception? fault; // Written before outgoing completes.
+    volatile Exception? fault;
 
     // The app's side.
     Item reading;
-    FrameBuffer output;
+    ValueTask<bool> sent = new(true);
     // The worker's side.
-    FrameBuffer sending, control, fragments;
+    FrameBuffer fragments;
     Opcode type;
-    bool open, fragmented, ended, writing;
+    bool open, fragmented, ended;
 
     public byte[]? PeerClose { get; private set; }
     public bool CloseWritten { get; set; }
@@ -58,18 +56,27 @@ internal sealed class ChannelMessageSocket(Func<IMessageSocket, Task> handler) :
             await handler(this);
             if (!CloseWritten)
             {
-                if (closeReply != null) closeReply.CopyTo(output.Append(closeReply.Length));
-                else output.AppendClose(1000);
+                if (closeReply != null) _ = output.SendAsync(closeReply);
+                else SendClose(1000);
             }
-            await FlushAsync();
+            output.Complete();
         }
         catch (WebSocketClosedException) { }
-        catch (Exception ex) { fault = ex; }
-        output.Release();
+        catch (Exception ex)
+        {
+            fault = ex;
+            waker.Wake();
+        }
         Return(ref reading);
         while (incoming.Reader.TryRead(out var unread)) Return(ref unread);
-        outgoing.Writer.TryComplete();
-        waker.Wake();
+    }
+
+    void SendClose(int status)
+    {
+        var close = new FrameBuffer();
+        close.AppendClose(status);
+        _ = output.SendAsync(close.Data);
+        close.Release();
     }
 
     static void Return(ref Item item)
@@ -97,44 +104,34 @@ internal sealed class ChannelMessageSocket(Func<IMessageSocket, Task> handler) :
         return new(item.Type, item.Array.AsMemory(0, item.Length));
     }
 
-    public void Write(Opcode kind, ReadOnlySpan<byte> data, bool final = true) => output.AppendFrame(kind, data, final: final);
+    public void Write(Opcode kind, ReadOnlySpan<byte> data, bool final = true)
+    {
+        Span<byte> header = stackalloc byte[10];
+        // If more messages are waiting, their replies can share a write with this one.
+        sent = output.SendAsync(WebSocketWire.Header(header, kind, data.Length, final), data, more: !final || Volatile.Read(ref queued) > 0);
+    }
 
+    // Waits only while the client is more than the output's limit behind.
     public ValueTask FlushAsync()
     {
-        if (output.Length == 0) return default;
-        var frames = output;
-        output = default;
-        if (!outgoing.Writer.TryWrite(frames)) return WaitToWrite(frames);
-        RequestFlush();
-        return default;
-    }
+        if (!sent.IsCompletedSuccessfully) return Wait(sent);
+        return sent.Result ? default : ValueTask.FromException(new WebSocketClosedException());
 
-    async ValueTask WaitToWrite(FrameBuffer frames)
-    {
-        try { await outgoing.Writer.WriteAsync(frames); }
-        catch (ChannelClosedException)
+        static async ValueTask Wait(ValueTask<bool> sent)
         {
-            frames.Release();
-            throw new WebSocketClosedException();
+            if (!await sent) throw new WebSocketClosedException();
         }
-        RequestFlush();
     }
 
-    // One wake covers every flush until the worker gets to it.
-    void RequestFlush()
-    {
-        if (Interlocked.Exchange(ref flushing, 1) == 0) waker.Wake();
-    }
-
-    public void Abort()
-    {
-        aborted = true;
-        waker.Wake();
-    }
+    public void Abort() => output.Abort();
 
     // ---- on the worker
 
-    internal void OnOpen(ref ConnectionContext c) => waker = c.GetWaker();
+    internal void OnOpen(ref ConnectionContext c)
+    {
+        waker = c.GetWaker();
+        output = c.CreateOutput(WebSocketWire.Window, sendFromCaller);
+    }
 
     internal void OnRead(ref ConnectionContext c, ReadOnlySpan<byte> input)
     {
@@ -144,7 +141,6 @@ internal sealed class ChannelMessageSocket(Func<IMessageSocket, Task> handler) :
             int used = WebSocketWire.Upgrade(input, out var reply, out open);
             if (used == 0) return;
             c.Consume(used);
-            writing = true;
             c.Write(reply!, 0, reply!.Length);
             if (open) ThreadPool.UnsafeQueueUserWorkItem(static socket => _ = socket.RunApp(), this, preferLocal: false);
             else { ended = true; c.Close(); }
@@ -169,18 +165,20 @@ internal sealed class ChannelMessageSocket(Func<IMessageSocket, Task> handler) :
             End(ref close);
             at = input.Length;
         }
-        // Rill rejects a write from OnRead that consumed nothing. A flush from the app also
-        // asks for OnWake, so nothing is lost by leaving here.
-        if (at == 0) return;
         c.Consume(at);
         if (full) c.PauseReads();
-        Pump(ref c);
     }
 
     int Accept(in WebSocketFrame frame, ReadOnlySpan<byte> payload, out bool full)
     {
         full = false;
-        if (frame.Code == Opcode.Ping) control.AppendFrame(Opcode.Pong, payload, frame.Mask);
+        if (frame.Code == Opcode.Ping)
+        {
+            var pong = new FrameBuffer();
+            pong.AppendFrame(Opcode.Pong, payload, frame.Mask);
+            _ = output.SendAsync(pong.Data);
+            pong.Release();
+        }
         if (frame.Code == Opcode.Close)
         {
             // Goes out after the app has answered the messages before it.
@@ -231,50 +229,18 @@ internal sealed class ChannelMessageSocket(Func<IMessageSocket, Task> handler) :
 
     internal void OnWake(ref ConnectionContext c)
     {
-        if (aborted) { c.Abort(); return; }
-        Interlocked.Exchange(ref flushing, 0);
+        if (fault != null) throw new InvalidOperationException("The WebSocket handler failed.", fault);
         if (Volatile.Read(ref stalled) == 0) c.ResumeReads();
-        Pump(ref c);
+        output.Flush(ref c);
     }
 
-    internal void OnWritable(ref ConnectionContext c)
-    {
-        sending.Release();
-        writing = false;
-        Pump(ref c);
-    }
-
-    // Send everything that is waiting in one write.
-    void Pump(ref ConnectionContext c)
-    {
-        if (writing) return;
-        (sending, control) = (control, sending);
-        while (sending.Length < WebSocketWire.Window && outgoing.Reader.TryRead(out var next))
-        {
-            if (sending.Length == 0) { sending.Release(); sending = next; continue; }
-            next.Data.CopyTo(sending.Append(next.Length));
-            next.Release();
-        }
-        if (sending.Length != 0)
-        {
-            writing = true;
-            c.Write(sending.Array!, sending.Start, sending.Length);
-        }
-        else if (outgoing.Reader.Completion.IsCompleted)
-        {
-            if (fault != null) throw new InvalidOperationException("The WebSocket handler failed.", fault);
-            c.Close();
-        }
-    }
+    internal void OnWritable(ref ConnectionContext c) => output.Flush(ref c);
 
     internal void OnClose()
     {
         ended = true;
         incoming.Writer.TryComplete();
-        outgoing.Writer.TryComplete();
-        while (outgoing.Reader.TryRead(out var unsent)) unsent.Release();
-        sending.Release();
-        control.Release();
+        output.Close();
         fragments.Release();
     }
 }

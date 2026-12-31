@@ -13,6 +13,7 @@
 #   ws-work  the same with application work and with a handler that sometimes blocks
 #   ws-turn  a helper between the handler and Rill.Async, before and after it could
 #            continue in the same turn
+#   ws-output  replies through a channel (OUTPUT) against ConnectionOutput
 #   ws-detail  syscalls, context switches and idle memory of each stack
 #   tools    GC, allocation, thread, syscall and CPU detail from external tools
 # The timed parts alternate variants and run one of them twice as a noise control.
@@ -195,6 +196,20 @@ ws-turn)
     api=async; [[ $work == wsecho ]] && api=ws-over-async-helper
     env="RILL_API=$api RILL_PIPELINE=$depth"
     file=$work-depth$depth bench "$work" "before|$old|$env" "before-again|$old|$env" "after|$app|$env"
+  done
+  ;;
+ws-output)
+  old=$(worktree output "${OUTPUT:-fa92bf3}")
+  for depth in 1 8; do
+    env=RILL_PIPELINE=$depth
+    file=echo-depth$depth bench wsecho "callback|$app|RILL_API=ws-callback $env" "channel|$old|RILL_API=async-over-ws-channel $env" \
+      "channel-again|$old|RILL_API=async-over-ws-channel $env" "output|$app|RILL_API=async-over-ws-channel $env" \
+      "output-worker|$app|RILL_API=async-over-ws-channel-worker $env" "handwritten|$app|RILL_API=async-over-ws-app $env" \
+      "over-async|$app|RILL_API=ws-over-async-app $env"
+  done
+  for spec in "channel|$old|async-over-ws-channel" "output|$app|async-over-ws-channel" "handwritten|$app|async-over-ws-app"; do
+    IFS='|' read -r name dll api <<< "$spec"
+    RILL_API=$api dotnet "$dll" async-cost idle wsecho 2000 < /dev/null | sed "s/^/$name,/" >> "$out/idle.csv"
   done
   ;;
 ws-detail)

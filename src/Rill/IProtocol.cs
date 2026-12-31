@@ -141,6 +141,17 @@ public readonly ref struct ConnectionContext
     public void ResumeReads() => slot.Paused = false;
     /// <summary>Get a handle that can outlive this callback and request OnWake.</summary>
     public ConnectionWaker GetWaker() => new(timers, Id);
+    /// <summary>Create the object that sends on this connection from any thread. Create at
+    /// most one, in OnOpen.</summary>
+    /// <param name="maxPendingBytes">Senders are asked to wait above this.</param>
+    /// <param name="sendFromCaller">Let a sender write to the socket on its own thread when
+    /// nothing else is waiting, which saves a switch to the worker. Those bytes are not in
+    /// Statistics.WrittenBytes. Completion backends always use the worker.</param>
+    public ConnectionOutput CreateOutput(int maxPendingBytes = 64 * 1024, bool sendFromCaller = true)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxPendingBytes);
+        return new(GetWaker(), DangerousGetSocketHandle(), maxPendingBytes, maxResponse, sendFromCaller && timers.CallerCanSend);
+    }
     /// <summary>Get a handle that a class can store and use during callbacks.</summary>
     public ConnectionHandle GetHandle() => new(timers, Id, reading);
     public void Yield() => slot.Yielding = true;

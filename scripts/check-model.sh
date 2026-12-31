@@ -168,3 +168,19 @@ for bug in Replay DropPrefix EarlyClose; do
   fi
   grep -F 'Invariant Ownership is violated' "$out/negative/$bug.log"
 done
+
+# Senders on any thread share a socket with the worker. Two of the broken versions read the
+# owner after leaving the lock.
+java -XX:+UseParallelGC -Xmx768m -cp "$TLA_JAR" tlc2.TLC -workers 2 -cleanup \
+  -metadir "$out/ConnectionOutput" -config model/ConnectionOutput.cfg model/ConnectionOutput.tla | tee "$out/ConnectionOutput.log"
+for control in StaleSend:OneWriter StaleClose:CompleteClose NoCloseWait:SocketAlive LostTail:NotStranded EarlyOwner:OneWriter; do
+  bug=${control%:*}
+  sed "s/$bug = FALSE/$bug = TRUE/" model/ConnectionOutput.cfg > "$out/negative/$bug.cfg"
+  if java -XX:+UseParallelGC -Xmx768m -cp "$TLA_JAR" tlc2.TLC -workers 1 -cleanup \
+      -metadir "$out/negative/$bug" -config "$out/negative/$bug.cfg" model/ConnectionOutput.tla \
+      > "$out/negative/$bug.log" 2>&1; then
+    echo "Connection output passed unexpectedly with $bug" >&2
+    exit 1
+  fi
+  grep -F "Invariant ${control#*:} is violated" "$out/negative/$bug.log"
+done

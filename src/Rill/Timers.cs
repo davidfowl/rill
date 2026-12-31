@@ -68,6 +68,9 @@ internal sealed partial class Timers
         }
     }
 
+    // Sockets on a completion backend are written to only through its queue.
+    internal bool CallerCanSend => poll is not CompletionPoller;
+
     readonly Poller? poll;
     readonly Thread? worker;
 

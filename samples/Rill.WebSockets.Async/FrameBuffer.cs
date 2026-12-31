@@ -26,6 +26,19 @@ internal static class WebSocketWire
         open = true;
         return end + 4;
     }
+
+    internal static int HeaderLength(int payload) => payload <= 125 ? 2 : payload <= ushort.MaxValue ? 4 : 10;
+
+    // Write a server frame's header, and return the part of the frame that it takes.
+    internal static ReadOnlySpan<byte> Header(Span<byte> frame, Opcode type, int payload, bool final)
+    {
+        int header = HeaderLength(payload);
+        frame[0] = (byte)((final ? 0x80 : 0) | (byte)type);
+        frame[1] = (byte)(header == 2 ? payload : header == 4 ? 126 : 127);
+        if (header == 4) WriteUInt16BigEndian(frame[2..], (ushort)payload);
+        if (header == 10) WriteInt64BigEndian(frame[2..], payload);
+        return frame[..header];
+    }
 }
 
 /// <summary>A complete message. Data is borrowed until the next receive.</summary>
@@ -68,12 +81,9 @@ internal struct FrameBuffer
     // Write a server frame. The payload is unmasked on the way when it is still masked.
     internal void AppendFrame(Opcode type, ReadOnlySpan<byte> payload, uint mask = 0, bool final = true)
     {
-        int header = payload.Length <= 125 ? 2 : payload.Length <= ushort.MaxValue ? 4 : 10;
+        int header = WebSocketWire.HeaderLength(payload.Length);
         var frame = Append(header + payload.Length);
-        frame[0] = (byte)((final ? 0x80 : 0) | (byte)type);
-        frame[1] = (byte)(header == 2 ? payload.Length : header == 4 ? 126 : 127);
-        if (header == 4) WriteUInt16BigEndian(frame[2..], (ushort)payload.Length);
-        if (header == 10) WriteInt64BigEndian(frame[2..], payload.Length);
+        WebSocketWire.Header(frame, type, payload.Length, final);
         if (mask == 0) payload.CopyTo(frame[header..]);
         else WebSocketFrame.Decode(payload, frame[header..], mask);
     }
