@@ -22,17 +22,17 @@ check()
     [ $((round % 2)) = 0 ] && options=--delay=100
     case $name in stuck-*) options="$options --stop-on-deadlock" ;; esac
     local file=$out/$name.$round
-    limit $race $options obj/cases/Cases.dll "$name" >"$file" 2>&1
+    limit $race $options obj/cases/Cases.dll "$name" >"$file.output" 2>"$file" # apart, or one can end up inside the other
     local code=$? want=0
     case $name in
     racy-*) want=66 && grep -q '^WARNING: DATA RACE' "$file" || code="$code, no race" ;;
     deadlock-*) want=66 && grep -q '^WARNING: POSSIBLE DEADLOCK' "$file" || code="$code, no deadlock" ;;
     stuck-*) want=66 && grep -q '^DEADLOCK' "$file" || code="$code, not stuck" ;;
     esac
-    case $name in stuck-*) ;; *) grep -q '^done' "$file" || code="$code, not done" ;; esac
+    case $name in stuck-*) ;; *) grep -q '^done' "$file.output" || code="$code, not done" ;; esac
     if [ "$code" != "$want" ]; then
         echo "FAILED: $name, round $round: exit $code, not $want"
-        cat "$file"
+        cat "$file.output" "$file"
         echo "--- once more, in detail"
         limit $race --framework --verbose $options obj/cases/Cases.dll "$name" 2>&1 | grep -v ' methods, '
         exit 1
