@@ -227,6 +227,7 @@ This found:
 
 - **Programs that broke.** A method that uses `initblk`, such as with `Unsafe.InitBlock`, threw `BadImageFormatException`. A `tail.` call to a method that the detector follows threw `InvalidProgramException`. F# emits those.
 - **A false deadlock** in a `[MethodImpl(MethodImplOptions.Synchronized)]` method that starts with a loop, on .NET 8 and 9.
+- **A crash on Windows x64** after a program used a null reference, if the detector had to read the stack while .NET dealt with that.
 - **Missed races** through `Unsafe.CopyBlock` and `InitBlock`, and the instructions behind them.
 
 Running the C# compiler under the detector found false races in objects that come from a pool, and a table that was far too small for large programs. That compiler run took 92 s then.

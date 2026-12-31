@@ -168,6 +168,8 @@ A race is only useful with both stacks, and the earlier one has to be saved befo
 
 **On Windows x64** there is no such chain. Windows has tables that say how to undo each method's frame, but reading them takes far longer than the rest of a hook. `FindUnwind` does it once for each return address and boils it down to three facts: where the caller's stack pointer is, whether that is counted from the stack or the frame pointer, and where the caller's frame pointer was saved. Each thread remembers up to 1,024 of these.
 
+It reads the tables itself. `RtlVirtualUnwind` would do that too, but it also reads the stack without checking where, and not every return address is one. .NET replaces some for a while to stop a thread, and above the place where Windows interrupted a thread there is none at all. That happens each time a program uses a null reference. The stack ends there, so a race in a `catch` or a filter after that doesn't show the method that used the null.
+
 Method names and lines are looked up only for stacks that are reported.
 
 ## Finding a deadlock
