@@ -50,6 +50,10 @@ for frame in InnerFrame MiddleFrame OuterFrame Together StartCallback; do
     [ "$(grep -c "\.$frame" "$out/racy-stackalloc.1")" -ge 2 ] || { echo "FAILED: no $frame"; cat "$out/racy-stackalloc.1"; exit 1; }
 done
 
+# Files of .NET are told from the program's by their folder.
+$race --verbose obj/cases/Cases.dll clean-shared-framework 2>&1 | grep -q 'netstandard (framework)' ||
+    { echo "FAILED: netstandard isn't seen as part of .NET"; exit 1; }
+
 # Hiding a race that is known, and a program that fails by itself.
 echo '*Racy.Field*   # known' >"$out/suppressions"
 $race --suppress "$out/suppressions" obj/cases/Cases.dll racy-field >/dev/null 2>&1 || { echo "FAILED: --suppress"; exit 1; }

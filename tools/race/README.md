@@ -160,7 +160,7 @@ docker run --rm -v "$PWD:/rill" almalinux:8 sh /rill/tools/race/tests/container.
 
 ## Tests
 
-`tests/run.sh` runs 56 small programs, each three times. The 15 racy ones and the 9 that deadlock or could must be reported and the 32 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. To add a case, add a method to [Cases](tests/Cases/Program.cs).
+`tests/run.sh` runs 57 small programs, each three times. The 15 racy ones and the 9 that deadlock or could must be reported and the 33 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. To add a case, add a method to [Cases](tests/Cases/Program.cs).
 
 ### What it found
 

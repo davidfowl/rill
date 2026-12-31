@@ -1251,6 +1251,7 @@ ModuleInfo* InstrumentModule(ICorProfilerInfo10* profiler, ModuleID id, const Se
     }
 
     std::string directory = module->path.substr(0, module->path.find_last_of("/\\") + 1);
+    std::replace(directory.begin(), directory.end(), '\\', '/'); // Windows
     if (module->name == "System.Private.CoreLib") frameworkDirectory = directory;
     module->framework = module->name == "System.Private.CoreLib" || (directory == frameworkDirectory && directory.find("/shared/") != std::string::npos) ||
                         directory.find("/shared/Microsoft.") != std::string::npos || StartsWith(module->name, "System.") ||
