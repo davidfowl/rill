@@ -13,7 +13,7 @@ internal static class WebSocketModels
 {
     internal static readonly string[] Names =
         ["ws-callback", "ws-over-async", "ws-over-async-helper", "ws-over-async-pool", "async-over-ws", "async-over-ws-pool", "async-over-ws-direct",
-            "ws-over-async-app", "async-over-ws-app", "async-over-ws-app-direct"];
+            "ws-over-async-app", "async-over-ws-channel", "async-over-ws-app", "async-over-ws-app-direct"];
 
     internal static IServerControl Start(string model, Options options) => model switch
     {
@@ -22,6 +22,7 @@ internal static class WebSocketModels
         "ws-over-async-helper" => OverAsync(options, StreamWebSocket.HelperEcho),
         "ws-over-async-pool" => OverAsync(options, StreamWebSocket.PoolEcho),
         "ws-over-async-app" => OverAsync(options, c => AsyncMessageSocket.Run(c, AppEcho)),
+        "async-over-ws-channel" => new Server<ChannelProtocol, ChannelState>(options, () => new(new(AppEcho))),
         "async-over-ws" => AsyncOver(options, HandlerThread.Worker, Echo),
         "async-over-ws-pool" => AsyncOver(options, HandlerThread.Pool, Echo),
         "async-over-ws-direct" => AsyncOver(options, HandlerThread.Pool, Echo, Native.Write),

@@ -12,8 +12,8 @@ static class WebSocketAppTests
         if (!value) throw new Exception("WebSocket apps: " + reason);
     }
 
-    static WebSocketServer Serve(Func<WebSocket, Task> handler) => new(handler, new Options { Workers = 2 }, onRillAsync);
-    static bool onRillAsync;
+    static WebSocketServer Serve(Func<WebSocket, Task> handler) => new(handler, new Options { Workers = 2 }, layers);
+    static WebSocketLayers layers;
 
     static async Task<ClientWebSocket> Connect(WebSocketServer server)
     {
@@ -47,9 +47,9 @@ static class WebSocketAppTests
 
     internal static void Run()
     {
-        foreach (bool order in (bool[])[false, true])
+        foreach (var kind in Enum.GetValues<WebSocketLayers>())
         {
-            onRillAsync = order;
+            layers = kind;
             if (!Task.WhenAll(Careless(), Broadcasts(), Closes(), Cancels(), Faults()).Wait(30_000)) throw new TimeoutException("WebSocket apps");
         }
         Console.WriteLine("WebSocket apps: blocking, concurrent sends, partial messages, closes, cancellation and faults passed");

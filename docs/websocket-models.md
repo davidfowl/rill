@@ -15,7 +15,7 @@ callback -> WebSocket -> async     The WebSocket code is callbacks. Only whole m
 
 ## What the app sees
 
-The [chat sample](../samples/Rill.WebSockets.Async/Program.cs) gets .NET's own `WebSocket` and runs on the thread pool. It can block, use `ConfigureAwait(false)` and send to another client's socket. It runs unchanged on either order, and one argument picks which:
+The [chat sample](../samples/Rill.WebSockets.Async/Program.cs) gets .NET's own `WebSocket` and runs on the thread pool. It can block, use `ConfigureAwait(false)` and send to another client's socket. It runs unchanged on every layer below, and one argument picks which:
 
 ```csharp
 using var server = new WebSocketServer(Echo, new Options { Port = 8082 });
@@ -33,7 +33,7 @@ static async Task Echo(WebSocket socket)
 }
 ```
 
-Pass `onRillAsync: true` to `WebSocketServer` to use the other order.
+Pass `WebSocketLayers.Channels` or `WebSocketLayers.RillAsync` to `WebSocketServer` for the others.
 
 | Layer | callback → WebSocket → async | callback → async → WebSocket |
 |---|---|---|
@@ -41,6 +41,8 @@ Pass `onRillAsync: true` to `WebSocketServer` to use the other order.
 | Adapts the standard type | [RillWebSocket](../samples/Rill.WebSockets.Async/WebSocketServer.cs) | The same |
 | WebSocket | [MessageWebSocket](../samples/Rill.WebSockets.Async/MessageWebSocket.cs), about 500 lines of callbacks and lock-free handoff | [AsyncMessageSocket](../samples/Rill.WebSockets.Async/AsyncMessageSocket.cs), about 250 lines of async code |
 | Below that | Rill callbacks | `Rill.Async`, then Rill callbacks |
+
+**There is a middle way.** [ChannelMessageSocket](../samples/Rill.WebSockets.Async/ChannelMessageSocket.cs) parses in callbacks like the first column, but `OnRead` puts each message on a `Channel` and replies come back on another. It replaces the hand-written handoff with a standard type, in about 290 lines.
 
 A `Rill.Async` connection can only be used on its own worker. To let the app run anywhere, `AsyncMessageSocket` keeps a read loop and a write loop with the connection and joins them to the app with two channels. That also means that pings and disconnects are handled while the app is busy.
 

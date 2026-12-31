@@ -6,6 +6,17 @@ using Rill.Async;
 
 namespace Rill.Samples;
 
+/// <summary>What runs underneath. An app behaves the same on all of them.</summary>
+public enum WebSocketLayers
+{
+    /// <summary>callback -> WebSocket -> async, with a hand-written handoff. The fastest.</summary>
+    Callbacks,
+    /// <summary>callback -> WebSocket -> channel -> async.</summary>
+    Channels,
+    /// <summary>callback -> async -> WebSocket, on Rill.Async.</summary>
+    RillAsync
+}
+
 /// <summary>Runs one handler for each client on the thread pool. The handler gets an ordinary
 /// System.Net.WebSockets.WebSocket. When it returns, the connection closes. An exception
 /// closes the connection and counts in Stats.Faults, except when the client left.</summary>
@@ -13,18 +24,22 @@ public sealed class WebSocketServer : IDisposable
 {
     readonly IServer server;
 
-    /// <summary>onRillAsync picks the order of the layers underneath. False is
-    /// callback -> WebSocket -> async. True is callback -> async -> WebSocket.</summary>
-    public WebSocketServer(Func<WebSocket, Task> handler, Options? options = null, bool onRillAsync = false)
+    public WebSocketServer(Func<WebSocket, Task> handler, Options? options = null, WebSocketLayers layers = WebSocketLayers.Callbacks)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        server = onRillAsync
-            ? new OnRillAsync(new(c => AsyncMessageSocket.Run(c, inner => Run(handler, inner)), options))
-            : new OnCallbacks(new(options, () => new(new(inner => Run(handler, inner), HandlerThread.Pool))));
+        Func<IMessageSocket, Task> run = inner => Run(handler, inner);
+        server = layers switch
+        {
+            WebSocketLayers.Callbacks => new OnCallbacks<MessageProtocol, MessageState>(new(options, () => new(new(run, HandlerThread.Pool)))),
+            WebSocketLayers.Channels => new OnCallbacks<ChannelProtocol, ChannelState>(new(options, () => new(new(run)))),
+            WebSocketLayers.RillAsync => new OnRillAsync(new(c => AsyncMessageSocket.Run(c, run), options)),
+            _ => throw new ArgumentOutOfRangeException(nameof(layers))
+        };
     }
 
     interface IServer : IDisposable { int Port { get; } Statistics Stats { get; } }
-    sealed class OnCallbacks(Server<MessageProtocol, MessageState> server) : IServer
+    sealed class OnCallbacks<TProtocol, TState>(Server<TProtocol, TState> server) : IServer
+        where TProtocol : struct, IProtocol<TState> where TState : struct
     {
         public int Port => server.Port;
         public Statistics Stats => server.Stats;

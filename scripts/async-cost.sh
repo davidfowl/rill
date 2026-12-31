@@ -174,7 +174,8 @@ ws)
       "over-async|$app|RILL_API=ws-over-async $env" "async-over|$app|RILL_API=async-over-ws $env" \
       "over-async-pool|$app|RILL_API=ws-over-async-pool $env" "async-over-pool|$app|RILL_API=async-over-ws-pool $env" \
       "async-over-direct|$app|RILL_API=async-over-ws-direct $env" \
-      "app-over-async|$app|RILL_API=ws-over-async-app $env" "app-pool|$app|RILL_API=async-over-ws-app $env" "app-direct|$app|RILL_API=async-over-ws-app-direct $env"
+      "app-over-async|$app|RILL_API=ws-over-async-app $env" "app-channel|$app|RILL_API=async-over-ws-channel $env" \
+      "app-pool|$app|RILL_API=async-over-ws-app $env" "app-direct|$app|RILL_API=async-over-ws-app-direct $env"
   done
   ;;
 ws-work)
@@ -197,7 +198,7 @@ ws-turn)
   done
   ;;
 ws-detail)
-  models="ws-callback ws-over-async async-over-ws ws-over-async-pool async-over-ws-pool async-over-ws-direct ws-over-async-app async-over-ws-app"
+  models="ws-callback ws-over-async async-over-ws ws-over-async-pool async-over-ws-pool async-over-ws-direct ws-over-async-app async-over-ws-channel async-over-ws-app"
   for api in $models; do
     RILL_API=$api dotnet "$app" async-cost idle wsecho 2000 < /dev/null | sed "s/^/$api,/" >> "$out/idle.csv"
     RILL_REPORT_PID=1 RILL_API=$api dotnet "$app" bench 1 4 1 2 wsecho Balanced > "$out/$api.row" 2> "$out/$api.log" &
