@@ -151,6 +151,7 @@ struct SyncVar
     uintptr_t key;
     SyncVar* next;
     int room; // threads the clock has room for, a power of two
+    int holder; // of a monitor, before .NET 10: the thread's slot + 1
     uint64_t clock[1];
 };
 
@@ -203,6 +204,7 @@ SyncVar* NewVar(int threads)
         arena += bytes;
     }
     v->room = 1 << size;
+    v->holder = 0;
     memset(v->clock, 0, sizeof(uint64_t) << size);
     return v;
 }
@@ -224,29 +226,35 @@ void Acquire(Thread* t, uintptr_t key)
     if (SyncVar* v = Find(bucket, key)) Join(t->clock, v->clock, v->room);
 }
 
-void Release(Thread* t, uintptr_t key)
+// With room for every thread. The bucket's lock is held.
+SyncVar* Ensure(Bucket& bucket, uintptr_t key, int threads)
+{
+    SyncVar* v = Find(bucket, key);
+    if (v && v->room >= threads) return v;
+    SyncVar* bigger = NewVar(threads);
+    bigger->key = key;
+    if (v)
+    {
+        bigger->holder = v->holder;
+        Join(bigger->clock, v->clock, v->room);
+        SyncVar** link = &bucket.first;
+        while (*link != v) link = &(*link)->next;
+        *link = v->next;
+        FreeVar(v);
+    }
+    bigger->next = bucket.first;
+    bucket.first = bigger;
+    return bigger;
+}
+
+void Release(Thread* t, uintptr_t key, bool free = false)
 {
     {
         Bucket& bucket = buckets[Hash(key) % kBuckets];
         std::lock_guard<SpinLock> hold(bucket.lock);
         int threads = threadsUsed.load();
-        SyncVar* v = Find(bucket, key);
-        if (!v || v->room < threads)
-        {
-            SyncVar* bigger = NewVar(threads);
-            bigger->key = key;
-            if (v)
-            {
-                Join(bigger->clock, v->clock, v->room);
-                SyncVar** link = &bucket.first;
-                while (*link != v) link = &(*link)->next;
-                *link = v->next;
-                FreeVar(v);
-            }
-            bigger->next = bucket.first;
-            bucket.first = bigger;
-            v = bigger;
-        }
+        SyncVar* v = Ensure(bucket, key, threads);
+        if (free) v->holder = 0;
         // Joined, not replaced: this runs before the real store, so when two
         // threads store at once it can't tell whose value will be read.
         Join(v->clock, t->clock, threads);
@@ -628,6 +636,100 @@ void HookAcquireRelease(void* key)
 {
     HookAcquire(key);
     HookRelease(key);
+}
+
+// A thread that ends without letting go of a mutex wrote nothing down about it.
+// So who gets one like that comes after every thread that has ended.
+static SpinLock endedLock;
+static uint64_t endedClock[kMaxThreads];
+
+void HookThreadEnds()
+{
+    Thread* t = Self();
+    std::lock_guard<SpinLock> hold(endedLock);
+    Join(endedClock, t->clock, threadsUsed.load());
+    t->clock[t->slot]++;
+}
+
+static void AfterEnded()
+{
+    Thread* t = Self();
+    std::lock_guard<SpinLock> hold(endedLock);
+    Join(t->clock, endedClock, threadsUsed.load());
+}
+
+void HookMonitorTaken(int32_t taken, void* lock)
+{
+    Thread* t = Self();
+    if (!(taken & 0xFF) || t->ignoreSync != 0 || !IsKey(lock)) return;
+    uintptr_t key = reinterpret_cast<uintptr_t>(lock);
+    Bucket& bucket = buckets[Hash(key) % kBuckets];
+    std::lock_guard<SpinLock> hold(bucket.lock);
+    int threads = threadsUsed.load();
+    SyncVar* v = Ensure(bucket, key, threads);
+    Join(t->clock, v->clock, v->room);
+    // The last holder let go where the detector can't see it. That was at some
+    // time before now, so what it has done by now is a little too much.
+    if (v->holder && v->holder != t->slot + 1) Join(t->clock, slots[v->holder - 1]->clock, threads);
+    v->holder = t->slot + 1;
+}
+
+void HookMonitorFree(void* lock)
+{
+    Thread* t = Self();
+    if (t->ignoreSync != 0 || !IsKey(lock)) return;
+    MaybeDelay(t);
+    Release(t, reinterpret_cast<uintptr_t>(lock), true);
+}
+
+constexpr int32_t kAbandoned = 0x80, kTimedOut = 0x102;
+
+void HookWaited(int32_t result, void* handle)
+{
+    if (result < 0 || result == kTimedOut) return;
+    HookAcquire(handle);
+    if (result == kAbandoned) AfterEnded();
+}
+
+void HookWaitedMany(int32_t result, void** span, int32_t all)
+{
+    // A ReadOnlySpan<IntPtr>: the address of the first, then how many.
+    void** handles = static_cast<void**>(span[0]);
+    int count = *reinterpret_cast<int*>(span + 1);
+    if (result < 0 || result == kTimedOut) return;
+    bool abandoned = result >= kAbandoned && result < kAbandoned + count;
+    if (abandoned) AfterEnded();
+    if (all & 0xFF)
+        for (int i = 0; i < count; i++) HookAcquire(handles[i]);
+    else if ((result -= abandoned ? kAbandoned : 0) < count)
+        HookAcquire(handles[result]);
+}
+
+// Three clocks: of the writers at the lock's own address, and of the readers and
+// the upgradeable readers at the next ones, which nothing else uses.
+static void* Readers(void* lock) { return static_cast<char*>(lock) + 1; }
+static void* Upgraders(void* lock) { return static_cast<char*>(lock) + 2; }
+
+void HookWriterTaken(int32_t taken, void* lock)
+{
+    if (!(taken & 0xFF)) return;
+    HookAcquire(lock);
+    HookAcquire(Readers(lock));
+}
+
+void HookUpgraderTaken(int32_t taken, void* lock)
+{
+    if (!(taken & 0xFF)) return;
+    HookAcquire(lock);
+    HookAcquire(Upgraders(lock));
+}
+
+void HookReaderLeaves(void* lock) { HookRelease(Readers(lock)); }
+
+void HookUpgraderLeaves(void* lock)
+{
+    HookRelease(Readers(lock));
+    HookRelease(Upgraders(lock));
 }
 
 void HookIgnoreEnter() { Self()->ignoreSync++; }

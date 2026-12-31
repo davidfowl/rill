@@ -58,6 +58,22 @@ var cases = new Dictionary<string, Action>
     ["deadlock-inside-gc"] = Deadlocks.HeldInCollections,
     ["deadlock-exception"] = Deadlocks.AfterException,
     ["deadlock-try-forever"] = Deadlocks.TryForever,
+    ["deadlock-exception-in-method"] = Deadlocks.SynchronizedThrows,
+    ["racy-interlocked"] = Racy.PlainWriteAndInterlocked,
+    ["racy-reader-lock"] = Racy.WriteUnderReaderLock,
+    ["racy-wait-any"] = Racy.WaitAnyOther,
+    ["clean-many-joins"] = Clean.ManyJoins,
+    ["clean-generated-lock"] = Clean.GeneratedLock,
+    ["clean-hashtable"] = Clean.OneWriterHashtable,
+    ["racy-hashtable"] = Racy.TwoWriterHashtable,
+    ["clean-abandoned"] = Clean.Abandoned,
+    ["clean-channel-pending"] = Clean.ChannelPending,
+    ["clean-upgradeable"] = Clean.Upgradeable,
+    ["clean-synchronized"] = Clean.Synchronized,
+    ["clean-try-enter"] = Clean.TryEnter,
+    ["deadlock-writer-locks"] = Deadlocks.WriterLocks,
+    ["stuck-writer-locks"] = Deadlocks.StuckWriterLocks,
+    ["clean-order-reader-locks"] = CleanOrder.ReaderLocks,
     ["deadlock-wait"] = Deadlocks.Wait,
     ["deadlock-interrupted"] = Deadlocks.Interrupted,
     ["deadlock-interrupted-wait"] = Deadlocks.InterruptedWait,
@@ -190,6 +206,54 @@ static class Deadlocks
             try { lock (b) throw new Exception(); } catch (Exception) { }
             lock (a) lock (b) { }
         }, () => { lock (b) lock (a) { } });
+    }
+
+    static void Write(ReaderWriterLockSlim gate, Action body)
+    {
+        gate.EnterWriteLock();
+        body();
+        gate.ExitWriteLock();
+    }
+
+    public static void WriterLocks()
+    {
+        using ReaderWriterLockSlim a = new(), b = new();
+        InTurn(() =>
+        {
+            a.EnterUpgradeableReadLock();
+            a.EnterWriteLock();
+            a.ExitWriteLock();
+            Write(b, () => { });
+            a.ExitUpgradeableReadLock();
+        }, () => Write(b, () => Write(a, () => { })));
+    }
+
+    public static void StuckWriterLocks()
+    {
+        ReaderWriterLockSlim a = new(), b = new();
+        using var both = new Barrier(2);
+        Run.Together(() => Write(a, () => { both.SignalAndWait(); Write(b, () => { }); }),
+            () => Write(b, () => { both.SignalAndWait(); Write(a, () => { }); }));
+    }
+
+    class Thrower
+    {
+        public Thrower? Next;
+        [MethodImpl(MethodImplOptions.Synchronized)] public int Throw(bool really) => really ? throw new InvalidOperationException() : 1;
+        [MethodImpl(MethodImplOptions.Synchronized)] public int Both() { lock (Next!) return 2; }
+    }
+
+    // It lets go of the lock when it throws. So the only bad order is that of the two at the end.
+    public static void SynchronizedThrows()
+    {
+        Thrower a = new(), b = new();
+        a.Next = b;
+        b.Next = a;
+        InTurn(() =>
+        {
+            try { a.Throw(true); } catch (InvalidOperationException) { }
+            if (a.Throw(false) + a.Both() != 3) throw new Exception("wrong result");
+        }, () => b.Both());
     }
 
     // TryEnter without a limit never gives up, so it is no different from Enter.
@@ -412,6 +476,27 @@ static class Limits
 
 static class CleanOrder
 {
+    // Read locks don't exclude each other, and a try gives up.
+    public static void ReaderLocks()
+    {
+        using ReaderWriterLockSlim a = new(), b = new();
+        void Read(ReaderWriterLockSlim first, ReaderWriterLockSlim second) => Run.Times(100, () =>
+        {
+            first.EnterReadLock();
+            second.EnterReadLock();
+            second.ExitReadLock();
+            first.ExitReadLock();
+        });
+        Run.Together(() => Read(a, b), () => Read(b, a));
+        void Try(ReaderWriterLockSlim first, ReaderWriterLockSlim second) => Run.Times(100, () =>
+        {
+            first.EnterWriteLock();
+            if (second.TryEnterWriteLock(1)) second.ExitWriteLock();
+            first.ExitWriteLock();
+        });
+        Run.Together(() => Try(a, b), () => Try(b, a));
+    }
+
     public static void Same()
     {
         object a = new(), b = new();
@@ -505,6 +590,40 @@ static class CleanOrder
 
 static class Racy
 {
+    // One of the two updates can get lost.
+    static int s_mixed;
+    public static void PlainWriteAndInterlocked() =>
+        Run.Together(() => Interlocked.Increment(ref s_mixed), () => s_mixed++);
+
+    public static void TwoWriterHashtable()
+    {
+        var table = new System.Collections.Hashtable(1000);
+        Run.Together(() => table[1] = "x", () => table[2] = "x");
+    }
+
+    // Any number of threads can have it at once.
+    public static void WriteUnderReaderLock()
+    {
+        using var gate = new ReaderWriterLockSlim();
+        var box = new Box();
+        void Write() { gate.EnterReadLock(); box.Value++; gate.ExitReadLock(); }
+        Run.Together(Write, Write);
+    }
+
+    // The wait was over because of the other event.
+    public static void WaitAnyOther()
+    {
+        using var first = new ManualResetEvent(true);
+        using var second = new ManualResetEvent(false);
+        var box = new Box();
+        var writer = new Thread(() => { box.Value++; second.Set(); });
+        writer.Start();
+        Thread.Sleep(200);
+        WaitHandle.WaitAny(new WaitHandle[] { first, second });
+        box.Value++;
+        writer.Join();
+    }
+
     static int s_count;
     static Box? s_shared;
 
@@ -654,6 +773,169 @@ static class Clean
         if (epoll_ctl(poll, 1, ready, change) != 0) throw new Exception("epoll_ctl");
         waiter.Join();
         if (box.Value != 2) throw new Exception("lost");
+    }
+
+    // What dependency injection does: code made at run time takes the lock, where no
+    // rewriting reaches. Each object has a lock of its own, more than one thread can hold.
+    public static void GeneratedLock()
+    {
+        var method = new System.Reflection.Emit.DynamicMethod("Locked", null, [typeof(object), typeof(Action)], typeof(Clean).Module, true);
+        var il = method.GetILGenerator();
+        var taken = il.DeclareLocal(typeof(bool));
+        il.BeginExceptionBlock();
+        il.Emit(System.Reflection.Emit.OpCodes.Ldarg_0);
+        il.Emit(System.Reflection.Emit.OpCodes.Ldloca, taken);
+        il.Emit(System.Reflection.Emit.OpCodes.Call, typeof(Monitor).GetMethod("Enter", [typeof(object), typeof(bool).MakeByRefType()])!);
+        il.Emit(System.Reflection.Emit.OpCodes.Ldarg_1);
+        il.Emit(System.Reflection.Emit.OpCodes.Callvirt, typeof(Action).GetMethod("Invoke")!);
+        il.BeginFinallyBlock();
+        il.Emit(System.Reflection.Emit.OpCodes.Ldarg_0);
+        il.Emit(System.Reflection.Emit.OpCodes.Call, typeof(Monitor).GetMethod("Exit")!);
+        il.EndExceptionBlock();
+        il.Emit(System.Reflection.Emit.OpCodes.Ret);
+        var locked = method.CreateDelegate<Action<object, Action>>();
+        var gates = Enumerable.Range(0, 40).Select(_ => new object()).ToArray();
+        var box = new Box();
+        Action body = () => Run.Times(50, () =>
+        {
+            foreach (object gate in gates) locked(gate, () => { });
+            locked(gates[0], () => box.Value++);
+            lock (gates[0]) box.Value++;
+        });
+        Run.Together(body, body, body);
+        Check(box.Value == 300);
+    }
+
+    // It allows readers without a lock next to one writer.
+    public static void OneWriterHashtable()
+    {
+        var table = new System.Collections.Hashtable();
+        Action body = () => { for (int i = 0; i < 300; i++) if (table[i] is null) lock (table) table[i] = "x"; };
+        Run.Together(body, body, body);
+        Check(table.Count == 300);
+    }
+
+    // Join can be over a moment before the thread is.
+    public static void ManyJoins()
+    {
+        Action chain = () =>
+        {
+            var box = new Box();
+            for (int i = 0; i < 700; i++)
+            {
+                var thread = new Thread(() => box.Value++);
+                thread.Start();
+                thread.Join();
+                box.Value++;
+            }
+            Check(box.Value == 1400);
+        };
+        Run.Together(chain, chain, chain, chain, chain, chain);
+    }
+
+    // Who gets a mutex that a thread ended with comes after that thread.
+    public static void Abandoned()
+    {
+        foreach (bool any in new[] { false, true })
+        {
+            using var mutex = new Mutex();
+            using var never = new ManualResetEvent(false);
+            using var taken = new ManualResetEventSlim();
+            var box = new Box();
+            var owner = new Thread(() => { mutex.WaitOne(); taken.Set(); box.Value++; });
+            owner.Start();
+            taken.Wait();
+            try
+            {
+                if (any) WaitHandle.WaitAny(new WaitHandle[] { never, mutex }); else mutex.WaitOne();
+                throw new Exception("the mutex wasn't abandoned");
+            }
+            catch (AbandonedMutexException) { }
+            box.Value++;
+            mutex.ReleaseMutex();
+        }
+    }
+
+    // A read that waits, and is completed by the write.
+    public static void ChannelPending()
+    {
+        foreach (var channel in new[] { System.Threading.Channels.Channel.CreateUnbounded<int>(), System.Threading.Channels.Channel.CreateBounded<int>(1),
+            System.Threading.Channels.Channel.CreateUnbounded<int>(new() { SingleReader = true }) })
+        {
+            var box = new Box();
+            using var waiting = new ManualResetEventSlim();
+            var writer = new Thread(() => { waiting.Wait(); box.Value++; if (!channel.Writer.TryWrite(1)) throw new Exception("full"); });
+            writer.Start();
+            var read = channel.Reader.ReadAsync();
+            waiting.Set();
+            while (!read.IsCompleted) Thread.Yield();
+            box.Value += read.Result;
+            writer.Join();
+            Check(box.Value == 2);
+        }
+    }
+
+    public static void Upgradeable()
+    {
+        using var gate = new ReaderWriterLockSlim();
+        var box = new Box();
+        int seen = 0;
+        void Upgrade() => Run.Times(500, () =>
+        {
+            gate.EnterUpgradeableReadLock();
+            int was = box.Value;
+            if (was % 3 != 1) { gate.EnterWriteLock(); box.Value = was + 1; gate.ExitWriteLock(); }
+            else { gate.EnterWriteLock(); gate.ExitUpgradeableReadLock(); box.Value++; gate.ExitWriteLock(); return; }
+            gate.ExitUpgradeableReadLock();
+        });
+        void Read() => Run.Times(500, () => { gate.EnterReadLock(); Interlocked.Add(ref seen, box.Value & 1); gate.ExitReadLock(); });
+        Run.Together(Upgrade, Upgrade, Read, Read);
+        Check(box.Value == 1000);
+    }
+
+    class Counter
+    {
+        static int all;
+        int count;
+        [MethodImpl(MethodImplOptions.Synchronized)] public void Add() => count++;
+        [MethodImpl(MethodImplOptions.Synchronized)] public int Get(bool fail) { if (fail) throw new InvalidOperationException(); return count++; }
+        [MethodImpl(MethodImplOptions.Synchronized)] public static int AddAll() => ++all;
+    }
+
+    public static void Synchronized()
+    {
+        var c = new Counter();
+        void Use() => Run.Times(1000, () =>
+        {
+            c.Add();
+            try { c.Get(c.Get(false) % 5 == 0); } catch (InvalidOperationException) { }
+            Counter.AddAll();
+        });
+        Run.Together(Use, Use, Use);
+    }
+
+    // Each way to ask for a lock is a different method inside .NET, and which one depends on the version.
+    public static void TryEnter()
+    {
+        object gate = new();
+        int count = 0;
+        void Use(int how) => Run.Times(1000, () =>
+        {
+            bool taken = false;
+            switch (how)
+            {
+                case 0: taken = Monitor.TryEnter(gate); break;
+                case 1: Monitor.TryEnter(gate, ref taken); break;
+                case 2: taken = Monitor.TryEnter(gate, 1); break;
+                case 3: Monitor.TryEnter(gate, TimeSpan.FromMilliseconds(1), ref taken); break;
+                case 4: taken = Monitor.TryEnter(gate, TimeSpan.FromMilliseconds(1)); break;
+                default: Monitor.Enter(gate); taken = true; break;
+            }
+            if (!taken) return;
+            count++;
+            Monitor.Exit(gate);
+        });
+        Run.Together(() => Use(0), () => Use(1), () => Use(2), () => Use(3), () => Use(4), () => Use(5));
     }
 
     public static void LockStatement()

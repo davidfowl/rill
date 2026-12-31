@@ -112,6 +112,7 @@ struct Field
 
 enum class Atomic { No, Load, Store, Exchange };
 
+struct Edge;
 struct Callee
 {
     bool known = false;
@@ -121,6 +122,7 @@ struct Callee
     int io = 0; // what it asks of the OS: see kSends
     bool locks = false;      // takes the lock that is its first argument
     bool typeObject = false; // Type.GetTypeFromHandle
+    const Edge* edge = nullptr; // has no code to change, so its callers are changed
 };
 
 // What a method means to the detector beyond the code in it. The framework's
@@ -134,50 +136,87 @@ struct Edge
     int parameters;
     const char* entry;
     const char* exit;
+    int from = 0, to = 99;  // major versions of .NET
+    bool optional = false;  // not on every system
+    bool callers = false;   // put it where the method is called, though it has IL
 };
 // r/a: release/acquire an object argument, digit = argument index
-// R/A: the same for a handle or address, D/E: through a pointer to an object
+// R/A: the same for a handle or address, E: acquire through a pointer to an object
 // i: acquire argument 0 if the result is true, t: acquire the result
-// s: acquire every handle in the span in argument 0
+// o: a wait for the handle in an argument is over, s: for the span of them in 0
+// e: this thread ends, h: this thread took the monitor in 0 if the bool that the
+// last argument points to is true, H: is about to let go of it
+// j/J: got the write lock/upgradeable read lock of a ReaderWriterLockSlim if the
+// result is true, q/Q: about to let go of a read lock/upgradeable read lock
 // L/T: about to wait for/try the lock in argument 0, N: either, as argument 1
 // is a number of milliseconds or -1 for no limit, K/k: got it, or if the
 // result is true, U: let go of it, W/w: before and after Monitor.Wait
+// b: like i and k, but the result is in the bool that argument 2 points to
 // (/): stop and resume following synchronization, x/X: the same for deadlocks,
 // f/m: memory freed/allocated
 const Edge kEdges[] = {
     {"System.Threading.Monitor", "Enter", 1, "L", "a0K"},
-    {"System.Threading.Monitor", "TryEnter", 1, "T", "ik"},
-    {"System.Threading.Monitor", "TryEnter", 2, "N", "ik"},
-    {"System.Threading.Monitor", "Exit", 1, "Ur0", ""},
+    {"System.Threading.Monitor", "TryEnter", 1, "T", "ik", 10},
+    {"System.Threading.Monitor", "TryEnter", 2, "N", "ik", 10},
+    // .NET 10 doesn't build these on the ones above.
+    {"System.Threading.Monitor", "Enter", 2, "L", "a0K", 10, 10},
+    {"System.Threading.Monitor", "TryEnter_Timeout_WithLockTaken", 3, "N", "b", 10, 10},
+    // Before that, Exit is native, so it's followed where it's called. Code made
+    // at run time can't be changed, and there the detector wouldn't see that it
+    // lets go. So it isn't told of the lock there either, and h makes up for that.
+    {"System.Threading.Monitor", "Enter", 2, "L", "a0K", 0, 9, false, true},
+    {"System.Threading.Monitor", "TryEnter", 1, "T", "ik", 0, 9, false, true},
+    {"System.Threading.Monitor", "TryEnter", 2, "N", "ik", 0, 9, false, true},
+    {"System.Threading.Monitor", "TryEnter", 3, "N", "b", 0, 9, false, true},
+    {"System.Threading.Monitor", "ReliableEnter", 2, "", "h", 0, 9},
+    {"System.Threading.Monitor", "ReliableEnterTimeout", 3, "", "h", 0, 9},
+    {"System.Threading.Monitor", "Exit", 1, "UH", ""},
     {"System.Threading.Monitor", "Wait", 2, "Wr0", "a0w"},
-    {"System.Threading.Monitor", "SynchronizedMethodEnter", 2, "L", "a0K"},
-    {"System.Threading.Monitor", "SynchronizedMethodExit", 2, "Ur0", ""},
+    {"System.Threading.Monitor", "SynchronizedMethodEnter", 2, "L", "a0K", 11},
+    {"System.Threading.Monitor", "SynchronizedMethodExit", 2, "Ur0", "", 11},
+    {"System.Threading.Monitor", "ExitIfLockTaken", 2, "Ur0", "", 10, 10},
     // It orders threads with atomics, so only deadlocks need to know.
-    {"System.Threading.Lock", "Enter", 0, "L", "K"},
-    {"System.Threading.Lock", "EnterAndGetCurrentThreadId", 0, "L", "K"},
-    {"System.Threading.Lock", "TryEnter", 0, "T", "k"},
-    {"System.Threading.Lock", "TryEnter_Outlined", 1, "N", "k"},
-    {"System.Threading.Lock", "Exit", 0, "U", ""},
+    {"System.Threading.Lock", "Enter", 0, "L", "K", 9},
+    {"System.Threading.Lock", "EnterAndGetCurrentThreadId", 0, "L", "K", 9},
+    {"System.Threading.Lock", "TryEnter", 0, "T", "k", 9},
+    {"System.Threading.Lock", "TryEnter_Outlined", 1, "N", "k", 9},
+    {"System.Threading.Lock", "Exit", 0, "U", "", 9},
     // What a wait on the lock's own condition does, as in ManualResetEventSlim
     // and so in Task.Wait. Reenter calls Enter.
-    {"System.Threading.Lock", "ExitAll", 0, "U", ""},
-    {"System.Threading.Lock", "Exit", 1, "U", ""},
+    {"System.Threading.Lock", "ExitAll", 0, "U", "", 11},
+    {"System.Threading.Lock", "Exit", 1, "U", "", 9},
     // A dictionary that grows takes up to 1,024 locks, always in the same order.
     // The first is taken elsewhere, and stands for all of them. Following the
     // rest would leave no room for the program's own.
     {"System.Collections.Concurrent.ConcurrentDictionary`2", "AcquirePostFirstLock", 2, "x", "X"},
     {"System.Threading.Thread", "StartCore", 0, "r0", ""},
-    {"System.Threading.Thread", "StartCallback", 1, "E0", "D0"},
-    {"System.Threading.Thread", "JoinInternal", 1, "", "i"},
+    {"System.Threading.Thread", "StartCallback", 1, "E0", "", 11},
+    // Who joins this thread goes on before StartCallback is over.
+    {"System.Threading.Thread", "OnThreadExited", 0, "r0", "", 11},
+    {"System.Threading.Thread", "StartCallback", 0, "a0", "r0", 0, 10},
+    {"System.Threading.Thread+StartHelper", "Run", 0, "", "e"},
+    {"System.Threading.Thread", "JoinInternal", 1, "", "i", 11},
+    {"System.Threading.Thread", "Join", 1, "", "i", 0, 10},
     {"System.Threading.ThreadPoolWorkQueue", "Enqueue", 2, "r1(", ")"},
     {"System.Threading.ThreadPoolWorkQueue", "EnqueueAtHighPriority", 1, "r1(", ")"},
     {"System.Threading.ThreadPoolWorkQueue", "Dequeue", 2, "(", ")t"},
-    {"System.Threading.WaitHandle", "WaitOneCore", 3, "", "A0"},
+    {"System.Threading.WaitHandle", "WaitOneCore", 3, "", "o0", 9},
+    {"System.Threading.WaitHandle", "WaitOneCore", 2, "", "o0", 0, 8},
     {"System.Threading.WaitHandle", "WaitMultipleIgnoringSyncContext", 3, "", "s"},
-    {"System.Threading.WaitHandle", "SignalAndWaitCore", 3, "R0", "A1"},
-    {"System.Threading.WaitSubsystem", "SetEvent", 1, "R0", ""},
-    {"System.Threading.WaitSubsystem", "ReleaseSemaphore", 2, "R0", ""},
-    {"System.Threading.WaitSubsystem", "ReleaseMutex", 1, "R0", ""},
+    {"System.Threading.WaitHandle", "SignalAndWaitCore", 3, "R0", "o1"},
+    {"System.Threading.ReaderWriterLockSlim", "TryEnterReadLockCore", 1, "", "i"},
+    {"System.Threading.ReaderWriterLockSlim", "TryEnterWriteLockCore", 1, "", "j"},
+    {"System.Threading.ReaderWriterLockSlim", "TryEnterUpgradeableReadLockCore", 1, "", "J"},
+    {"System.Threading.ReaderWriterLockSlim", "ExitReadLock", 0, "q", ""},
+    {"System.Threading.ReaderWriterLockSlim", "ExitWriteLock", 0, "Ur0", ""},
+    {"System.Threading.ReaderWriterLockSlim", "ExitUpgradeableReadLock", 0, "UQ", ""},
+    // Deadlocks between the locks that one thread at a time can have. Two threads
+    // can both have a read lock, so waiting for those needs another kind of graph.
+    {"System.Threading.ReaderWriterLockSlim", "EnterWriteLock", 0, "L", "K"},
+    {"System.Threading.ReaderWriterLockSlim", "EnterUpgradeableReadLock", 0, "L", "K"},
+    {"System.Threading.WaitSubsystem", "SetEvent", 1, "R0", "", 11, 99, true},
+    {"System.Threading.WaitSubsystem", "ReleaseSemaphore", 2, "R0", "", 11, 99, true},
+    {"System.Threading.WaitSubsystem", "ReleaseMutex", 1, "R0", "", 11, 99, true},
     {"System.Runtime.InteropServices.NativeMemory", "Free", 1, "f", ""},
     {"System.Runtime.InteropServices.NativeMemory", "AlignedFree", 1, "f", ""},
     {"System.Runtime.InteropServices.NativeMemory", "Alloc", 1, "", "m"},
@@ -186,7 +225,8 @@ const Edge kEdges[] = {
     {"System.Runtime.InteropServices.NativeMemory", "Realloc", 2, "f", "m"},
     {"System.Runtime.InteropServices.NativeMemory", "AlignedRealloc", 3, "f", "m"},
     // Copying and clearing, whoever asks for it: arrays, spans, strings.
-    {"System.SpanHelpers", "Memmove", 3, "c", ""},
+    {"System.SpanHelpers", "Memmove", 3, "c", "", 9},
+    {"System.Buffer", "Memmove", 3, "c", "", 0, 8},
     {"System.Buffer", "BulkMoveWithWriteBarrier", 3, "c", ""},
     {"System.SpanHelpers", "ClearWithoutReferences", 2, "z", ""},
     {"System.SpanHelpers", "ClearWithReferences", 2, "Z", ""},
@@ -200,6 +240,8 @@ const char* const kOpaque[] = {
     "System.Threading.Interlocked", "System.Threading.Volatile", "System.Threading.ObjectHeader",
     "System.Threading.WaitSubsystem", "System.Threading.LowLevel", "System.Threading.PortableThreadPool",
     "System.Threading.ThreadPoolWorkQueue", "System.Threading.ThreadPool", "System.Threading.ThreadInt64PersistentCounter",
+    "System.Runtime.InteropServices.SafeHandle", // counts who uses it, which orders nobody
+    "System.Threading.ReaderWriterLockSlim", // its own spin lock would order readers with each other
     "System.Diagnostics.Tracing.",
 };
 
@@ -233,15 +275,7 @@ const std::pair<const char*, int> kSystemCalls[] = {
     {"CancelIoEx", 1}, {"SetEvent", kSignals}, {"ReleaseSemaphore", kSignals}, {"ReleaseMutex", kSignals},
 };
 
-extern "C" void HookAcquireAll(void** span)
-{
-    // A ReadOnlySpan<IntPtr>: the address of the first, then how many.
-    void** first = static_cast<void**>(span[0]);
-    int count = *reinterpret_cast<int*>(span + 1);
-    for (int i = 0; i < count; i++) HookAcquire(first[i]);
-}
 extern "C" void HookAcquireThrough(void** p) { HookAcquire(*p); }
-extern "C" void HookReleaseThrough(void** p) { HookRelease(*p); }
 
 class Rewriter
 {
@@ -253,6 +287,7 @@ public:
 
     void Run()
     {
+        if (module.name == "System.Private.CoreLib") LookAtRuntime();
         DefineSignatures();
         HCORENUM types = nullptr;
         mdTypeDef type;
@@ -263,6 +298,9 @@ public:
     }
 
 private:
+    inline static int version = 11;                            // of .NET, 11 for example
+    inline static std::unordered_set<const Edge*> nativeEdges; // whose methods have no IL
+
     ICorProfilerInfo10* profiler;
     ModuleInfo& module;
     IMetaDataImport2* import;
@@ -287,7 +325,7 @@ private:
     std::unordered_set<uint32_t> valueTypes, classTypes;
     bool typesScanned = false;
 
-    mdSignature sigAddressSite, sigAddressSiteSize, sigAddress, sigObject, sigSite, sigObjectTime, sigIfObject, sigNothing, sigCopy, sigFill;
+    mdSignature sigAddressSite, sigAddressSiteSize, sigAddress, sigObject, sigSite, sigObjectTime, sigIfObject, sigIfAddress, sigWaitedMany, sigNothing, sigCopy, sigFill;
 
     mdSignature Signature(std::initializer_list<uint8_t> parameters)
     {
@@ -313,10 +351,66 @@ private:
         sigSite = Signature({i});
         sigObjectTime = Signature({ELEMENT_TYPE_OBJECT, ELEMENT_TYPE_I4});
         sigIfObject = Signature({ELEMENT_TYPE_I4, ELEMENT_TYPE_OBJECT});
+        sigIfAddress = Signature({ELEMENT_TYPE_I4, ELEMENT_TYPE_I});
+        sigWaitedMany = Signature({ELEMENT_TYPE_I4, ELEMENT_TYPE_I, ELEMENT_TYPE_I4});
         sigNothing = Signature({});
         sigCopy = Signature({ref, u1, ref, u1, i, i});
         sigFill = Signature({ref, u1, i, i});
     }
+
+    // --------------------------------------------------------- the runtime --
+
+    // Finds out which methods in kEdges are native in this version, and whether
+    // any is missing: then orders that the program relies on go unseen.
+    void LookAtRuntime()
+    {
+        USHORT major = 0;
+        COR_PRF_RUNTIME_TYPE kind;
+        if (SUCCEEDED(profiler->GetRuntimeInformation(nullptr, &kind, &major, nullptr, nullptr, nullptr, 0, nullptr, nullptr))) version = major;
+        if (version < 8 || version > 11) totals.untested = version;
+        for (const Edge& e : kEdges)
+        {
+            if (!Applies(e)) continue;
+            WCHAR type[256] = {};
+            const char* inner = strchr(e.type, '+');
+            for (size_t i = 0; e.type + i != inner && e.type[i]; i++) type[i] = e.type[i];
+            mdTypeDef owner;
+            HRESULT hr = import->FindTypeDefByName(type, mdTokenNil, &owner);
+            if (inner && SUCCEEDED(hr))
+            {
+                WCHAR name[256] = {};
+                for (size_t i = 0; inner[i + 1]; i++) name[i] = inner[i + 1];
+                hr = import->FindTypeDefByName(name, owner, &owner);
+            }
+            if (FAILED(hr))
+            {
+                // Collections are in an assembly of their own before .NET 11.
+                if (!e.optional && !StartsWith(e.type, "System.Collections.")) totals.unknown.push_back(e.type);
+                continue;
+            }
+            WCHAR name[256] = {};
+            for (size_t i = 0; e.method[i]; i++) name[i] = e.method[i];
+            HCORENUM methods = nullptr;
+            mdMethodDef found;
+            ULONG count, rva;
+            bool any = false;
+            while (import->EnumMethodsWithName(&methods, owner, name, &found, 1, &count) == S_OK && count)
+            {
+                DWORD attributes, implementation;
+                PCCOR_SIGNATURE blob;
+                ULONG size;
+                MethodSig sig;
+                if (FAILED(import->GetMethodProps(found, nullptr, nullptr, 0, nullptr, &attributes, &blob, &size, &rva, &implementation)) ||
+                    !ReadMethodSig(blob, size, sig, nullptr, nullptr) || !IsEdge(e, sig)) continue;
+                any = true;
+                if (!rva || e.callers) nativeEdges.insert(&e);
+            }
+            import->CloseEnum(methods);
+            if (!any && !e.optional) totals.unknown.push_back(std::string(e.type) + "." + e.method);
+        }
+    }
+
+    static bool Applies(const Edge& e) { return version >= e.from && version <= e.to; }
 
     // ------------------------------------------------------------- types --
 
@@ -366,8 +460,11 @@ private:
         const Edge* edge = nullptr;
         if (module.framework)
             for (const Edge& e : kEdges)
-                if (name == e.method && typeName == e.type && sig.parameters.size() == static_cast<size_t>(e.parameters) && IsEdge(e, sig)) edge = &e;
-        if (!memory && !atomics && !edge) return;
+                if (name == e.method && typeName == e.type && Applies(e) && !e.callers && IsEdge(e, sig)) edge = &e;
+        completion = version < 11 && (typeName == "System.Threading.Tasks.Sources.ManualResetValueTaskSourceCore`1" ||
+                                      StartsWith(typeName.c_str(), "System.Threading.Channels.AsyncOperation"));
+        bool synchronized = version < 10 && IsMiSynchronized(implementation);
+        if (!memory && !atomics && !edge && nativeEdges.empty()) return;
 
         body = Method();
         if (!body.Read(il))
@@ -384,9 +481,12 @@ private:
         hasThis = sig.HasThis();
         if (sig.HasThis()) argumentTypes.push_back(kObject);
         for (Sig& p : sig.parameters) argumentTypes.push_back(p);
+        // It allows any number of readers next to one writer.
+        if (typeName == "System.Collections.Hashtable" && (name == "get_Item" || name == "Contains" || name == "ContainsKey" || name == "KeyEquals")) memory = false;
 
         Simulate();
         if (edge) AddEdge(*edge, sig);
+        if (synchronized) Synchronized(type, sig, IsMdStatic(attributes));
         if (initializer)
             for (size_t i = 0; i + 1 < body.code.size(); i++)
                 if (body.code[i].op == CEE_RET) Call(Start(i).before, sigNothing, reinterpret_cast<void*>(&HookStaticsReady));
@@ -395,6 +495,9 @@ private:
 
     static bool IsEdge(const Edge& e, const MethodSig& sig)
     {
+        if (sig.parameters.size() != static_cast<size_t>(e.parameters)) return false;
+        if (!strcmp(e.type, "System.Buffer")) return !sig.generic; // the other counts elements
+        if (!strcmp(e.method, "Join")) return sig.parameters[0] == kInt32;
         // Overloads with as many parameters: the ones on objects and handles.
         if (!strcmp(e.type, "System.Threading.Monitor"))
             return sig.parameters[0] == kObject && (sig.parameters.size() == 1 || sig.parameters[1] == kInt32 || sig.parameters[1][0] == ELEMENT_TYPE_BYREF) &&
@@ -432,11 +535,15 @@ private:
         Append16(to, index);
     }
 
-    static void Argument(Bytes& to, int index)
+    // Of the method that an edge is about. At a call they are in locals.
+    void Argument(Bytes& to, int index)
     {
+        if (calling) return Local(to, CEE_LDLOC, (*calling)[index]);
         AppendOp(to, CEE_LDARG);
         Append16(to, index);
     }
+    const std::vector<int>* calling = nullptr;
+    bool completion = false; // in a type that IsCompletion is about
 
     // A local for this instruction only.
     int Temporary(const Sig& type)
@@ -654,7 +761,10 @@ private:
         if (TypeFromToken(c.owner) != mdtTypeRef && TypeFromToken(c.owner) != mdtTypeDef) return c;
         std::string type = TypeName(import, c.owner), name = Narrow(wide);
         c.locks = (type == "System.Threading.Monitor" && (name == "Enter" || name == "TryEnter" || name == "Wait")) ||
-                  (type == "System.Threading.Lock" && (name == "Enter" || name == "TryEnter" || name == "EnterScope"));
+                  (type == "System.Threading.Lock" && (name == "Enter" || name == "TryEnter" || name == "EnterScope")) ||
+                  (type == "System.Threading.ReaderWriterLockSlim" && (name == "EnterWriteLock" || name == "EnterUpgradeableReadLock"));
+        for (const Edge* e : nativeEdges)
+            if (name == e->method && type == e->type && c.known && IsEdge(*e, c.sig)) c.edge = e;
         c.typeObject = type == "System.Type" && name == "GetTypeFromHandle";
         if (c.sig.parameters.empty() || !IsAddress(c.sig.parameters[0])) return c;
         if (type == "System.Threading.Volatile") c.atomic = name == "Read" ? Atomic::Load : name == "Write" ? Atomic::Store : Atomic::No;
@@ -1093,10 +1203,18 @@ private:
         return module.framework && (f.name == "_keys" || f.name == "_values" || f.name == "_syncRoot" || f.name == "_keyList" || f.name == "_valueList");
     }
 
+    // Before .NET 11, what channels and ManualResetValueTaskSourceCore wait on has
+    // ordinary fields to say that the result is there. That's a race, strictly,
+    // but .NET's own and in every use of them.
+    bool IsCompletion(const Field& f)
+    {
+        return atomics && completion && (f.name == "_continuation" || f.name == "_completed");
+    }
+
     void LoadField(size_t i, mdToken token, const Stack& stack)
     {
         const Field& f = GetField(token);
-        bool isVolatile = IsVolatile(i);
+        bool isVolatile = IsVolatile(i) || IsCompletion(f);
         if (!isVolatile && (!memory || Ignored(f))) return;
         // From a struct on the stack: reading that was the memory access.
         if (stack.empty() || stack.back().empty())
@@ -1122,7 +1240,7 @@ private:
     void StoreField(size_t i, mdToken token)
     {
         const Field& f = GetField(token);
-        bool isVolatile = IsVolatile(i);
+        bool isVolatile = IsVolatile(i) || IsCompletion(f);
         if (!isVolatile && (!memory || Ignored(f))) return;
         Bytes& to = Start(i).before;
         int value = Temporary(f.type);
@@ -1260,9 +1378,12 @@ private:
 
     void CallSite(size_t i, mdToken token)
     {
-        if (!atomics) return;
+        if (!atomics && nativeEdges.empty()) return;
         const Callee& c = GetCallee(token);
         if (c.locks && !module.framework && settings.locks) NameLock(i, c);
+        // Everywhere, as if it were in the method that is called.
+        if (c.edge) return AroundCall(i, c);
+        if (!atomics) return;
         Bytes& to = Start(i).before;
         if (c.io & (kSends | kReceives) && settings.sockets) SystemCall(i, c.io);
         bool signals = c.io & kSignals && c.known && !c.sig.parameters.empty() && c.sig.parameters[0] == kNativeInt;
@@ -1275,10 +1396,88 @@ private:
         }
         AppendOp(to, CEE_DUP);
         if (signals) Call(to, sigAddress, reinterpret_cast<void*>(&HookRelease));
+        if (c.atomic == Atomic::Exchange && memory && c.known && IsNumber(c.sig.parameters[0]))
+        {
+            AppendOp(to, CEE_DUP);
+            Site* site = new Site{module.id, method, body.code[i].offset, 0, static_cast<uint16_t>(SizeOf(c.sig.parameters[0].substr(1))), false, true};
+            totals.sites++;
+            Constant(to, site);
+            Call(to, sigAddressSite, reinterpret_cast<void*>(&HookRead));
+        }
         if (c.atomic == Atomic::Exchange) AppendOp(to, CEE_DUP);
         if (c.atomic == Atomic::Store || c.atomic == Atomic::Exchange) ReleaseBefore(to);
         if (c.atomic == Atomic::Load || c.atomic == Atomic::Exchange) AcquireAfter(i);
         for (size_t n = values.size(); n > 0; n--) Local(to, CEE_LDLOC, values[n - 1]);
+    }
+
+    // Whether an ordinary write next to an Interlocked update of this is reported.
+    // Not of references: pools of objects do that on purpose, and lose one at worst.
+    static bool IsNumber(const Sig& byRef)
+    {
+        return byRef.size() == 2 && byRef[0] == ELEMENT_TYPE_BYREF && byRef[1] >= ELEMENT_TYPE_I1 && byRef[1] <= ELEMENT_TYPE_R8;
+    }
+
+    // For a method that has no code to put the edge in.
+    void AroundCall(size_t i, const Callee& c)
+    {
+        std::vector<Sig> types;
+        if (c.sig.HasThis()) types.push_back(kObject);
+        for (const Sig& p : c.sig.parameters) types.push_back(p);
+        std::vector<int> arguments;
+        for (const Sig& t : types) arguments.push_back(Temporary(t));
+        Bytes& to = Start(i).before;
+        for (size_t n = arguments.size(); n > 0; n--) Local(to, CEE_STLOC, arguments[n - 1]);
+        calling = &arguments;
+        EdgeCode(to, c.edge->entry, c.sig);
+        for (int a : arguments) Local(to, CEE_LDLOC, a);
+        EdgeCode(body.code[i].after, c.edge->exit, c.sig);
+        calling = nullptr;
+    }
+
+    // Before .NET 10, the runtime takes the lock of a synchronized method where
+    // no IL shows it. So this wraps the method in a try and finally of its own.
+    // For a static method the lock is the type's. Only the order is followed
+    // then, and not the order with a lock on typeof.
+    void Synchronized(mdTypeDef type, const MethodSig& sig, bool isStatic)
+    {
+        static std::map<std::pair<ModuleID, mdTypeDef>, char*> keys;
+        auto code = [&](Bytes& to, bool enter)
+        {
+            if (!isStatic) return EdgeCode(to, enter ? "La0K" : "Ur0", sig);
+            char*& key = keys[{module.id, type}];
+            if (!key) key = new char;
+            Constant(to, key);
+            Call(to, sigAddress, enter ? reinterpret_cast<void*>(&HookAcquire) : reinterpret_cast<void*>(&HookRelease));
+        };
+        int end = static_cast<int>(body.code.size()) - 1;
+        bool returns = sig.result[0] != ELEMENT_TYPE_VOID;
+        int result = 0;
+        if (returns)
+        {
+            addedLocals.push_back(sig.result);
+            addedInUse.push_back(true);
+            result = localTypes.size() + addedLocals.size() - 1;
+        }
+        for (int i = 0; i < end; i++)
+            if (body.code[i].op == CEE_RET)
+            {
+                if (returns) Local(body.code[i].before, CEE_STLOC, result);
+                body.code[i].op = CEE_LEAVE;
+                body.code[i].operand = end + 1;
+            }
+        Bytes enter;
+        code(enter, true);
+        body.code[0].before = enter + body.code[0].before;
+        Instruction last = body.code.back(), finally = last, leave = last;
+        finally.op = CEE_ENDFINALLY;
+        code(finally.before, false);
+        leave.op = CEE_RET;
+        if (returns) Local(leave.before, CEE_LDLOC, result);
+        body.code.back() = finally;
+        body.code.push_back(leave);
+        body.code.push_back(last);
+        body.clauses.push_back({2, 0, end, end, end + 1, 0});
+        changed = true;
     }
 
     // Tells the hooks in the method that is called where its lock came from.
@@ -1314,20 +1513,39 @@ private:
             case 'a': Argument(to, *++what - '0'); call(sigObject, &HookAcquire); break;
             case 'R': Argument(to, *++what - '0'); call(sigAddress, &HookRelease); break;
             case 'A': Argument(to, *++what - '0'); call(sigAddress, &HookAcquire); break;
-            case 'D': Argument(to, *++what - '0'); call(sigAddress, &HookReleaseThrough); break;
             case 'E': Argument(to, *++what - '0'); call(sigAddress, &HookAcquireThrough); break;
             case 'i': AppendOp(to, CEE_DUP); Argument(to, 0); call(sigIfObject, &HookAcquireIf); break;
             case 't': AppendOp(to, CEE_DUP); call(sigObject, &HookAcquire); break;
             case 's':
+                AppendOp(to, CEE_DUP);
                 AppendOp(to, CEE_LDARGA);
                 Append16(to, 0);
-                call(sigAddress, &HookAcquireAll);
+                Argument(to, 1);
+                call(sigWaitedMany, &HookWaitedMany);
                 break;
+            case 'o': AppendOp(to, CEE_DUP); Argument(to, *++what - '0'); call(sigIfAddress, &HookWaited); break;
+            case 'h': Argument(to, sig.parameters.size() - 1); AppendOp(to, CEE_LDIND_U1); Argument(to, 0); call(sigIfObject, &HookMonitorTaken); break;
+            case 'H': Argument(to, 0); call(sigObject, &HookMonitorFree); break;
+            case 'e': call(sigNothing, &HookThreadEnds); break;
+            case 'j': AppendOp(to, CEE_DUP); Argument(to, 0); call(sigIfObject, &HookWriterTaken); break;
+            case 'J': AppendOp(to, CEE_DUP); Argument(to, 0); call(sigIfObject, &HookUpgraderTaken); break;
+            case 'q': Argument(to, 0); call(sigObject, &HookReaderLeaves); break;
+            case 'Q': Argument(to, 0); call(sigObject, &HookUpgraderLeaves); break;
             case 'L': Argument(to, 0); call(sigObject, &HookLockAsk); break;
             case 'T': Argument(to, 0); call(sigObject, &HookLockTry); break;
             case 'N': Argument(to, 0); Argument(to, 1); call(sigObjectTime, &HookLockTryFor); break;
             case 'K': Argument(to, 0); call(sigObject, &HookLockTaken); break;
             case 'k': AppendOp(to, CEE_DUP); Argument(to, 0); call(sigIfObject, &HookLockTakenIf); break;
+            case 'b':
+                for (bool lock : {false, true})
+                {
+                    Argument(to, 2);
+                    AppendOp(to, CEE_LDIND_U1);
+                    Argument(to, 0);
+                    if (lock) call(sigIfObject, &HookLockTakenIf);
+                    else call(sigIfObject, &HookAcquireIf);
+                }
+                break;
             case 'U': Argument(to, 0); call(sigObject, &HookLockFree); break;
             case 'W': Argument(to, 0); call(sigObject, &HookLockWait); break;
             case 'w': Argument(to, 0); call(sigObject, &HookLockWaited); break;

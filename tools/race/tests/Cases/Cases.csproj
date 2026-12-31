@@ -2,5 +2,11 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Any version of .NET from 8, as versions.sh does. -->
+    <TargetFramework Condition="'$(FRAMEWORK)' != ''">$(FRAMEWORK)</TargetFramework>
+    <LangVersion>preview</LangVersion>
   </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <Compile Include="../Lock.cs" />
+  </ItemGroup>
 </Project>

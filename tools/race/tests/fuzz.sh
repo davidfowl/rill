@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
 # Runs random programs that take locks, and compares what the detector reports with what each
 # program knows about itself: fuzz.sh <seeds one at a time> <seeds together> <first seed>.
-# Needs build.sh first. RACE is as in run.sh. To look into a difference:
+# Needs build.sh first. RACE and FRAMEWORK are as in run.sh. To look into a difference:
 #   dotnet bin/race.dll obj/fuzz/Fuzz.dll <mode> <seed> trace
 # and see FUZZ_WITHOUT in Fuzz/Program.cs.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 turns=${1:-100} together=${2:-20} first=${3:-1}
-dotnet build tests/Fuzz -c Release -o obj/fuzz --nologo -v q >/dev/null || exit 1
+fuzz=obj/fuzz${FRAMEWORK:-}
+dotnet build tests/Fuzz -c Release -o "$fuzz" --nologo -v q >/dev/null || exit 1
 out=$(mktemp -d)
 race=${RACE:-dotnet bin/race.dll}
-export out race
+export out race fuzz
 
 check()
 {
     local file=$out/$1.$2 want got=clean
-    $race obj/fuzz/Fuzz.dll "$1" "$2" >"$file.output" 2>"$file"
+    $race $fuzz/Fuzz.dll "$1" "$2" >"$file.output" 2>"$file"
     want=$(tail -1 "$file.output" | tr -d '\r')
     grep -q '^WARNING: POSSIBLE DEADLOCK' "$file" && got=possible
     grep -q '^DEADLOCK' "$file" && got=stuck

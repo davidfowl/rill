@@ -58,11 +58,11 @@ and then lock A:
 
 If threads really are waiting for each other, it says `DEADLOCK` within about a second. The program stays stuck, as it would without the tool. `--stop-on-deadlock` ends it, which is useful in CI.
 
-It follows `lock`, `Monitor`, `Lock` and synchronized methods, and cycles of up to five threads. It says nothing when a lock that both threads hold keeps them apart, when one side gives up after a while, as `TryEnter` can, or when a single thread uses both orders.
+It follows `lock`, `Monitor`, `Lock` and synchronized methods, the write and upgradeable read locks of `ReaderWriterLockSlim`, and cycles of up to five threads. It says nothing when a lock that both threads hold keeps them apart, when one side gives up after a while, as `TryEnter` can, or when a single thread uses both orders.
 
 `Monitor.Wait` is easy to overlook. It lets go of its own lock only, keeps the others, and needs its own back before it returns. The report says so when that is one of the two steps.
 
-**It doesn't see waits for anything but these locks.** Blocking on a task with `.Result` or `.Wait()`, joining a thread that needs your lock, a semaphore, an event and `ReaderWriterLockSlim` can all deadlock without a report.
+**It doesn't see waits for anything but these locks.** Blocking on a task with `.Result` or `.Wait()`, joining a thread that needs your lock, a semaphore, an event and the read locks of `ReaderWriterLockSlim` can all deadlock without a report.
 
 **A report may be impossible in practice.** Two orders that something else keeps apart, such as a startup phase that has ended, are still reported. Hide one with `--suppress`.
 
@@ -101,6 +101,10 @@ This is the short version. [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
 
 **On Windows, a call through an unmanaged function pointer** counts as sending and receiving, because parts of Winsock can only be called that way. That can also hide a race.
 
+**An `Interlocked` update next to an ordinary write** of the same number is reported, because one of them can get lost. It says `Interlocked update` in place of read or write. For references it says nothing, since pools of objects do that on purpose.
+
+**A read lock doesn't order readers with each other.** So two threads that write under the read lock of a `ReaderWriterLockSlim` are a race.
+
 **`Volatile` on one side only** is not reported. The .NET memory model gives an atomic plain access more meaning than C++ does, and code relies on it.
 
 ## Tradeoffs
@@ -116,7 +120,8 @@ This is the short version. [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
 | A word touched after its entry was reused | The shadow table has a fixed size of 128 MB. `RACE_SHADOW_MB` changes it |
 | Parts of a copy over 4 KB | Only some of its words are checked |
 | Races inside the framework, or on native memory it allocated by other means than `NativeMemory` | It isn't instrumented, or the allocator isn't known |
-| Code from `DynamicMethod` and compiled expressions | It belongs to no module |
+| Code from `DynamicMethod` and compiled expressions | It belongs to no module. Before .NET 10, that includes the locks it takes: races under them are right, but it can miss a deadlock |
+| Order that isn't meant, such as two tasks that both got an id from one counter | An `Interlocked` operation orders threads whatever it is for |
 
 **It says when it runs out of room.** After one of these, a line that starts with `race: something may be missed` appears once, because no reports no longer means much:
 
@@ -125,10 +130,11 @@ This is the short version. [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
 - more than about a million different stacks
 - too many reports waiting to be written
 - a method of your program that the detector can't read
+- a version of .NET that isn't tested, or has other names inside than expected
 
 The rows in the table above are normal in any longer run, so they give no such line. `--verbose` prints numbers for some of them at the end.
 
-**What it reports may be harmless.** A lazily set field that every thread would set to the same value is a data race and will be reported. Use `Volatile` to say that it is meant, or `--suppress`. It does not understand a bare `Interlocked.MemoryBarrier`, so code ordered only by one is reported.
+**What it reports may be harmless.** A lazily set field that every thread would set to the same value is a data race and will be reported. Use `Volatile` to say that it is meant, or `--suppress`. Newtonsoft.Json has several of these, for example: a file with the line `Newtonsoft.Json.*` hides them. It does not understand a bare `Interlocked.MemoryBarrier`, so code ordered only by one is reported.
 
 **It is slow.** These are tight loops on one 4-CPU x64 cloud machine, so they are close to the worst case. A program that waits for I/O slows down much less.
 
@@ -152,7 +158,9 @@ A small ASP.NET Core program took 2.3 s instead of 1.3 s, including startup. The
 | Linux with glibc | Yes | Yes | glibc 2.28 or later, such as RHEL 8, Debian 10 and Ubuntu 20.04 |
 | Linux with musl | Yes | Yes | Alpine. CI runs the test cases there but not Rill's suite |
 
-There is no 32-bit version. CI builds the package on each of the eight, installs it and tests that, with .NET 11. Programs on other versions of .NET aren't tested. The detector relies on names inside the framework that can change between versions.
+There is no 32-bit version. CI builds the package on each of the eight, installs it and tests that.
+
+**It works with .NET 8, 9, 10 and 11.** CI runs all of the cases on each, on every platform but Alpine, which has .NET 11 only. The detector relies on about 70 names inside the framework, and some differ between versions. On a version it doesn't know, it says so instead of giving wrong reports in silence. A future .NET will probably need a small change here.
 
 **Windows x64 reads stacks in another way.** Elsewhere, compiled .NET code links its stack frames together, and the detector follows the links. On Windows x64 it doesn't, so the detector uses the unwind tables that Windows keeps for exceptions. They are slow to read, so each thread remembers the answer for each place in the code until the next garbage collection.
 
@@ -181,13 +189,30 @@ docker run --rm -v "$PWD:/rill" almalinux:8 sh /rill/tools/race/tests/container.
 
 ## Tests
 
-`tests/run.sh` runs 71 small programs, each three times. The 16 racy ones and the 20 that deadlock or could must be reported and the 35 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. To add a case, add a method to [Cases](tests/Cases/Program.cs).
+`tests/run.sh` runs 87 small programs, each three times. The 20 racy ones and the 23 that deadlock or could must be reported and the 44 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. `tests/versions.sh` runs them on .NET 8, 9 and 10. To add a case, add a method to [Cases](tests/Cases/Program.cs).
 
 `tests/fuzz.sh` tests the deadlock half with [random programs](tests/Fuzz/Program.cs). They take and leave locks in every way there is, with collections and exceptions in between, and write down what each thread did. A slow and simple search then says whether that could deadlock, and the detector must say the same. CI runs 80 of them on each platform. The same number always makes the same program, though threads that run at the same time can still take turns differently.
 
 When this was new, it disagreed with the detector about half of the programs that could deadlock. The detector took a `TryEnter` without a limit for one that gives up, and didn't know that `Monitor.Wait` takes its lock again. The cases written for those also showed that a thread whose `Enter` was ended by `Thread.Interrupt` still counted as waiting, which could report a deadlock that wasn't there. All three are fixed.
 
 Making the detector admit its limits found two more. A `ConcurrentDictionary` takes all of its locks each time it grows, up to 1,024, and a dozen large ones used up the room for everyone else's. And each `Task.Wait` that really waited left behind a lock that the thread seemed to hold forever, which hid deadlocks and could make one up. `run.sh` now checks that no lock is left over at the end.
+
+### Other people's programs
+
+Tests by the same author as the code share its blind spots, so two kinds of programs came from elsewhere.
+
+**[SharpDetect](https://github.com/acizmarik/sharpdetect)** is another race and deadlock detector for .NET, also a CLR profiler. Its tests are 240 small programs that say in their name whether there is a race. The first run here gave 7 false races, and they led to most of the entries for older versions, `WaitAny`, abandoned mutexes and read locks. There are none now. 17 of the programs still get no report on .NET 10 where SharpDetect's authors expect one:
+
+| Programs | Why |
+|---:|---|
+| 8 | They order threads in a way that SharpDetect doesn't follow, such as `Volatile` on an array element. This detector does, so to it they are correct |
+| 3 | They collect garbage between the two accesses |
+| 2 | An ordinary write to a flag that is read with `Volatile` |
+| 1 | A `CompareExchange` that fails counts as order here |
+| 1 | It needs a preview feature of .NET 10 |
+| 2 | They deadlock on `Thread.Join` |
+
+**A web program** sends 900 requests, 24 at a time, through ASP.NET Core, Entity Framework Core, Dapper, Serilog, Polly, MediatR, AutoMapper, FluentValidation and Newtonsoft.Json. On each version of .NET the only races reported are in Newtonsoft.Json, which fills fields on demand without a lock. The run also found that .NET's dependency injection takes locks in code made at run time, which used to look like locks that were never let go of on .NET 8 and 9.
 
 ### What it found
 
