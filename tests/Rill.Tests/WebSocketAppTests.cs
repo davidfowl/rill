@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using Rill;
@@ -50,9 +52,9 @@ static class WebSocketAppTests
         foreach (var kind in Enum.GetValues<WebSocketLayers>())
         {
             layers = kind;
-            if (!Task.WhenAll(Careless(), Broadcasts(), Closes(), Cancels(), Faults()).Wait(30_000)) throw new TimeoutException("WebSocket apps");
+            if (!Task.WhenAll(Careless(), Broadcasts(), Closes(), Cancels(), Faults(), Floods()).Wait(30_000)) throw new TimeoutException("WebSocket apps");
         }
-        Console.WriteLine("WebSocket apps: blocking, concurrent sends, partial messages, closes, cancellation and faults passed");
+        Console.WriteLine("WebSocket apps: blocking, concurrent sends, partial messages, closes, cancellation, faults and floods passed");
     }
 
     // A handler that blocks, leaves the context and reads in tiny pieces.
@@ -190,5 +192,36 @@ static class WebSocketAppTests
         try { await Receive(client); throw new Exception("WebSocket apps: a fault closed politely"); }
         catch (WebSocketException) { }
         await Ended(server, faults: 1);
+    }
+
+    // Empty messages still take memory, so they must stop the reads too.
+    static async Task Floods()
+    {
+        const int Messages = 2_000_000;
+        var release = new TaskCompletionSource();
+        var received = new TaskCompletionSource<int>();
+        using var server = Serve(async socket =>
+        {
+            await release.Task;
+            int count = 0;
+            while ((await socket.ReceiveAsync(Memory<byte>.Empty, default)).MessageType != WebSocketMessageType.Close) count++;
+            received.SetResult(count);
+        });
+        using var client = new Socket(SocketType.Stream, ProtocolType.Tcp) { SendBufferSize = 64 * 1024 };
+        await client.ConnectAsync(IPAddress.Loopback, server.Port);
+        await client.SendAsync(Encoding.ASCII.GetBytes("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+            "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"));
+        Check(await client.ReceiveAsync(new byte[1024]) > 0, "upgrade");
+        var frames = new byte[6 * (Messages + 1)];
+        for (int i = 0; i < Messages; i++) (frames[i * 6], frames[i * 6 + 1]) = (0x82, 0x80);
+        (frames[^6], frames[^5]) = (0x88, 0x80);
+        var sending = Task.Run(async () =>
+        {
+            for (int at = 0; at < frames.Length;) at += await client.SendAsync(frames.AsMemory(at));
+        });
+        Check(await Task.WhenAny(sending, Task.Delay(1500)) != sending, "an app that is not reading did not slow the client down");
+        release.SetResult();
+        await sending;
+        Check(await received.Task == Messages, "messages after a flood");
     }
 }

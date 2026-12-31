@@ -22,7 +22,11 @@ internal readonly struct ChannelProtocol : IProtocol<ChannelState>
 internal sealed class ChannelMessageSocket(Func<IMessageSocket, Task> handler) : IMessageSocket
 {
     // Each item owns a pooled array, and passes it on with the item.
-    readonly record struct Item(Opcode Type, byte[] Array, int Length);
+    readonly record struct Item(Opcode Type, byte[] Array, int Length)
+    {
+        // What it holds in memory. An empty message counts too, or a client could queue any number.
+        internal int Cost => 64 + Array.Length;
+    }
     static readonly UnboundedChannelOptions anyPending = new() { SingleReader = true, SingleWriter = true };
     static readonly BoundedChannelOptions fewPending = new(8) { SingleReader = true, SingleWriter = true };
 
@@ -88,7 +92,7 @@ internal sealed class ChannelMessageSocket(Func<IMessageSocket, Task> handler) :
     {
         reading = item;
         // The worker stopped reading because too much was queued. Let it go on.
-        if (Interlocked.Add(ref queued, -item.Length) <= WebSocketWire.Window / 2 && Volatile.Read(ref stalled) != 0 &&
+        if (Interlocked.Add(ref queued, -item.Cost) <= WebSocketWire.Window / 2 && Volatile.Read(ref stalled) != 0 &&
             Interlocked.Exchange(ref stalled, 0) != 0) waker.Wake();
         return new(item.Type, item.Array.AsMemory(0, item.Length));
     }
@@ -208,7 +212,7 @@ internal sealed class ChannelMessageSocket(Func<IMessageSocket, Task> handler) :
             Return(ref item);
             return 1007;
         }
-        full = Interlocked.Add(ref queued, item.Length) > WebSocketWire.Window;
+        full = Interlocked.Add(ref queued, item.Cost) > WebSocketWire.Window;
         incoming.Writer.TryWrite(item);
         if (!full) return 0;
         // The app may have caught up before it could see this, and then nobody would wake us.
