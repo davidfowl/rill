@@ -210,21 +210,9 @@ When this was new, it disagreed with the detector about half of the programs tha
 
 Making the detector admit its limits found two more. A `ConcurrentDictionary` takes all of its locks each time it grows, up to 1,024, and a dozen large ones used up the room for everyone else's. And each `Task.Wait` that really waited left behind a lock that the thread seemed to hold forever, which hid deadlocks and could make one up. `run.sh` now checks that no lock is left over at the end.
 
-### Other people's programs
+### Other people's code
 
-Tests by the same author as the code share its blind spots, so two kinds of programs came from elsewhere.
-
-**[SharpDetect](https://github.com/acizmarik/sharpdetect)** is another race and deadlock detector for .NET, also a CLR profiler. Its tests are 240 small programs that say in their name whether there is a race. The first run here gave 7 false races, and they led to most of the entries for older versions, `WaitAny`, abandoned mutexes and read locks. There are none now. 15 of the programs still get no report on .NET 10 where SharpDetect's authors expect one:
-
-| Programs | Why |
-|---:|---|
-| 8 | They order threads in a way that SharpDetect doesn't follow, such as `Volatile` on an array element. This detector does, so to it they are correct |
-| 3 | They collect garbage between the two accesses |
-| 2 | An ordinary write to a flag that is read with `Volatile` |
-| 1 | A `CompareExchange` that fails counts as order here |
-| 1 | It needs a preview feature of .NET 10 |
-
-**A web program** sends 900 requests, 24 at a time, through ASP.NET Core, Entity Framework Core, Dapper, Serilog, Polly, MediatR, AutoMapper, FluentValidation and Newtonsoft.Json. On each version of .NET the only races reported are in Newtonsoft.Json, which fills fields on demand without a lock. The run also found that .NET's dependency injection takes locks in code made at run time, which used to look like locks that were never let go of on .NET 8 and 9.
+Tests by the same author as the tool share its blind spots, so it also runs on code from elsewhere. A web program sends 900 requests, 24 at a time, through ASP.NET Core, Entity Framework Core, Dapper, Serilog, Polly, MediatR, AutoMapper, FluentValidation and Newtonsoft.Json. On each version of .NET the only races reported are in Newtonsoft.Json, which fills fields on demand without a lock. The run also found that .NET's dependency injection takes locks in code made at run time, which used to look like locks that were never let go of on .NET 8 and 9.
 
 ### What it found
 
