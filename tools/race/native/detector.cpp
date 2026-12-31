@@ -308,10 +308,16 @@ inline int Capture(Thread* t, void* frame, uintptr_t* frames, uint64_t* hash)
         h = Add(h, pc);
         if (n == kMaxFrames || stack < t->stackLow || stack + 8 > t->stackHigh) break;
         Unwind& u = t->unwinds[(pc ^ pc >> 10) & 1023];
-        if (u.pc != pc) u = FindUnwind(pc, stack, pointer);
+        if (u.pc != pc) u = FindUnwind(pc);
+        if (!u.caller) break;
         uintptr_t caller = (u.fromFrame ? pointer : stack) + u.caller;
-        if (caller <= stack || caller > t->stackHigh || u.saved > caller - stack) break;
-        if (u.saved) pointer = *reinterpret_cast<uintptr_t*>(caller - u.saved);
+        if (caller <= stack || caller > t->stackHigh) break;
+        if (u.saved != Unwind::kUnchanged)
+        {
+            uintptr_t saved = caller - u.saved;
+            if (saved < stack || saved + 8 > t->stackHigh) break;
+            pointer = *reinterpret_cast<uintptr_t*>(saved);
+        }
         pc = *reinterpret_cast<uintptr_t*>(caller - 8);
         stack = caller;
     }

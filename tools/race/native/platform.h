@@ -49,11 +49,13 @@ const char* Setting(const char* name); // null if it's empty or not set
 // How to get from a call to the caller of the method that makes it.
 struct Unwind
 {
+    static constexpr int32_t kUnchanged = INT32_MIN; // the frame pointer is the caller's
+
     uintptr_t pc;       // the call returns to here, 0 if this entry is free
-    uint32_t caller;    // the caller's stack pointer, from this one's or its frame pointer
-    uint16_t saved;     // how far below that the caller's frame pointer is, 0 if it's unchanged
+    int32_t caller;     // the caller's stack pointer, from this one's or its frame pointer. 0 if it isn't known
+    int32_t saved;      // how far below that the caller's frame pointer is, which can be above
     bool fromFrame;
 };
-Unwind FindUnwind(uintptr_t pc, uintptr_t stack, uintptr_t frame);
+Unwind FindUnwind(uintptr_t pc);
 #endif
 }

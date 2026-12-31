@@ -207,7 +207,7 @@ docker run --rm -v "$PWD:/rill" almalinux:8 sh /rill/tools/race/tests/container.
 
 ## Tests
 
-`tests/run.sh` runs 104 small programs, each three times. The 23 racy ones and the 32 that deadlock or could must be reported and the 49 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. `tests/versions.sh` runs them and the random programs below on .NET 8, 9 and 10. To add a case, add a method to [Cases](tests/Cases/Program.cs).
+`tests/run.sh` runs 105 small programs, each three times. The 24 racy ones and the 32 that deadlock or could must be reported and the 49 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. `tests/versions.sh` runs them and the random programs below on .NET 8, 9 and 10. To add a case, add a method to [Cases](tests/Cases/Program.cs).
 
 `tests/fuzz.sh` tests the deadlock half with [random programs](tests/Fuzz/Program.cs). They take and leave locks in every way there is, with collections and exceptions in between, and write down what each thread did. A slow and simple search then says whether that could deadlock, and the detector must say the same. CI runs 80 of them on each platform. The same number always makes the same program, though threads that run at the same time can still take turns differently.
 

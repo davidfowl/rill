@@ -96,6 +96,7 @@ var cases = new Dictionary<string, Action>
     ["clean-synchronized-loop"] = Clean.SynchronizedLoop,
     ["clean-object-pool"] = Clean.ObjectPool,
     ["racy-reference"] = Racy.Reference,
+    ["racy-filter"] = Racy.Filter,
     ["clean-fill"] = Clean.Fill,
     ["racy-fill"] = Racy.Fill,
     ["racy-copy-block"] = Racy.CopyBlock,
@@ -697,6 +698,23 @@ static class Racy
     }
 
     // Only the reference is a race. That the box is whole is guaranteed.
+    // The stack has what Windows puts there when a program uses a null reference. The
+    // stackalloc moves it, since how much that is depends on where the stack ends.
+    public static void Filter()
+    {
+        var box = new Box();
+        Run.Together(() => Faults(box), () => Faults(box));
+        static void Faults(Box box) { for (int i = 1; i < 300; i++) Fault(box, i); }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static unsafe void Fault(Box box, int size)
+        {
+            byte* p = stackalloc byte[size];
+            Box? none = null;
+            try { none!.Value = 1; }
+            catch (NullReferenceException) when (++box.Value > p[size - 1]) { box.Value++; }
+        }
+    }
+
     public static void Reference()
     {
         Box? shared = null;
