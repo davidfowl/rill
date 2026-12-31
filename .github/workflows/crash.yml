@@ -17,6 +17,7 @@ jobs:
       - run: tools/race/build.sh
       - name: Find the module that crashes
         run: |
+          set +e +o pipefail
           cd tools/race
           dotnet build tests/Rewrite -c Release -o obj/rewrite --nologo -v q
           cdb="/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"; ls -la "$cdb"
@@ -30,6 +31,6 @@ jobs:
           done
           for s in "1.dll" "bin/race.dll 4.dll"; do
             echo "=== $s"
-            timeout 240 "$cdb" -o -g -G -c 'sxd ld;sxd clr;sxe -c ".echo ==AV;r rip,rcx,rdx,r8;u @rip L1;k 14;gn" av;g' "C:\\Program Files\\dotnet\\dotnet.exe" $s > log 2>&1 || true
+            timeout 240 "$cdb" -o -g -G -c 'sxd ld;sxd clr;sxe -c ".echo ==AV;r rip,rcx,rdx,r8;u @rip L1;k 14;gn" av;g' "C:\\Program Files\\dotnet\\dotnet.exe" $s > log 2>&1
             grep -n "==AV" log | wc -l; L=$(grep -n "==AV" log | tail -1 | cut -d: -f1); tail -n +$L log | head -40; echo "--- end"; tail -5 log
           done
