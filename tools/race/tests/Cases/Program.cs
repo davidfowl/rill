@@ -57,6 +57,7 @@ var cases = new Dictionary<string, Action>
     ["deadlock-after-gc"] = Deadlocks.AfterCollections,
     ["deadlock-inside-gc"] = Deadlocks.HeldInCollections,
     ["deadlock-exception"] = Deadlocks.AfterException,
+    ["deadlock-try-taken"] = Deadlocks.TryTaken,
     ["deadlock-try-forever"] = Deadlocks.TryForever,
     ["deadlock-exception-in-method"] = Deadlocks.SynchronizedThrows,
     ["racy-interlocked"] = Racy.PlainWriteAndInterlocked,
@@ -272,6 +273,19 @@ static class Deadlocks
             try { a.Throw(true); } catch (InvalidOperationException) { }
             if (a.Throw(false) + a.Both() != 3) throw new Exception("wrong result");
         }, () => b.Both());
+    }
+
+    // It gave up on no lock, so it holds one like any other.
+    public static void TryTaken()
+    {
+        object a = new(), b = new();
+        InTurn(() =>
+        {
+            bool taken = false;
+            Monitor.TryEnter(a, ref taken);
+            lock (b) { }
+            Monitor.Exit(a);
+        }, () => { lock (b) lock (a) { } });
     }
 
     // TryEnter without a limit never gives up, so it is no different from Enter.

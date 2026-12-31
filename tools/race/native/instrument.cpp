@@ -160,7 +160,7 @@ struct Edge
 // P: about to join thread 0, Y: about to wait for tasks, for the milliseconds
 // in 1 or until cancelled by 2, V: this is one of them, G: about to have the
 // promise in 0 wait for tasks, y: no longer waits
-// b: like i and k, but the result is in the bool that argument 2 points to
+// b: like i and k, but the result is in the bool that the last argument points to
 // (/): stop and resume following synchronization, x/X: the same for deadlocks,
 // f/m: memory freed/allocated
 const Edge kEdges[] = {
@@ -176,6 +176,7 @@ const Edge kEdges[] = {
     {"System.Threading.Monitor", "Enter", 2, "L", "a0K", 0, 9, false, true},
     {"System.Threading.Monitor", "TryEnter", 1, "T", "ik", 0, 9, false, true},
     {"System.Threading.Monitor", "TryEnter", 2, "N", "ik", 0, 9, false, true},
+    {"System.Threading.Monitor", "TryEnter", 2, "T", "b", 0, 9, false, true}, // with a ref bool
     {"System.Threading.Monitor", "TryEnter", 3, "N", "b", 0, 9, false, true},
     {"System.Threading.Monitor", "ReliableEnter", 2, "", "h", 0, 9},
     {"System.Threading.Monitor", "ReliableEnterTimeout", 3, "", "h", 0, 9},
@@ -586,7 +587,7 @@ private:
         // Overloads with as many parameters: the ones on objects and handles.
         if (!strcmp(e.type, "System.Threading.Monitor"))
             return sig.parameters[0] == kObject && (sig.parameters.size() == 1 || sig.parameters[1] == kInt32 || sig.parameters[1][0] == ELEMENT_TYPE_BYREF) &&
-                   !(e.exit[0] == 'i' && sig.parameters.size() == 2 && sig.parameters[1] != kInt32);
+                   (sig.parameters.size() != 2 || strcmp(e.method, "TryEnter") || (e.exit[0] == 'i') == (sig.parameters[1] == kInt32));
         if (!strcmp(e.type, "System.Threading.WaitSubsystem")) return sig.parameters[0] == kNativeInt;
         return true;
     }
@@ -1668,7 +1669,7 @@ private:
             case 'b':
                 for (bool lock : {false, true})
                 {
-                    Argument(to, 2);
+                    Argument(to, sig.parameters.size() - 1);
                     AppendOp(to, CEE_LDIND_U1);
                     Argument(to, 0);
                     if (lock) call(sigIfObject, &HookLockTakenIf);
