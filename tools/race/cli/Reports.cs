@@ -10,7 +10,7 @@ record LockCycle(bool Stuck, int Pid, LockStep[] Steps);
 record LockStep(int Thread, string ThreadName, Frame[] Holds, Frame[] Asks, bool Back, string Type, LockName? HoldsLock, LockName? AsksLock);
 record LockName(string Kind, string Name, bool Element, string Module, int Method, int Offset, int Local);
 record Limit(string Missed);
-record Access(bool Write, int Thread, string ThreadName, string Member, Frame[] Frames);
+record Access(bool Write, int Thread, string ThreadName, string Member, Frame[] Frames, bool Atomic = false);
 record Frame(string Module, int Token, int Offset, string Name, bool Framework);
 
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
@@ -173,7 +173,7 @@ sealed partial class Reports
     string Describe(Access access, string prefix, out string where)
     {
         var text = new StringBuilder();
-        string kind = access.Write ? "write" : "read";
+        string kind = access.Write ? "write" : access.Atomic ? "Interlocked update" : "read";
         text.Append(prefix.Length > 0 ? prefix + kind : char.ToUpperInvariant(kind[0]) + kind[1..]);
         if (access.Member.Length > 0) text.Append($" of {Pretty(access.Member)}");
         text.Append($" by thread {access.Thread}");

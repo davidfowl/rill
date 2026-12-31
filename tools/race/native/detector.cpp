@@ -630,6 +630,76 @@ void HookAcquireRelease(void* key)
     HookRelease(key);
 }
 
+// A thread that ends without letting go of a mutex wrote nothing down about it.
+// So who gets one like that comes after every thread that has ended.
+static SpinLock endedLock;
+static uint64_t endedClock[kMaxThreads];
+
+void HookThreadEnds()
+{
+    Thread* t = Self();
+    std::lock_guard<SpinLock> hold(endedLock);
+    Join(endedClock, t->clock, threadsUsed.load());
+    t->clock[t->slot]++;
+}
+
+static void AfterEnded()
+{
+    Thread* t = Self();
+    std::lock_guard<SpinLock> hold(endedLock);
+    Join(t->clock, endedClock, threadsUsed.load());
+}
+
+constexpr int32_t kAbandoned = 0x80, kTimedOut = 0x102;
+
+void HookWaited(int32_t result, void* handle)
+{
+    if (result < 0 || result == kTimedOut) return;
+    HookAcquire(handle);
+    if (result == kAbandoned) AfterEnded();
+}
+
+void HookWaitedMany(int32_t result, void** span, int32_t all)
+{
+    // A ReadOnlySpan<IntPtr>: the address of the first, then how many.
+    void** handles = static_cast<void**>(span[0]);
+    int count = *reinterpret_cast<int*>(span + 1);
+    if (result < 0 || result == kTimedOut) return;
+    bool abandoned = result >= kAbandoned && result < kAbandoned + count;
+    if (abandoned) AfterEnded();
+    if (all & 0xFF)
+        for (int i = 0; i < count; i++) HookAcquire(handles[i]);
+    else if ((result -= abandoned ? kAbandoned : 0) < count)
+        HookAcquire(handles[result]);
+}
+
+// Three clocks: of the writers at the lock's own address, and of the readers and
+// the upgradeable readers at the next ones, which nothing else uses.
+static void* Readers(void* lock) { return static_cast<char*>(lock) + 1; }
+static void* Upgraders(void* lock) { return static_cast<char*>(lock) + 2; }
+
+void HookWriterTaken(int32_t taken, void* lock)
+{
+    if (!(taken & 0xFF)) return;
+    HookAcquire(lock);
+    HookAcquire(Readers(lock));
+}
+
+void HookUpgraderTaken(int32_t taken, void* lock)
+{
+    if (!(taken & 0xFF)) return;
+    HookAcquire(lock);
+    HookAcquire(Upgraders(lock));
+}
+
+void HookReaderLeaves(void* lock) { HookRelease(Readers(lock)); }
+
+void HookUpgraderLeaves(void* lock)
+{
+    HookRelease(Readers(lock));
+    HookRelease(Upgraders(lock));
+}
+
 void HookIgnoreEnter() { Self()->ignoreSync++; }
 
 void HookIgnoreLeave() { Self()->ignoreSync--; }

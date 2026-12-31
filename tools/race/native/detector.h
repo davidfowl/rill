@@ -17,6 +17,7 @@ struct Site
     uint32_t member;      // field or type token, or 0
     uint16_t size;        // bytes, or 0 when the hook is given the size
     bool write;
+    bool atomic = false;  // an Interlocked update: then write is false, so that only plain writes race with it
 };
 
 // One side of a race, as handed to the reporter.
@@ -80,6 +81,15 @@ extern "C"
     void HookAcquireIf(int32_t taken, void* key);
     void HookRelease(void* key);
     void HookAcquireRelease(void* key);
+    // A wait on handles is over: the runtime's result, and which it was for.
+    void HookWaited(int32_t result, void* handle);
+    void HookWaitedMany(int32_t result, void** span, int32_t all);
+    void HookThreadEnds();
+    // ReaderWriterLockSlim, where readers aren't ordered with each other.
+    void HookWriterTaken(int32_t taken, void* lock);
+    void HookUpgraderTaken(int32_t taken, void* lock);
+    void HookReaderLeaves(void* lock);
+    void HookUpgraderLeaves(void* lock);
 
     void HookIgnoreEnter();
     void HookIgnoreLeave();

@@ -125,6 +125,12 @@ public:
         if (module) modules[id] = module;
         totals.modules += added.modules, totals.methods += added.methods, totals.sites += added.sites;
         totals.atomics += added.atomics, totals.skipped += added.skipped, totals.failed += added.failed;
+        if (!added.unknown.empty())
+        {
+            std::string names;
+            for (const std::string& n : added.unknown) names += (names.empty() ? "" : ", ") + n;
+            Missed("this version of .NET isn't known, and reports may be wrong. It has no " + names);
+        }
         if (module && !module->framework && added.failed) Missed(std::to_string(added.failed) + " methods of " + module->name + " couldn't be read, and aren't checked");
         if (verbose && module)
             fprintf(log, "#%s%s: %zu methods, %zu accesses, %zu atomics, %zu skipped, %zu failed\n", module->name.c_str(),
@@ -439,7 +445,8 @@ private:
                     Frame frame;
                     if (!Resolve(stack.frames[f], frame)) continue;
                     // The methods of the lock itself say nothing.
-                    if (frames.empty() && (frame.name.rfind("System.Threading.Monitor.", 0) == 0 || frame.name.rfind("System.Threading.Lock", 0) == 0)) continue;
+                    if (frames.empty() && (frame.name.rfind("System.Threading.Monitor.", 0) == 0 || frame.name.rfind("System.Threading.Lock", 0) == 0 ||
+                                           frame.name.rfind("System.Threading.ReaderWriterLockSlim.", 0) == 0)) continue;
                     frames.push_back(frame);
                 }
                 users |= !frames.empty() && !frames[0].module->framework;
@@ -459,6 +466,7 @@ private:
         if (access.site->member) member = MemberName(frames[0].module->import, access.site->member);
         std::string to = "{\"write\":";
         to += access.write ? "true" : "false";
+        if (access.site->atomic) to += ",\"atomic\":true";
         to += ",\"thread\":" + std::to_string(access.thread) + ",\"threadName\":" + Quote(access.threadName) + ",\"member\":" + Quote(member) + ",\"frames\":";
         return to + Describe(frames) + "}";
     }

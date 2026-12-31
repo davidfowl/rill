@@ -110,6 +110,17 @@ jobs:
       - name: Look for races in sends from any thread, with delays
         if: ${{ !contains(matrix.rid, 'musl') }}
         run: dotnet tools/race/bin/race.dll --delay=100 tests/Rill.Tests/bin/Release/net11.0/Rill.Tests.dll output
+      - uses: actions/setup-dotnet@v4
+        if: ${{ !contains(matrix.rid, 'musl') }}
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+            10.0.x
+            11.0.x
+      - name: Test the detector on older versions of .NET
+        if: ${{ !contains(matrix.rid, 'musl') }}
+        run: tools/race/tests/versions.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:

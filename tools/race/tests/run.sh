@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Runs every case under the detector. A racy one and one that can deadlock
 # must be reported, and a clean one must not. Repeat with: run.sh <times>. Needs build.sh first.
-# Set RACE to a command to test that instead, as package.sh does.
+# Set RACE to a command to test that instead, as package.sh does, and FRAMEWORK to
+# net8.0 and so on for another version of .NET.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 times=${1:-3}
-dotnet build tests/Cases -c Release -o obj/cases --nologo -v q || exit 1
+cases=obj/cases${FRAMEWORK:-}
+dotnet build tests/Cases -c Release -o "$cases" --nologo -v q || exit 1
 out=$(mktemp -d)
 race=${RACE:-dotnet bin/race.dll}
-export out race
+export out race cases
 limit()
 {
     if command -v timeout >/dev/null; then timeout 120 "$@"; else "$@"; fi # macOS has none
@@ -22,7 +24,7 @@ check()
     [ $((round % 2)) = 0 ] && options=--delay=100
     case $name in stuck-*) options="$options --stop-on-deadlock" ;; esac
     local file=$out/$name.$round
-    limit $race $options obj/cases/Cases.dll "$name" >"$file.output" 2>"$file" # apart, or one can end up inside the other
+    limit $race $options $cases/Cases.dll "$name" >"$file.output" 2>"$file" # apart, or one can end up inside the other
     local code=$? want=0
     case $name in
     racy-*) want=66 && grep -q '^WARNING: DATA RACE' "$file" || code="$code, no race" ;;
@@ -35,13 +37,13 @@ check()
         echo "FAILED: $name, round $round: exit $code, not $want"
         cat "$file.output" "$file"
         echo "--- once more, in detail"
-        limit $race --framework --verbose $options obj/cases/Cases.dll "$name" 2>&1 | grep -v ' methods, '
+        limit $race --framework --verbose $options $cases/Cases.dll "$name" 2>&1 | grep -v ' methods, '
         exit 1
     fi
 }
 export -f check
 
-names=$(dotnet obj/cases/Cases.dll | tr -d '\r')
+names=$(dotnet $cases/Cases.dll | tr -d '\r')
 processors=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc)
 for round in $(seq "$times"); do for name in $names; do echo "$name $round"; done; done |
     xargs -P "$((processors / 2 + 1))" -n 2 bash -c 'check "$@"' _ || exit 1
@@ -52,7 +54,7 @@ for frame in InnerFrame MiddleFrame OuterFrame Together StartCallback; do
 done
 
 # Files of .NET are told from the program's by their folder.
-$race --verbose obj/cases/Cases.dll clean-shared-framework 2>&1 | grep -q 'netstandard (framework)' ||
+$race --verbose $cases/Cases.dll clean-shared-framework 2>&1 | grep -q 'netstandard (framework)' ||
     { echo "FAILED: netstandard isn't seen as part of .NET"; exit 1; }
 
 # Wait asks for a lock too, though it doesn't look like it.
@@ -75,17 +77,17 @@ expect racy-limit-stacks 'may be missed: there were too many different stacks'
 
 # Every lock that the framework took was seen to be let go of. One that wasn't hides deadlocks and makes them up.
 for name in clean-tasks clean-concurrent deadlock-after-waits; do
-    $race --verbose obj/cases/Cases.dll $name 2>&1 | grep 'still held' && { echo "FAILED: $name leaves locks behind"; exit 1; }
+    $race --verbose $cases/Cases.dll $name 2>&1 | grep 'still held' && { echo "FAILED: $name leaves locks behind"; exit 1; }
 done
 
 # Hiding a race that is known, and a program that fails by itself.
 echo '*Racy.Field*   # known' >"$out/suppressions"
-$race --suppress "$out/suppressions" obj/cases/Cases.dll racy-field >/dev/null 2>&1 || { echo "FAILED: --suppress"; exit 1; }
+$race --suppress "$out/suppressions" $cases/Cases.dll racy-field >/dev/null 2>&1 || { echo "FAILED: --suppress"; exit 1; }
 echo 'Names.*' >"$out/locks"
-$race --suppress "$out/locks" obj/cases/Cases.dll deadlock-names >/dev/null 2>&1 || { echo "FAILED: --suppress for locks"; exit 1; }
-$race obj/cases/Cases.dll no-such-case >/dev/null 2>&1
+$race --suppress "$out/locks" $cases/Cases.dll deadlock-names >/dev/null 2>&1 || { echo "FAILED: --suppress for locks"; exit 1; }
+$race $cases/Cases.dll no-such-case >/dev/null 2>&1
 case $? in 0 | 66) false ;; esac || { echo "FAILED: the program's own exit code"; exit 1; }
 # The report names the field and the line of both sides.
 [ "$(grep -c 'Box.Value by thread' "$out/racy-field.1")" -ge 2 ] && grep -q 'Program.cs:[0-9]' "$out/racy-field.1" ||
     { echo "FAILED: what the report says"; cat "$out/racy-field.1"; exit 1; }
-echo "$(echo "$names" | wc -l) cases passed, $times times each"
+echo "$(echo "$names" | wc -l) cases passed, $times times each${FRAMEWORK:+, on $FRAMEWORK}"

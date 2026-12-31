@@ -16,6 +16,7 @@ struct Settings
 struct Totals
 {
     size_t modules = 0, methods = 0, sites = 0, atomics = 0, skipped = 0, failed = 0;
+    std::vector<std::string> unknown; // what this version of .NET should have, but doesn't
 };
 
 // Where the instructions of a rewritten method came from, sorted by new offset.
