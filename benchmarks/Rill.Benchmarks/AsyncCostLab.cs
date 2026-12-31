@@ -188,6 +188,7 @@ static class AsyncCostLab
             void Exchange(Peer peer, int id)
             {
                 var (request, reply) = Load.Request(work, id);
+                if (work == "wsecho") peer.Upgrade();
                 peer.Send(request);
                 peer.Expect(reply.Span);
             }

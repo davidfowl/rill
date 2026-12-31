@@ -67,7 +67,8 @@ public sealed class AsyncConnection
 
     void CheckTurn()
     {
-        if (turnThread != Environment.CurrentManagedThreadId) ThrowOutsideTurn();
+        // Another thread may be changing it, but never to this thread's id.
+        if (Volatile.Read(ref turnThread) != Environment.CurrentManagedThreadId) ThrowOutsideTurn();
     }
 
     static void ThrowOutsideTurn() => throw new InvalidOperationException(
@@ -217,12 +218,13 @@ public sealed class AsyncConnection
                     if (delay is { Waiting: true }) delay.Complete(true);
                     break;
                 case TurnKind.Wake:
-                    scheduler.Drain();
+                    scheduler.Drain(last: false);
                     break;
                 case TurnKind.Close:
                     Close();
                     break;
             }
+            if (scheduler.Posted) scheduler.Drain(last: true);
             Settle();
             if (error is { } fault)
             {
@@ -299,7 +301,7 @@ public sealed class AsyncConnection
     void HandlerEnded()
     {
         // In a turn, Settle does the work when the turn ends.
-        if (finished || turnThread == Environment.CurrentManagedThreadId) return;
+        if (finished || Volatile.Read(ref turnThread) == Environment.CurrentManagedThreadId) return;
         // The connection is gone, so there is no turn to report a fault. Finish observed
         // the exception. Leave an unexpected one in a task nobody watches, which raises
         // TaskScheduler.UnobservedTaskException.

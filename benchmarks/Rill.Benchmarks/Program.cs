@@ -52,7 +52,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
         "http" => () => new ObjectSession(),
         "redis" => () => new CacheSession(),
         "ws" => () => new Realtime(),
-        "ping" or "hop" or "hop-source" or "task" or "delay" => () => throw new ArgumentException("Set RILL_API to inline, floor or async"),
+        "ping" or "hop" or "hop-source" or "task" or "delay" or "wsecho" => () => throw new ArgumentException("Set RILL_API to inline, floor or async"),
         _ => throw new ArgumentException("Unknown protocol")
     };
     using var proc = Process.GetCurrentProcess();
@@ -87,6 +87,7 @@ if (args is ["serve", var work, var policy, var num, var port, ..] && args.Lengt
         throw new NotSupportedException("A shared-payload trial requires Linux sendfile.");
     using IServerControl server = api switch
     {
+        { } model when work == "wsecho" => WebSocketModels.Start(model, options),
         "matched" => MatchedProtocol.Start(work, options),
         null or "session" => new Server(make, options),
         "protocol" or "timed" => Server.StartProtocol(() => (IProtocol)make(), options),
@@ -345,6 +346,7 @@ static partial class Load
         try
         {
             for (int i = 0; i < total; i++) peers.Add(new Peer(remote.PortFor(i)));
+            if (work == "wsecho") foreach (var peer in peers) peer.Upgrade();
             for (int i = 0; i < total; i++)
             {
                 int id = i;

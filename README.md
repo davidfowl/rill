@@ -40,8 +40,9 @@ Each [server below](samples/README.md) accepts a port, scheduling policy and wor
 | [HTTP/1.1](samples/Rill.Http/HttpProtocol.cs) | `dotnet run --project samples/Rill.Http -c Release` | A 1 MiB response, short writes and keep-alive |
 | [Redis GET](samples/Rill.Redis/RedisProtocol.cs) | `dotnet run --project samples/Rill.Redis -c Release` | Incremental RESP parsing and pipelined replies |
 | [WebSocket](samples/Rill.WebSockets/WebSocketProtocol.cs) | `dotnet run --project samples/Rill.WebSockets -c Release` | Stateful updates, streaming echo, fragmentation and idle timers |
+| [WebSocket chat](samples/Rill.WebSockets.Async/Program.cs) | `dotnet run --project samples/Rill.WebSockets.Async -c Release` | An ordinary async app on .NET's `WebSocket` type, running on the thread pool |
 
-Type `stats` in any of these four server terminals to [inspect each worker](samples/README.md#inspect-a-running-sample) while requests are in flight.
+Type `stats` in any of the first four server terminals to [inspect each worker](samples/README.md#inspect-a-running-sample) while requests are in flight.
 
 ## A connection protocol
 
@@ -88,7 +89,7 @@ The [protocol contract](docs/protocol.md) covers pause, resume, yield, close, ab
 
 ### Prefer async and await?
 
-[Rill.Async](src/Rill.Async/README.md) runs one `async` method per connection on top of the same protocol callbacks. Its [sample](samples/Rill.Async/Program.cs) is the line echo server as a single loop. Callbacks stay [leaner](src/Rill.Async/README.md#why-the-layer-below-is-leaner), the [async guide](docs/async.md) covers buffers, timeouts, errors and tradeoffs, and the [cost study](docs/async-cost.md) has the measurements.
+[Rill.Async](src/Rill.Async/README.md) runs one `async` method per connection on top of the same protocol callbacks. Its [sample](samples/Rill.Async/Program.cs) is the line echo server as a single loop. Callbacks stay [leaner](src/Rill.Async/README.md#why-the-layer-below-is-leaner), the [async guide](docs/async.md) covers buffers, timeouts, errors and tradeoffs, and the [cost study](docs/async-cost.md) has the measurements. If you are building a message protocol, see [whether to put it below or above async](docs/websocket-models.md).
 
 ## Benchmarks
 
@@ -135,7 +136,7 @@ Across three Linux hosts the server recorded **zero managed bytes allocated duri
 
 ## Correctness
 
-A timer can expire while another worker owns a connection. Rill records the wakeup and gives the connection another turn when the owner finishes. The [TLA+ model](model/README.md) checks this handoff, cancellation and slot reuse under bounded concurrency. The native tests exercise the implementation.
+A timer can expire while another worker owns a connection. Rill records the wakeup and gives the connection another turn when the owner finishes. The [TLA+ model](model/README.md) checks this handoff, cancellation and slot reuse under bounded concurrency. The native tests exercise the implementation, and CI also runs them under a [race and deadlock detector for .NET](tools/race/README.md) that lives in this repository and works on any program.
 
 After building the solution, run the test suite and the independent HTTP and WebSocket clients. The clients require Node.js 24. The last command fuzzes the platform's default poller for 15 seconds. The [reliability study](docs/reliability.md#reproduce) lists the other backends and the fault injection runs.
 

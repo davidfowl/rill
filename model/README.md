@@ -10,6 +10,12 @@ The [idle wake model](IdleWake.tla) checks three producers sharing an eventfd wi
 
 Three negative controls omit the monitor signal for a sleeping owner, the wake flag between checking timers and electing a driver, or the notification when publishing a batch. No timeouts or unrelated I/O rescue a missed wake. The model assumes reliable eventfd operations and a serialized gate. It abstracts the queue as a set, omits descriptor reuse and does not bound service time. The [socket tests](../tests/Rill.Tests/PairedPollTests.cs) cover the concrete FIFO, generation tags, FIN and backpressure.
 
+## Can another thread send on a connection safely?
+
+[ConnectionOutput](ConnectionOutput.tla) models two senders, a completion and the worker sharing one socket through [the class of the same name](../src/Rill/ConnectionOutput.cs). A send can be partial or fail, the peer can disconnect at any time and one unrelated wake can arrive. At most one thread may write to the socket, nobody may use it after it is closed, each sender's messages stay in order after the handshake, and a graceful close comes after everything accepted has left. Output that is waiting must always have a thread that will come back for it, and every waiting sender must resume.
+
+Five negative controls each break one rule. Two read the owner again after leaving the lock. The others close without waiting for a send, let go of the socket with bytes still queued, or let a send pass the handshake. The model has two messages per sender and a limit of one, and does not cover memory ordering or the C# itself. The [stress tests](../tests/Rill.Tests/OutputTests.cs) run the real class, but they catch only the last two of these five mistakes.
+
 ## Reproduce
 
 Use Java 21 and the [TLA+ tools jar from v1.7.4](https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar). The SHA-256 of the tested jar is `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`.
@@ -24,6 +30,7 @@ The script runs TLC on [one-shot with stealing](Steal.cfg) and [persistent level
 |---|---:|---:|---:|---|
 | Steal | 6,184 | 1,057 | 22 | Passed |
 | [Level](https://github.com/davidfowl/rill/actions/runs/52186673893/job/161376553001) | 3,402 | 629 | 18 | Passed |
+| [Connection output](ConnectionOutput.tla) | 110,344 | 27,230 | 20 | Passed |
 | TX lifetime | 24,040 | 4,547 | 21 | Passed |
 | [Receive handoff](https://github.com/davidfowl/rill/actions/runs/52160850130/job/161293174521) | 17,257 | 2,895 | 13 | Safety passed |
 | [WebSocket verification](https://github.com/davidfowl/rill/actions/runs/52198291170/job/161413908281) | 1,038 | 674 | 37 | Passed |

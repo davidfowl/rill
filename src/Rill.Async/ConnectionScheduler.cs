@@ -14,6 +14,9 @@ internal sealed class ConnectionScheduler : SynchronizationContext
     ConnectionWaker waker;
     bool scheduled, detached;
 
+    // Something was queued in the current turn, and nothing has asked for another.
+    internal bool Posted { get; private set; }
+
     internal void Attach(ConnectionWaker value) => waker = value;
 
     public override void Post(SendOrPostCallback callback, object? state)
@@ -25,6 +28,10 @@ internal sealed class ConnectionScheduler : SynchronizationContext
             if (scheduled) return;
             scheduled = true;
             pool = detached;
+            // A library between the handler and the connection can complete its own
+            // ValueTask by posting to this context, even in a turn. The end of the turn
+            // runs that, which saves a wake and another turn for every such await.
+            if (!pool && Current == this) { Posted = true; return; }
         }
         if (pool) ThreadPool.UnsafeQueueUserWorkItem(static s => s.DrainDetached(), this, preferLocal: false);
         else waker.Wake();
@@ -55,9 +62,11 @@ internal sealed class ConnectionScheduler : SynchronizationContext
 
     // Only run what was queued on entry. A callback that posts again, such as
     // Task.Yield, waits for another turn so other connections make progress.
-    internal void Drain()
+    // Unless this is the last drain in the turn, the next one picks that up.
+    internal void Drain(bool last)
     {
         int batch;
+        Posted = false;
         lock (this)
         {
             if (!scheduled) return; // Wakes can be spurious.
@@ -76,7 +85,8 @@ internal sealed class ConnectionScheduler : SynchronizationContext
         {
             bool again;
             lock (this) again = scheduled = count != 0;
-            if (again) waker.Wake();
+            if (again && !last) Posted = true;
+            else if (again) waker.Wake();
         }
     }
 

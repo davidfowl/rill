@@ -42,7 +42,33 @@ The context is a borrowed `readonly ref struct`. Both references are valid only 
 
 ### Results from another thread
 
-A context cannot leave its callback. `c.GetWaker()` returns a small handle that can. Store it, finish work on any thread, publish the result somewhere thread-safe and call `waker.Wake()`. The connection then gets an `OnWake` turn on its worker. Several wakes can share one callback, and a callback can run with nothing new to do, so check the published state each time. Waking a closed connection does nothing, even if its slot has been reused. [Rill.Async](async.md) uses this to resume an `await`.
+A context cannot leave its callback. `c.GetWaker()` returns a small handle that can. Store it, finish work on any thread, publish the result somewhere thread-safe and call `waker.Wake()`. The connection then gets an `OnWake` turn on its worker. Several wakes can share one callback, and a callback can run with nothing new to do, so check the published state each time. Waking a closed connection does nothing, even if its slot has been reused. **On Windows a wake is slow by default.** Another thread can't interrupt `WSAPoll`, so an otherwise idle worker notices a wake after about 14 ms. With `UseIocp` it takes microseconds. [Rill.Async](async.md) uses this to resume an `await`.
+
+### Send from another thread
+
+`c.Write` works only in a callback. To send from any thread, create a `ConnectionOutput` in `OnOpen` and forward three callbacks to it:
+
+```csharp
+struct State { public ConnectionOutput Output; }
+
+public static void OnOpen(ref ConnectionContext c, ref State s) => s.Output = c.CreateOutput();
+public static void OnWake(ref ConnectionContext c, ref State s) => s.Output.Flush(ref c);
+public static void OnWritable(ref ConnectionContext c, ref State s) => s.Output.Flush(ref c);
+public static void OnClose(ref ConnectionContext c, ref State s) => s.Output?.Close();
+
+// Anywhere, from as many threads as you like:
+if (!await output.SendAsync(bytes)) return; // The connection has closed.
+```
+
+It behaves like a `PipeWriter` that several threads can share. The bytes are copied and always accepted. The result completes at once, unless more than `maxPendingBytes` are waiting. Then it completes when half of that is left. `Complete()` closes once everything has left, and `Abort()` drops the connection.
+
+If nothing else is waiting, the bytes go to the socket on the thread that sent them. Otherwise they join what is waiting and leave in one write. Pass `more: true` when you will send again soon, and the worker does the write instead, which gives the next send time to join.
+
+- **It costs a copy and a lock for each send.** A callback that can use `c.Write` with its own buffer does neither. A connection without an output pays nothing.
+- **Await the result.** A sender that ignores it can queue without limit.
+- **Use `c.Write` only before the first `Flush`,** for example for a handshake. Mixing them later can interleave bytes.
+- **`OnClose` waits for a send in progress on another thread.** That is one system call that cannot block.
+- **Bytes sent on the caller's thread are not in `Stats.WrittenBytes`.** Completion backends always send on the worker.
 
 ### Use a connection from a class
 

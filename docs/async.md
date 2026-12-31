@@ -122,6 +122,7 @@ await c.WriteAsync(Encoding.UTF8.GetBytes(value), timeout.Token);
 - **Do not block.** The handler runs on a worker thread that serves many connections. `Thread.Sleep`, `.Result` and long computation stall all of them. Use `Task.Run` for slow synchronous work.
 - **A client that leaves goes unnoticed** until the next read or write, because the handler is not reading. Pass a token with a timeout so the work cannot outlive its use by long.
 - **Do not use `ConfigureAwait(false)` in the handler.** It leaves the connection, and using the connection afterward throws `InvalidOperationException`. Libraries that use it internally are fine.
+- **Helper methods can await the connection too.** The handler continues in the same turn when a helper finishes, so a protocol layer on top costs little. For a protocol whose messages are handled on the thread pool, [put that layer below async](websocket-models.md) instead.
 - **State shared between connections still needs synchronization.** Handlers for different connections run in parallel.
 
 ## Closing and errors

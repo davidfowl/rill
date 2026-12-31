@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-latest, ubuntu-24.04-arm]
-        part: [core, models, apps, foreign, nospin, pause, sources, layer, handle, tools-ping, tools-hop, tools-task, tools-idle]
+        part: [ws, ws-work, ws-turn, ws-output, ws-detail, core, models, apps, foreign, nospin, pause, sources, layer, handle, tools-ping, tools-hop, tools-task, tools-idle]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:
@@ -27,13 +27,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: ${{ (matrix.part == 'core' || matrix.part == 'layer' || matrix.part == 'handle') && '0' || '1' }}
+          fetch-depth: ${{ (matrix.part == 'core' || matrix.part == 'layer' || matrix.part == 'ws-turn' || matrix.part == 'ws-output' || matrix.part == 'handle') && '0' || '1' }}
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 11.0.x
       - run: dotnet build benchmarks/Rill.Benchmarks -c Release
       - name: Install strace and perf
-        if: startsWith(matrix.part, 'tools') || matrix.part == 'pause'
+        if: startsWith(matrix.part, 'tools') || matrix.part == 'pause' || matrix.part == 'ws-detail'
         run: |
           sudo apt-get update
           sudo apt-get install -y strace linux-tools-generic

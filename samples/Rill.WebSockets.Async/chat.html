@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Rill chat</title>
+<body style="font: 16px system-ui; max-width: 40rem; margin: 2rem auto; padding: 0 1rem">
+<h1>Rill chat</h1>
+<div id="log" aria-live="polite"></div>
+<form><input id="text" aria-label="Message" placeholder="Say hello" autofocus> <button>Send</button></form>
+<script>
+  // Add ?8090 to the address if the server uses another port.
+  const socket = new WebSocket(`ws://127.0.0.1:${location.search.slice(1) || 8082}/`)
+  const show = text => log.appendChild(document.createElement('p')).textContent = text
+  socket.onmessage = event => show(event.data)
+  socket.onclose = () => show('Disconnected')
+  document.querySelector('form').onsubmit = event => {
+    event.preventDefault()
+    if (text.value) socket.send(text.value)
+    text.value = ''
+  }
+</script>
