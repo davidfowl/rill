@@ -6,6 +6,10 @@ import { createInterface } from 'node:readline'
 import { createHash } from 'node:crypto'
 import { createConnection } from 'node:net'
 
+// Only for a server that hangs. Node itself can stand still for 20 s at its first fetch on a
+// busy Windows machine, whatever it talks to, so a short limit fails without a reason.
+const limit = 60_000
+
 const samples = process.argv.includes('--samples')
 const projects = { bulk: 'Rill.Bulk', http: 'Rill.Http', redis: 'Rill.Redis', ws: 'Rill.WebSockets' }
 async function server(work, test) {
@@ -14,7 +18,8 @@ async function server(work, test) {
     ? ['samples/'+project+'/bin/Release/net11.0/'+project+'.dll','0']
     : ['benchmarks/Rill.Benchmarks/bin/Release/net11.0/Rill.Benchmarks.dll','serve',work,'Balanced','2','0']
   const child = spawn('dotnet', args, {stdio:['pipe','pipe','inherit'],env:{...process.env,DOTNET_gcServer:'1'}})
-  const timeout=setTimeout(()=>child.kill(),15000)
+  let stopped=false, failure
+  const timeout=setTimeout(()=>{ stopped=true; child.kill() },limit)
   const exited=once(child,'exit')
   try {
     const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]()
@@ -46,12 +51,15 @@ async function server(work, test) {
     if (samples) await stats(false)
     await test('127.0.0.1:'+port)
     if (samples) await stats(true)
-  } finally {
-    child.stdin.end()
-    const [code]=await exited
-    clearTimeout(timeout)
-    assert.equal(code,0)
+  } catch (error) {
+    failure=error
   }
+  child.stdin.end()
+  const [code]=await exited
+  clearTimeout(timeout)
+  if (stopped) throw new Error(`The ${work} server was stopped after ${limit/1000} s`,{cause:failure})
+  if (failure) throw failure
+  assert.equal(code,0)
 }
 await server('http',async host=>{
   const probe = await fetch('http://'+host+'/probe')
