@@ -4,9 +4,11 @@ This runs a .NET program and reports its data races, much as `go run -race` does
 
 It works on programs as they are. There is nothing to reference, no source change and no rewritten DLL on disk. A CLR profiler adds the checks while the program loads. Nothing in it knows about Rill, which is only [what it was tested on](#what-it-found).
 
+It is a .NET tool. The package isn't on nuget.org yet, so [build it](#building) and install it from there:
+
 ```bash
-tools/race/build.sh                                  # once; needs clang, git and the .NET 11 SDK
-dotnet tools/race/bin/race.dll path/to/app.dll args  # instead of: dotnet path/to/app.dll args
+dotnet tool install -g dotnet-race --prerelease --add-source tools/race/bin/packages
+dotnet race path/to/app.dll args   # instead of: dotnet path/to/app.dll args
 ```
 
 ```text
@@ -80,9 +82,11 @@ The program can be any command that starts .NET, such as `dotnet test`. Child pr
 
 ### What counts as order
 
-`lock`, `Monitor.Wait` and `Lock`; every `Interlocked` and `Volatile` operation and `volatile` field; starting and joining a thread; queueing work to the pool; every wait handle; and static constructors. The C library's `epoll`, `kqueue`, `eventfd` and socket functions count too when a program calls them itself. Tasks, `await`, channels, semaphores, timers and concurrent collections need no special case, because they are built from these.
+`lock`, `Monitor.Wait` and `Lock`; every `Interlocked` and `Volatile` operation and `volatile` field; starting and joining a thread; queueing work to the pool; every wait handle; and static constructors. The C library's `epoll`, `kqueue`, `eventfd` and socket functions, and on Windows Winsock, overlapped I/O and completion ports, count too when a program calls them itself. Tasks, `await`, channels, semaphores, timers and concurrent collections need no special case, because they are built from these.
 
 **Sockets and files** are ordered as in Go: anything sent is before anything received later, on any socket. That is stronger than the truth and hides some races. `--no-socket-order` removes it, and may then report a hand-over that really went through a socket.
+
+**On Windows, a call through an unmanaged function pointer** counts as sending and receiving, because parts of Winsock can only be called that way. That can also hide a race.
 
 **`Volatile` on one side only** is not reported. The .NET memory model gives an atomic plain access more meaning than C++ does, and code relies on it.
 
@@ -118,13 +122,43 @@ A small ASP.NET Core program took 2.3 s instead of 1.3 s, including startup. The
 
 ## Platforms
 
-Tested with .NET 11.0.1 on Linux x64, Linux Arm64 and macOS Arm64. CI runs the test cases and Rill's suite on all three. Windows would need work: the detector uses pthreads and `mmap`.
+| | x64 | Arm64 | |
+|---|---|---|---|
+| Windows | Yes | Yes | |
+| macOS | Yes | Yes | |
+| Linux with glibc | Yes | Yes | glibc 2.28 or later, such as RHEL 8, Debian 10 and Ubuntu 20.04 |
+| Linux with musl | Yes | Yes | Alpine. CI runs the test cases there but not Rill's suite |
+
+There is no 32-bit version. CI builds the package on each of the eight, installs it and tests that, with .NET 11. Programs on other versions of .NET aren't tested. The detector relies on names inside the framework that can change between versions.
+
+**Windows x64 reads stacks in another way.** Elsewhere, compiled .NET code links its stack frames together, and the detector follows the links. On Windows x64 it doesn't, so the detector uses the unwind tables that Windows keeps for exceptions. They are slow to read, so each thread remembers the answer for each place in the code until the next garbage collection.
+
+## Building
+
+```bash
+tools/race/build.sh   # the detector and the runner, in tools/race/bin
+tools/race/pack.sh    # those, and the packages for this machine in tools/race/bin/packages
+```
+
+This needs clang, git and the .NET 11 SDK, and on Windows also Visual Studio's C++ tools and Git Bash. After `build.sh`, `dotnet tools/race/bin/race.dll path/to/app.dll` runs it without installing anything.
 
 The interfaces it uses are declared in headers that no package ships. The build script fetches them from `dotnet/runtime` at a fixed tag. Set `RACE_RUNTIME_SOURCE` to use your own copy.
 
+### The package
+
+`dotnet-race` itself is a few KB and only names the others. The .NET SDK then downloads the one for the machine, such as `dotnet-race.linux-x64`. That one has the runner, compiled with native AOT, and the detector, a C++ library. It is about 2 MB on Linux x64.
+
+**Native code costs a build on every platform**, since AOT can't compile for another operating system. In return the runner doesn't depend on which .NET is installed. Speed is not the reason: on Linux x64 the smallest program took 0.25 s with it and 0.28 s without, and the checks themselves are in the C++ library either way.
+
+**Linux packages have to be built on an old Linux**, or they won't start on one. CI uses AlmaLinux 8 for glibc and Alpine for musl. [container.sh](tests/container.sh) does that for you in Docker:
+
+```bash
+docker run --rm -v "$PWD:/rill" almalinux:8 sh /rill/tools/race/tests/container.sh
+```
+
 ## Tests
 
-`tests/run.sh` runs 54 small programs, each three times. The 14 racy ones and the 9 that deadlock or could must be reported and the 31 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. To add a case, add a method to [Cases](tests/Cases/Program.cs).
+`tests/run.sh` runs 56 small programs, each three times. The 15 racy ones and the 9 that deadlock or could must be reported and the 32 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. To add a case, add a method to [Cases](tests/Cases/Program.cs).
 
 ### What it found
 
@@ -147,4 +181,4 @@ To see what it catches, five bugs were put back into `ConnectionOutput`, Rill's 
 
 The last two bugs hold the lock as they should and do the wrong thing under it. **A race detector doesn't replace tests that check results.** Nor is one run enough for a narrow window, as the third row shows.
 
-The code is in [native](native): [detector.cpp](native/detector.cpp) has the clocks and shadow memory, [locks.cpp](native/locks.cpp) has the lock graph, [instrument.cpp](native/instrument.cpp) decides what is checked and what counts as order, [il.cpp](native/il.cpp) reads and writes IL, and [profiler.cpp](native/profiler.cpp) talks to the runtime. [cli](cli) starts the program and prints the reports.
+The code is in [native](native): [detector.cpp](native/detector.cpp) has the clocks and shadow memory, [locks.cpp](native/locks.cpp) has the lock graph, [instrument.cpp](native/instrument.cpp) decides what is checked and what counts as order, [il.cpp](native/il.cpp) reads and writes IL, [profiler.cpp](native/profiler.cpp) talks to the runtime, and [platform.h](native/platform.h) is what differs between operating systems. [cli](cli) starts the program and prints the reports.
