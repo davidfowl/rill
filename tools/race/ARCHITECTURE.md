@@ -93,6 +93,14 @@ Copies, clears and fills are the exception: the framework methods behind them ar
 
 The rewriter follows the type of each value on the IL stack (`Simulate`). It needs that to keep a value in a temporary local while it calls a hook, and to tell a field of an object from a field of a struct that is only a copy.
 
+**Most of the framework needs no change.** `AnyAtomics` looks for that with one quick pass over a method's bytes, before anything is taken apart. It has to know everything that the rewriter reacts to in the framework, or a new kind of hook there never runs.
+
+**Three rules keep the new code valid:**
+
+- What runs on entry goes in `Method::entry`, not in front of the first instruction. A loop can go back to that one, and would run it again.
+- A `tail.` call must be the last thing before `ret`, so it becomes an ordinary call if a hook comes after it (`NoTailCalls`). Very deep recursion that needs the tail call can then run out of stack.
+- Code that is added goes in front of an instruction's prefixes (`Start`), never between them.
+
 **What is left out on purpose** (`Ignored`): `readonly` fields, thread statics, the fields that the compiler makes up for async methods and cached delegates, and a few fields that collections create on demand.
 
 **If a method can't be understood, it is left alone** and counted as failed. One access whose type isn't known is counted as skipped. `--verbose` prints both, so a gap shows.
@@ -114,6 +122,10 @@ Three kinds of code do this:
 **Too much order hides races, too little reports false ones.** The thread pool shows the balance. Its counters are atomics that all threads touch, so following them would order almost everything. Its types are therefore in `kOpaque`, and two entries in `kEdges` say what really matters: queueing an item is before running it.
 
 Static constructors are special. The runtime makes other threads wait for one, but no code shows it. The end of a static constructor releases one shared clock, and a use of a static acquires it.
+
+**An ordinary store of a reference counts too, but only when it matters.** .NET promises that whoever reads the reference sees the object as it was then. A release at every such store would cost far too much. The store is in shadow memory anyway, so when an atomic operation gets a reference (`HookAcquireReference`), or an ordinary read of one turns out to be a race, `Learn` takes the time of the thread that stored it. It takes that thread's clock as it is now, which is a little more than it should.
+
+**The keys' clocks** are in a table of a million lists. Acquire is by far the most common operation, so it takes no lock. That works because nothing is ever removed from a list. A garbage collection empties them all at once, by changing the number that a list has to have to count, and the memory is used again from the start.
 
 ## Finding a race
 
@@ -144,7 +156,7 @@ For each access, `Touch`:
 3. Compares with each cell. It is a race if the bytes overlap, one of the two is a write, and this thread's clock hasn't reached the other's count.
 4. Stores the access, over one that no longer adds anything if there is one, or else over the three in turn.
 
-The table has 2 million entries and no overflow. Two words that map to the same entry replace each other, which can only lose a race and never make one up. A thread's own stack isn't checked.
+The table has 2 million entries and no overflow. Each 64 KB of memory has its entries next to each other, in the same order. Memory that is used together then has entries that are used together, which the CPU's caches need: with each word somewhere else, reading a large array was five times slower. Two words that map to the same entry replace each other, which can only lose a race and never make one up. A thread's own stack isn't checked.
 
 **`--delay`** makes threads wait at random just before a release and at the first access after one. Those are the two moments when a hand-over that is slightly wrong shows.
 
@@ -230,6 +242,10 @@ A hook runs in the middle of someone's method. The thread counts as running mana
 | Support another .NET version | `tests/versions.sh`, then `kEdges`: an entry can be for some versions only. `LookAtRuntime` reports names that no longer exist. A method that is still there but no longer called shows up as false or missing reports |
 
 **For a change to deadlocks, run `tests/fuzz.sh` with a few hundred programs.** It compares the detector with a separate and simpler answer, and finds what nobody thought of.
+
+**For a change to the rewriter, run `tests/rewrite.sh` with a few hundred programs.** A failure prints the methods whose results differ.
+
+**For a change to a hook, run `tests/Speed` before and after.** `HookRead` and `HookWrite` first look for a repeated access without any call (`Quick`). Everything else is in functions of its own, to keep that path short.
 
 **Add a case for each change** in [tests/Cases](tests/Cases/Program.cs), and check that it fails without the change. For a new kind of order that is a `clean-` case, which must stay silent. The `SetEvent` entry is an example of why: every existing case passed without it, because an event's reference count happened to order the same threads. `clean-registered-wait` is the case that needs it.
 

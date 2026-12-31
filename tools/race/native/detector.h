@@ -18,6 +18,7 @@ struct Site
     uint16_t size;        // bytes, or 0 when the hook is given the size
     bool write;
     bool atomic = false;  // an Interlocked update: then write is false, so that only plain writes race with it
+    bool reference = false; // of an object
 };
 
 // One side of a race, as handed to the reporter.
@@ -78,6 +79,7 @@ extern "C"
     void HookFill(void* destination, size_t size, const Site* site);
 
     void HookAcquire(void* key);
+    void HookAcquireReference(void* key); // of an object, which an ordinary write may have put there
     void HookAcquireIf(int32_t taken, void* key);
     void HookRelease(void* key);
     void HookAcquireRelease(void* key);

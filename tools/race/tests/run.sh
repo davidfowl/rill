@@ -53,6 +53,9 @@ for frame in InnerFrame MiddleFrame OuterFrame Together StartCallback; do
     [ "$(grep -c "\.$frame" "$out/racy-stackalloc.1")" -ge 2 ] || { echo "FAILED: no $frame"; cat "$out/racy-stackalloc.1"; exit 1; }
 done
 
+# Only the reference is a race, and not what it leads to.
+[ "$(grep -c 'WARNING: DATA RACE' "$out/racy-reference.1")" = 1 ] || { echo "FAILED: more than the reference"; cat "$out/racy-reference.1"; exit 1; }
+
 # Files of .NET are told from the program's by their folder.
 $race --verbose $cases/Cases.dll clean-shared-framework 2>&1 | grep -q 'netstandard (framework)' ||
     { echo "FAILED: netstandard isn't seen as part of .NET"; exit 1; }

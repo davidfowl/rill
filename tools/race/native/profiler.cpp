@@ -349,7 +349,7 @@ private:
         if (!f.module->framework) return false;
         for (const char* t : {"System.Buffer.", "System.SpanHelpers.", "System.Span`1.", "System.ReadOnlySpan`1.", "System.Memory`1.",
                               "System.ReadOnlyMemory`1.", "System.MemoryExtensions.", "System.Array.", "System.Collections.",
-                              "System.Text.StringBuilder", "System.Runtime.InteropServices.Marshal.", "System.Linq."})
+                              "System.Text.StringBuilder", "System.Runtime.InteropServices.Marshal.", "System.Linq.", "System.Runtime.CompilerServices.Unsafe."})
             if (f.name.rfind(t, 0) == 0) return true;
         return false;
     }

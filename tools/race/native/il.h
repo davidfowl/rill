@@ -65,8 +65,10 @@ struct Method
     mdToken locals = 0;
     std::vector<Instruction> code; // ends with one that stands for the end
     std::vector<Clause> clauses;
+    Bytes entry; // code to run once, even if a loop goes back to the first instruction
 
-    bool Read(const uint8_t* body);
+    // False if it makes no sense, which some tools that hide code do on purpose.
+    bool Read(const uint8_t* body, size_t length);
     // The new body, header included, with every branch in its long form.
     Bytes Write();
 
@@ -85,6 +87,9 @@ struct OpInfo
     Flow flow;
 };
 const OpInfo& Info(uint16_t op);
+// The code after a method's header. Null if it isn't all there.
+const uint8_t* CodeOf(const uint8_t* body, size_t length, uint32_t& size);
+int OperandSize(Operand o); // in bytes, without the targets of a switch
 
 void Append16(Bytes& to, uint16_t value);
 void Append32(Bytes& to, uint32_t value);

@@ -28,6 +28,7 @@ export PATH=$folder/tool:$PATH RACE=dotnet-race
 [ -f "$folder/tool/dotnet-race.cmd" ] && RACE=dotnet-race.cmd # Windows, where Bash needs the whole name
 tests/run.sh "$times"
 tests/fuzz.sh 60 20
+tests/rewrite.sh 12
 dotnet race obj/cases/Cases.dll clean-lock # as a command of dotnet
 cd "$start"
 [ $# = 0 ] || dotnet race "$@"

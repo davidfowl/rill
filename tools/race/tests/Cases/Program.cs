@@ -93,6 +93,12 @@ var cases = new Dictionary<string, Action>
     ["stuck-task-self"] = Deadlocks.StuckTaskSelf,
     ["stuck-task-moved"] = Deadlocks.StuckTaskMoved,
     ["stuck-join"] = Deadlocks.StuckJoin,
+    ["clean-synchronized-loop"] = Clean.SynchronizedLoop,
+    ["clean-object-pool"] = Clean.ObjectPool,
+    ["racy-reference"] = Racy.Reference,
+    ["clean-fill"] = Clean.Fill,
+    ["racy-fill"] = Racy.Fill,
+    ["racy-copy-block"] = Racy.CopyBlock,
     ["clean-task-gives-up"] = Clean.TaskGivesUp,
     ["clean-task-nested"] = Clean.TaskNested,
     ["stuck-wait"] = Deadlocks.StuckWait,
@@ -135,7 +141,7 @@ static class Run
     }
 }
 
-class Box { public int Value; public string? Text; }
+class Box { public int Value; public string? Text; public Box? Next; }
 struct Pair { public int A; public string? C; }
 class Holder<T> { public T? Item; public Pair Pair; public T?[] Items = new T?[8]; }
 
@@ -690,6 +696,32 @@ static class Racy
         Run.Together(() => table[1] = "x", () => table[2] = "x");
     }
 
+    // Only the reference is a race. That the box is whole is guaranteed.
+    public static void Reference()
+    {
+        Box? shared = null;
+        Run.Together(() => shared = new Box { Value = 5, Next = new Box { Value = 6 } }, () =>
+        {
+            Box? seen;
+            while ((seen = shared) is null) Thread.Sleep(1);
+            if (seen.Value + seen.Next!.Value != 11) throw new Exception();
+        });
+    }
+
+    public static void Fill()
+    {
+        var bytes = new byte[1000];
+        int size = bytes.Length;
+        Run.Together(() => System.Runtime.CompilerServices.Unsafe.InitBlock(ref bytes[0], 1, (uint)size), () => bytes[500] = 1);
+    }
+
+    public static void CopyBlock()
+    {
+        byte[] from = new byte[1000], to = new byte[1000];
+        int size = from.Length;
+        Run.Together(() => System.Runtime.CompilerServices.Unsafe.CopyBlock(ref to[0], ref from[0], (uint)size), () => from[500] = 1);
+    }
+
     // Any number of threads can have it at once.
     public static void WriteUnderReaderLock()
     {
@@ -862,6 +894,62 @@ static class Clean
         if (epoll_ctl(poll, 1, ready, change) != 0) throw new Exception("epoll_ctl");
         waiter.Join();
         if (box.Value != 2) throw new Exception("lost");
+    }
+
+    // Puts objects back with an ordinary write, as many pools do. .NET says that whoever
+    // finds the object there sees what was written to it before.
+    public static void ObjectPool()
+    {
+        Box? slot = null;
+        void Pass()
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                Box? box;
+                while ((box = Interlocked.Exchange(ref slot, null)) is null) Thread.Sleep(0);
+                box.Value++;
+                box.Next = new Box { Value = box.Value };
+                slot = box;
+                Thread.Sleep(0);
+            }
+        }
+        slot = new Box();
+        Run.Together(Pass, Pass);
+        Check(slot.Value == 200);
+    }
+
+    // The loop starts at the first instruction, and takes the lock only once all the same.
+    class Loop
+    {
+        public int Value;
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.Synchronized)]
+        public void Run() { do Value++; while (Value % 10 != 0); }
+    }
+
+    public static void SynchronizedLoop()
+    {
+        var loop = new Loop();
+        object other = new();
+        Deadlocks.InTurn(() => { loop.Run(); lock (other) { } }, () => { lock (other) loop.Run(); });
+        Check(loop.Value == 20);
+    }
+
+    // initblk and cpblk, which the runtime does in methods of its own if they're large.
+    public static unsafe void Fill()
+    {
+        for (int size = 0; size < 5000; size += 1 + size / 3)
+        {
+            var bytes = new byte[size + 1];
+            var copy = new byte[size + 1];
+            fixed (byte* p = bytes, q = copy)
+            {
+                System.Runtime.CompilerServices.Unsafe.InitBlock(p, 7, (uint)size);
+                System.Runtime.CompilerServices.Unsafe.CopyBlock(q, p, (uint)size);
+            }
+            System.Runtime.CompilerServices.Unsafe.InitBlockUnaligned(ref bytes[0], 9, (uint)size);
+            bytes.AsSpan(0, size).Fill(8);
+            Check(copy.AsSpan(0, size).IndexOfAnyExcept((byte)7) < 0 && bytes.AsSpan(0, size).IndexOfAnyExcept((byte)8) < 0 && copy[size] == 0 && bytes[size] == 0);
+        }
     }
 
     // Each looks stuck for a while, but isn't.

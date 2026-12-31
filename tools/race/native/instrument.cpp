@@ -18,7 +18,8 @@ std::string Narrow(const WCHAR* text)
 
 std::string TypeName(IMetaDataImport2* import, mdToken type)
 {
-    WCHAR name[1024] = {};
+    WCHAR name[1024];
+    name[0] = 0;
     ULONG length = 0;
     if (TypeFromToken(type) == mdtTypeDef)
     {
@@ -56,7 +57,8 @@ std::string TypeName(IMetaDataImport2* import, mdToken type)
 std::string MethodName(IMetaDataImport2* import, mdToken method)
 {
     mdTypeDef type;
-    WCHAR name[1024] = {};
+    WCHAR name[1024];
+    name[0] = 0;
     ULONG length;
     if (FAILED(import->GetMethodProps(method, &type, name, 1024, &length, nullptr, nullptr, nullptr, nullptr, nullptr))) return "?";
     std::string owner = TypeName(import, type);
@@ -66,7 +68,8 @@ std::string MethodName(IMetaDataImport2* import, mdToken method)
 std::string MemberName(IMetaDataImport2* import, mdToken member)
 {
     mdToken owner = 0;
-    WCHAR name[1024] = {};
+    WCHAR name[1024];
+    name[0] = 0;
     ULONG length = 0;
     if (TypeFromToken(member) == mdtFieldDef)
         import->GetFieldProps(member, &owner, name, 1024, &length, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
@@ -80,7 +83,8 @@ std::string MemberName(IMetaDataImport2* import, mdToken member)
 std::string ParameterName(IMetaDataImport2* import, mdToken method, uint32_t number)
 {
     mdParamDef parameter;
-    WCHAR name[512] = {};
+    WCHAR name[512];
+    name[0] = 0;
     ULONG length = 0;
     if (FAILED(import->GetParamForMethodIndex(method, number, &parameter)) ||
         FAILED(import->GetParamProps(parameter, nullptr, nullptr, name, 512, &length, nullptr, nullptr, nullptr, nullptr))) return "";
@@ -250,6 +254,12 @@ const Edge kEdges[] = {
     {"System.SpanHelpers", "ClearWithoutReferences", 2, "z", ""},
     {"System.SpanHelpers", "ClearWithReferences", 2, "Z", ""},
     {"System.SpanHelpers", "Fill", 3, "F", ""},
+    {"System.SpanHelpers", "Fill", 3, "B", "", 9}, // of bytes, for initblk
+    // The code of these is made by the runtime. Later versions use the ones above.
+    {"System.Runtime.CompilerServices.Unsafe", "CopyBlock", 3, "c", "", 0, 8, false, true},
+    {"System.Runtime.CompilerServices.Unsafe", "CopyBlockUnaligned", 3, "c", "", 0, 8, false, true},
+    {"System.Runtime.CompilerServices.Unsafe", "InitBlock", 3, "B", "", 0, 8, false, true},
+    {"System.Runtime.CompilerServices.Unsafe", "InitBlockUnaligned", 3, "B", "", 0, 8, false, true},
 };
 
 // Their atomics aren't followed. The first group is described by the edges
@@ -463,7 +473,8 @@ private:
 
     void OneMethod(mdTypeDef type, const std::string& typeName)
     {
-        WCHAR wide[512] = {};
+        WCHAR wide[512];
+        wide[0] = 0;
         ULONG length, rva;
         DWORD attributes, implementation;
         PCCOR_SIGNATURE blob;
@@ -487,8 +498,10 @@ private:
         bool synchronized = version < 10 && IsMiSynchronized(implementation);
         if (!memory && !atomics && !edge && nativeEdges.empty()) return;
 
+        if (!memory && !edge && !completion && !synchronized && !AnyAtomics(il, ilSize)) return;
+
         body = Method();
-        if (!body.Read(il))
+        if (!body.Read(il, ilSize))
         {
             totals.failed++;
             return;
@@ -511,13 +524,64 @@ private:
         if (initializer)
             for (size_t i = 0; i + 1 < body.code.size(); i++)
                 if (body.code[i].op == CEE_RET) Call(Start(i).before, sigNothing, reinterpret_cast<void*>(&HookStaticsReady));
-        if (changed) Save();
+        if (changed) NoTailCalls(synchronized), Save();
+    }
+
+    // Most of the framework has nothing for the detector, and this is a much quicker
+    // way to know than to take a method apart.
+    bool AnyAtomics(const uint8_t* body, size_t length)
+    {
+        uint32_t size;
+        const uint8_t* at = CodeOf(body, length, size);
+        if (!at) return true;
+        for (const uint8_t* end = at + size; at < end;)
+        {
+            uint16_t op = *at++;
+            if (op == 0xFE && at < end) op = 0x100 + *at++;
+            if (op >= kOpCount || op == CEE_VOLATILE || op == CEE_CALLI) return true;
+            uint32_t operand = 0;
+            Operand kind = Info(op).operand;
+            if (end - at < (kind == Operand::Switch ? 4 : OperandSize(kind))) return true;
+            if (kind == Operand::I4 || kind == Operand::Switch) memcpy(&operand, at, 4);
+            if (op == CEE_CALL || op == CEE_CALLVIRT)
+            {
+                const Callee& c = GetCallee(operand);
+                if (c.edge || c.io || c.atomic != Atomic::No) return true;
+            }
+            size_t skip = kind == Operand::Switch ? 4 + 4 * size_t(operand) : OperandSize(kind);
+            if (skip > static_cast<size_t>(end - at)) return true;
+            at += skip;
+        }
+        return false;
+    }
+
+    // A tail call has to be followed by ret and can't be in a try, so one that
+    // got code after it becomes an ordinary call.
+    void NoTailCalls(bool all)
+    {
+        for (size_t i = 0; i + 2 < body.code.size(); i++)
+        {
+            if (body.code[i].op != CEE_TAILCALL) continue;
+            size_t call = i + 1;
+            while (call + 2 < body.code.size() && Info(body.code[call].op).flow == Flow::Meta) call++;
+            if (!all && body.code[call].after.empty() && body.code[call + 1].before.empty()) continue;
+            // Its place among the prefixes can't be left empty, but the first one can.
+            size_t first = i;
+            for (; first > 0 && Info(body.code[first - 1].op).flow == Flow::Meta; first--)
+            {
+                body.code[first].op = body.code[first - 1].op;
+                body.code[first].operand = body.code[first - 1].operand;
+            }
+            body.code[first].op = CEE_NOP;
+            body.code[first].operand = 0;
+        }
     }
 
     static bool IsEdge(const Edge& e, const MethodSig& sig)
     {
         if (sig.parameters.size() != static_cast<size_t>(e.parameters)) return false;
         if (!strcmp(e.type, "System.Buffer")) return !sig.generic; // the other counts elements
+        if (!strcmp(e.method, "Fill")) return sig.generic == (e.entry[0] == 'F');
         if (!strcmp(e.method, "Join")) return sig.parameters[0] == kInt32;
         // Overloads with as many parameters: the ones on objects and handles.
         if (!strcmp(e.type, "System.Threading.Monitor"))
@@ -598,7 +662,7 @@ private:
     void Access(Bytes& to, size_t i, const Sig& type, mdToken typeToken, mdToken member, bool write)
     {
         int size = SizeOf(type);
-        Site* site = new Site{module.id, method, body.code[i].offset, member, static_cast<uint16_t>(size), write};
+        Site* site = new Site{module.id, method, body.code[i].offset, member, static_cast<uint16_t>(size), write, false, IsReference(type)};
         totals.sites++;
         Constant(to, site);
         if (size)
@@ -707,7 +771,8 @@ private:
         if (found != fields.end()) return found->second;
         Field& f = fields[token];
         mdToken parent = 0;
-        WCHAR name[512] = {};
+        WCHAR name[512];
+        name[0] = 0;
         ULONG length, size = 0;
         PCCOR_SIGNATURE sig = nullptr;
         std::vector<Sig> arguments;
@@ -760,7 +825,8 @@ private:
                 methodArguments.push_back(s);
             }
         }
-        WCHAR wide[512] = {};
+        WCHAR wide[512];
+        wide[0] = 0;
         mdToken parent = 0;
         DWORD attributes = 0;
         if (TypeFromToken(target) == mdtMethodDef)
@@ -1136,7 +1202,8 @@ private:
         case CEE_LDIND_I1: case CEE_LDIND_U1: Load(i, Sig{ELEMENT_TYPE_U1}); return;
         case CEE_LDIND_I2: case CEE_LDIND_U2: Load(i, Sig{ELEMENT_TYPE_U2}); return;
         case CEE_LDIND_I4: case CEE_LDIND_U4: case CEE_LDIND_R4: Load(i, kInt32); return;
-        case CEE_LDIND_I8: case CEE_LDIND_R8: case CEE_LDIND_I: case CEE_LDIND_REF: Load(i, kInt64); return;
+        case CEE_LDIND_I8: case CEE_LDIND_R8: case CEE_LDIND_I: Load(i, kInt64); return;
+        case CEE_LDIND_REF: Load(i, kObject); return;
         case CEE_LDOBJ: Load(i, TypeSig(token), token); return;
         case CEE_STIND_I1: Store(i, kInt32, 1); return;
         case CEE_STIND_I2: Store(i, kInt32, 2); return;
@@ -1154,6 +1221,39 @@ private:
                 AppendOp(to, CEE_DUP);
                 const Sig& type = TypeSig(token);
                 Access(to, i, type.empty() ? Sig{ELEMENT_TYPE_VAR} : type, token, 0, true);
+            }
+            return;
+        case CEE_CPOBJ:
+            if (memory)
+            {
+                Bytes& to = Start(i).before;
+                int from = Temporary(kAddress);
+                const Sig type = TypeSig(token).empty() ? Sig{ELEMENT_TYPE_VAR} : TypeSig(token);
+                Local(to, CEE_STLOC, from);
+                AppendOp(to, CEE_DUP);
+                Access(to, i, type, token, 0, true);
+                Local(to, CEE_LDLOC, from);
+                Access(to, i, type, token, 0, false);
+                Local(to, CEE_LDLOC, from);
+            }
+            return;
+        case CEE_CPBLK: case CEE_INITBLK:
+            if (memory)
+            {
+                Bytes& to = Start(i).before;
+                bool copy = code.op == CEE_CPBLK;
+                int size = Temporary(kInt32), second = Temporary(copy ? kAddress : kInt32);
+                Local(to, CEE_STLOC, size);
+                Local(to, CEE_STLOC, second);
+                AppendOp(to, CEE_DUP);
+                if (copy) Local(to, CEE_LDLOC, second);
+                Local(to, CEE_LDLOC, size);
+                AppendOp(to, CEE_CONV_U);
+                Constant(to, new Site{module.id, method, code.offset, 0, 0, true});
+                Call(to, copy ? sigCopy : sigFill, copy ? reinterpret_cast<void*>(&HookCopy) : reinterpret_cast<void*>(&HookFill));
+                Local(to, CEE_LDLOC, second);
+                Local(to, CEE_LDLOC, size);
+                totals.sites++;
             }
             return;
         case CEE_LDELEM_I1: case CEE_LDELEM_U1: LoadElement(i, Sig{ELEMENT_TYPE_U1}); return;
@@ -1198,12 +1298,12 @@ private:
     bool IsVolatile(size_t i) { return atomics && HasPrefix(i, CEE_VOLATILE); }
 
     // The address is on the stack. It's kept for the hook after the read.
-    void AcquireAfter(size_t i)
+    void AcquireAfter(size_t i, bool reference)
     {
         int address = Temporary(kAddress);
         Local(Start(i).before, CEE_STLOC, address);
         Local(body.code[i].after, CEE_LDLOC, address);
-        Call(body.code[i].after, sigAddress, reinterpret_cast<void*>(&HookAcquire));
+        Call(body.code[i].after, sigAddress, reference ? reinterpret_cast<void*>(&HookAcquireReference) : reinterpret_cast<void*>(&HookAcquire));
         totals.atomics++;
     }
 
@@ -1249,7 +1349,7 @@ private:
             Bytes& to = Start(i).before;
             AppendOp(to, CEE_DUP);
             WithToken(to, CEE_LDFLDA, token);
-            AcquireAfter(i);
+            AcquireAfter(i, IsReference(f.type));
             return;
         }
         Bytes& to = Start(i).before;
@@ -1279,7 +1379,7 @@ private:
         if (IsVolatile(i))
         {
             WithToken(Start(i).before, CEE_LDSFLDA, token);
-            AcquireAfter(i);
+            AcquireAfter(i, IsReference(f.type));
         }
         if (!memory || !statics || f.threadStatic) return;
         if (IsVolatile(i) || Ignored(f))
@@ -1315,7 +1415,7 @@ private:
         if (!isVolatile && !memory) return;
         Bytes& to = Start(i).before;
         AppendOp(to, CEE_DUP);
-        if (isVolatile) AcquireAfter(i);
+        if (isVolatile) AcquireAfter(i, IsReference(type));
         else Access(to, i, type.empty() ? Sig{ELEMENT_TYPE_VAR} : type, token, 0, false);
     }
 
@@ -1427,7 +1527,7 @@ private:
         }
         if (c.atomic == Atomic::Exchange) AppendOp(to, CEE_DUP);
         if (c.atomic == Atomic::Store || c.atomic == Atomic::Exchange) ReleaseBefore(to);
-        if (c.atomic == Atomic::Load || c.atomic == Atomic::Exchange) AcquireAfter(i);
+        if (c.atomic == Atomic::Load || c.atomic == Atomic::Exchange) AcquireAfter(i, c.known && !IsNumber(c.sig.parameters[0]));
         for (size_t n = values.size(); n > 0; n--) Local(to, CEE_LDLOC, values[n - 1]);
     }
 
@@ -1488,7 +1588,7 @@ private:
             }
         Bytes enter;
         code(enter, true);
-        body.code[0].before = enter + body.code[0].before;
+        body.entry = enter + body.entry;
         Instruction last = body.code.back(), finally = last, leave = last;
         finally.op = CEE_ENDFINALLY;
         code(finally.before, false);
@@ -1519,7 +1619,7 @@ private:
     {
         Bytes entry;
         EdgeCode(entry, edge.entry, sig);
-        body.code[0].before = entry + body.code[0].before;
+        body.entry = entry + body.entry;
         for (size_t i = 0; i + 1 < body.code.size(); i++)
             if (body.code[i].op == CEE_RET) EdgeCode(Start(i).before, edge.exit, sig);
     }
@@ -1596,11 +1696,13 @@ private:
             case 'm': Constant(to, reinterpret_cast<void*>(kFreedMemory)); call(sigAddress, &HookAcquire); break;
             case 'c':
                 Argument(to, 0), Argument(to, 1), Argument(to, 2);
+                AppendOp(to, CEE_CONV_U);
                 Constant(to, new Site{module.id, method, 0, 0, 0, true});
                 call(sigCopy, &HookCopy);
                 break;
-            case 'z': case 'Z': case 'F':
-                Argument(to, 0), Argument(to, 1);
+            case 'z': case 'Z': case 'F': case 'B':
+                Argument(to, 0), Argument(to, *what == 'B' ? 2 : 1);
+                if (*what == 'B') AppendOp(to, CEE_CONV_U);
                 if (*what == 'Z') AppendOp(to, CEE_LDC_I4_8), AppendOp(to, CEE_MUL);
                 if (*what == 'F')
                 {
@@ -1625,7 +1727,8 @@ bool Matches(const std::vector<std::string>& patterns, const std::string& name)
 ModuleInfo* InstrumentModule(ICorProfilerInfo10* profiler, ModuleID id, const Settings& settings, Totals& totals)
 {
     static std::string frameworkDirectory;
-    WCHAR wide[4096] = {};
+    WCHAR wide[4096];
+    wide[0] = 0;
     ULONG length;
     DWORD flags = 0;
     AssemblyID assembly;
@@ -1634,7 +1737,8 @@ ModuleInfo* InstrumentModule(ICorProfilerInfo10* profiler, ModuleID id, const Se
 
     ModuleInfo* module = new ModuleInfo{id};
     module->path = Narrow(wide);
-    WCHAR name[1024] = {};
+    WCHAR name[1024];
+    name[0] = 0;
     if (SUCCEEDED(profiler->GetAssemblyInfo(assembly, 1024, &length, name, nullptr, nullptr))) module->name = Narrow(name);
     if (FAILED(profiler->GetModuleMetaData(id, ofRead | ofWrite, IID_IMetaDataImport2, reinterpret_cast<IUnknown**>(&module->import))) ||
         FAILED(module->import->QueryInterface(IID_IMetaDataEmit, reinterpret_cast<void**>(&module->emit))))
