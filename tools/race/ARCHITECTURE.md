@@ -13,6 +13,7 @@ This is for someone who wants to change the detector, or to know how far to trus
 - [Reporting](#reporting)
 - [Rules for code in a hook](#rules-for-code-in-a-hook)
 - [Where to make a change](#where-to-make-a-change)
+- [Related work](#related-work)
 
 ## The parts
 
@@ -231,3 +232,9 @@ A hook runs in the middle of someone's method. The thread counts as running mana
 **For a change to deadlocks, run `tests/fuzz.sh` with a few hundred programs.** It compares the detector with a separate and simpler answer, and finds what nobody thought of.
 
 **Add a case for each change** in [tests/Cases](tests/Cases/Program.cs), and check that it fails without the change. For a new kind of order that is a `clean-` case, which must stay silent. The `SetEvent` entry is an example of why: every existing case passed without it, because an event's reference count happened to order the same threads. `clean-registered-wait` is the case that needs it.
+
+## Related work
+
+**[SharpDetect](https://github.com/acizmarik/sharpdetect)** by Andrej Čižmárik is an open source race and deadlock detector for .NET, and also a CLR profiler. Its test programs helped here: running them led to fixes for older versions of .NET, `WaitAny`, abandoned mutexes and read locks. No code was taken from it.
+
+The two make different choices. SharpDetect knows each synchronization type and orders threads by what that type means. This detector mostly follows the atomics inside those types. So SharpDetect finds races that an unrelated `Interlocked` hides here, and this one needs no entry for a type it has never heard of. SharpDetect watches fields, and this one watches memory, including arrays and spans.
