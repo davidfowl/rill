@@ -13,6 +13,7 @@ static class OutputTests
         internal readonly int Limit = limit;
         internal readonly bool FromCaller = fromCaller;
         internal ConnectionOutput? Output = null;
+        internal int Wakes = 0;
     }
 
     struct Protocol : IProtocol<State>
@@ -25,7 +26,13 @@ static class OutputTests
             _ = s.App(output);
         }
         public static void OnRead(ref ConnectionContext c, ref State s, ReadOnlySpan<byte> input) => c.Consume(input.Length);
-        public static void OnWake(ref ConnectionContext c, ref State s) => s.Output!.Flush(ref c);
+        public static void OnWake(ref ConnectionContext c, ref State s)
+        {
+            s.Output!.Flush(ref c);
+            // An app may wake a connection for reasons of its own, so most wakes here are ones
+            // that no send asked for.
+            if (++s.Wakes % 4 != 0) c.GetWaker().Wake();
+        }
         public static void OnWritable(ref ConnectionContext c, ref State s) => s.Output!.Flush(ref c);
         public static void OnClose(ref ConnectionContext c, ref State s) => s.Output?.Close();
     }
@@ -119,18 +126,19 @@ static class OutputTests
         int most = 0, sent = 0;
         using var server = Serve(options, fromCaller, async output =>
         {
-            for (; sent < Total; sent += Chunk)
+            for (; sent < Total; Volatile.Write(ref sent, sent + Chunk))
             {
                 var wait = output.SendAsync(new byte[Chunk]);
-                most = Math.Max(most, output.PendingBytes);
+                Volatile.Write(ref most, Math.Max(most, output.PendingBytes));
                 await wait;
             }
             output.Complete();
         }, Max);
         using var stream = await Connect(server);
         int before = -1;
-        while (before != Volatile.Read(ref sent)) { before = sent; await Task.Delay(100); }
-        Check(before < Total && most is > Max and <= Max + Chunk, $"stopped at {before} with {most} pending");
+        while (before != Volatile.Read(ref sent)) { before = Volatile.Read(ref sent); await Task.Delay(100); }
+        int highest = Volatile.Read(ref most);
+        Check(before < Total && highest is > Max and <= Max + Chunk, $"stopped at {before} with {highest} pending");
         var buffer = new byte[64 * 1024];
         int read = 0, n;
         while ((n = await stream.ReadAsync(buffer)) != 0) read += n;

@@ -190,7 +190,8 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Han
                 if (Interlocked.CompareExchange(ref send, state | WorkerOwns | Outbox, state) != state) continue;
                 output = default;
                 // An owner is in a write, or already has a wake on the way.
-                if ((state & WorkerOwns) == 0 && turnThread != Environment.CurrentManagedThreadId) waker.Wake();
+                // A worker may be changing turnThread, but never to this thread's id.
+                if ((state & WorkerOwns) == 0 && Volatile.Read(ref turnThread) != Environment.CurrentManagedThreadId) waker.Wake();
                 return default;
             }
             if ((state & Taking) != 0) { spin.SpinOnce(); continue; }

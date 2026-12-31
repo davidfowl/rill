@@ -1,0 +1,552 @@
+// Small programs with a race, or with something that looks like one and isn't.
+// Usage: Cases <name>, or no argument to list them.
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Threading.Channels;
+
+var cases = new Dictionary<string, Action>
+{
+    ["racy-field"] = Racy.Field,
+    ["racy-static"] = Racy.Static,
+    ["racy-array"] = Racy.Array,
+    ["racy-struct"] = Racy.Struct,
+    ["racy-list"] = Racy.List,
+    ["racy-dictionary"] = Racy.Dictionary,
+    ["racy-span"] = Racy.SpanCopy,
+    ["racy-capture"] = Racy.Capture,
+    ["racy-generic"] = Racy.Generic,
+    ["racy-async"] = Racy.Async,
+    ["racy-wrong-lock"] = Racy.WrongLock,
+    ["racy-after-unlock"] = Racy.AfterUnlock,
+    ["racy-pointer"] = Racy.Pointer,
+    ["racy-publish"] = Racy.Publish,
+    ["clean-lock"] = Clean.LockStatement,
+    ["clean-lock-type"] = Clean.LockType,
+    ["clean-monitor-wait"] = Clean.MonitorWait,
+    ["clean-interlocked"] = Clean.InterlockedPublish,
+    ["clean-volatile"] = Clean.VolatilePublish,
+    ["clean-start-join"] = Clean.StartJoin,
+    ["clean-tasks"] = Clean.Tasks,
+    ["clean-await"] = Clean.Await,
+    ["clean-parallel"] = Clean.ParallelFor,
+    ["clean-channel"] = Clean.Channels,
+    ["clean-concurrent"] = Clean.Concurrent,
+    ["clean-semaphores"] = Clean.Semaphores,
+    ["clean-events"] = Clean.Events,
+    ["clean-reader-writer"] = Clean.ReaderWriter,
+    ["clean-lazy"] = Clean.LazyInit,
+    ["clean-statics"] = Clean.StaticInit,
+    ["clean-thread-static"] = Clean.ThreadStatics,
+    ["clean-timer"] = Clean.Timers,
+    ["clean-cancel"] = Clean.Cancel,
+    ["clean-gc"] = Clean.Collections,
+    ["clean-socket"] = Clean.Sockets,
+    ["clean-poll"] = Clean.Poll,
+    ["clean-value-task"] = Clean.ValueTaskSource,
+    ["clean-shapes"] = Clean.Shapes,
+};
+
+if (args.Length == 0)
+{
+    foreach (string name in cases.Keys) Console.WriteLine(name);
+    return 0;
+}
+cases[args[0]]();
+Console.WriteLine("done");
+return 0;
+
+static class Run
+{
+    // Both threads are inside their body at the same time.
+    public static void Together(params Action[] bodies)
+    {
+        using var barrier = new Barrier(bodies.Length);
+        var threads = bodies.Select(b => new Thread(() => { barrier.SignalAndWait(); b(); })).ToArray();
+        foreach (var t in threads) t.Start();
+        foreach (var t in threads) t.Join();
+    }
+
+    public static void Times(int n, Action body)
+    {
+        for (int i = 0; i < n; i++) body();
+    }
+}
+
+class Box { public int Value; public string? Text; }
+struct Pair { public int A; public string? C; }
+class Holder<T> { public T? Item; public Pair Pair; public T?[] Items = new T?[8]; }
+
+static class Racy
+{
+    static int s_count;
+    static Box? s_shared;
+
+    public static void Field()
+    {
+        var box = new Box();
+        Run.Together(() => box.Value++, () => box.Value++);
+    }
+
+    public static void Static() => Run.Together(() => s_count++, () => Console.Write(s_count > 5 ? "!" : ""));
+
+    public static void Array()
+    {
+        var data = new int[16];
+        Run.Together(() => data[3] = 1, () => data[3] = 2, () => data[4] = 3);
+    }
+
+    public static void Struct()
+    {
+        var holder = new Holder<int>();
+        Run.Together(() => holder.Pair = new Pair { A = 1, C = "x" }, () => holder.Pair.C = "y");
+    }
+
+    public static void List()
+    {
+        var list = new List<int>(100);
+        Run.Together(() => Run.Times(10, () => list.Add(1)), () => Run.Times(10, () => list.Add(2)));
+    }
+
+    public static void Dictionary()
+    {
+        var map = new Dictionary<string, int>();
+        Run.Together(() => map["a"] = 1, () => map.TryGetValue("a", out _));
+    }
+
+    public static void SpanCopy()
+    {
+        var buffer = new byte[256];
+        var other = new byte[256];
+        Run.Together(() => other.AsSpan().CopyTo(buffer), () => buffer[100]++);
+    }
+
+    public static void Capture()
+    {
+        int captured = 0;
+        Run.Together(() => captured = 1, () => captured = 2);
+        Console.Write(captured > 5 ? "!" : "");
+    }
+
+    static void Set<T>(Holder<T> holder, T value) { holder.Item = value; holder.Items[2] = value; }
+    public static void Generic()
+    {
+        var a = new Holder<string>();
+        Run.Together(() => Set(a, "1"), () => Set(a, "2"));
+    }
+
+    static async Task Add(Box box, Task gate) { await gate; box.Value++; }
+    public static void Async()
+    {
+        var box = new Box();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tasks = Enumerable.Range(0, 8).Select(_ => Add(box, gate.Task)).ToArray();
+        gate.SetResult();
+        Task.WaitAll(tasks);
+    }
+
+    public static void WrongLock()
+    {
+        var box = new Box();
+        object a = new(), b = new();
+        Run.Together(() => { lock (a) box.Value++; }, () => { lock (b) box.Value++; });
+    }
+
+    public static void AfterUnlock()
+    {
+        // The other thread's write comes last on nearly every run, so a test
+        // would pass. There is still nothing that orders the two.
+        var box = new Box();
+        object gate = new();
+        Run.Together(
+            () => { lock (gate) box.Value = 1; box.Value = 2; },
+            () => { Thread.Sleep(50); lock (gate) box.Value = 3; });
+    }
+
+    public static unsafe void Pointer()
+    {
+        var data = new int[4];
+        Run.Together(() => { fixed (int* p = data) p[1] = 5; }, () => { ref int r = ref data[1]; r = 6; });
+    }
+
+    public static void Publish() => Run.Together(
+        () => s_shared = new Box { Value = 1, Text = "hello" },
+        () => { SpinWait.SpinUntil(() => s_shared != null, 1000); });
+}
+
+static class Clean
+{
+    [DllImport("libc")] static extern int epoll_create1(int flags);
+    [DllImport("libc")] static extern int eventfd(uint value, int flags);
+    [DllImport("libc")] static extern unsafe int epoll_ctl(int poll, int operation, int file, byte* change);
+    [DllImport("libc")] static extern unsafe int epoll_wait(int poll, byte* events, int count, int timeout);
+
+    // Only the kernel orders the two threads: one starts to watch a file, and the other,
+    // which was already waiting, hears of it.
+    internal static unsafe void Poll()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        int poll = epoll_create1(0), ready = eventfd(1, 0);
+        var box = new Box();
+        var waiter = new Thread(() =>
+        {
+            byte* events = stackalloc byte[16];
+            if (epoll_wait(poll, events, 1, 10_000) != 1) throw new Exception("no event");
+            box.Value++;
+        });
+        waiter.Start();
+        Thread.Sleep(20);
+        box.Value++;
+        byte* change = stackalloc byte[16];
+        new Span<byte>(change, 16).Clear();
+        change[0] = 1; // EPOLLIN
+        if (epoll_ctl(poll, 1, ready, change) != 0) throw new Exception("epoll_ctl");
+        waiter.Join();
+        if (box.Value != 2) throw new Exception("lost");
+    }
+
+    public static void LockStatement()
+    {
+        var box = new Box();
+        object gate = new();
+        Action body = () => Run.Times(2000, () => { lock (gate) { box.Value++; } });
+        // The hash code moves the lock out of the object's header half way.
+        Run.Together(body, body, () => { Thread.Sleep(1); gate.GetHashCode(); body(); });
+        lock (gate) Check(box.Value == 6000);
+    }
+
+    public static void LockType()
+    {
+        var box = new Box();
+        var gate = new Lock();
+        Action body = () => Run.Times(2000, () => { lock (gate) { box.Value++; } });
+        Run.Together(body, body, body);
+        Check(box.Value == 6000);
+    }
+
+    public static void MonitorWait()
+    {
+        var queue = new Queue<Box>();
+        Run.Together(
+            () => { for (int i = 0; i < 500; i++) lock (queue) { queue.Enqueue(new Box { Value = i }); Monitor.Pulse(queue); } },
+            () =>
+            {
+                for (int i = 0; i < 500; i++)
+                {
+                    Box box;
+                    lock (queue)
+                    {
+                        while (queue.Count == 0) Monitor.Wait(queue);
+                        box = queue.Dequeue();
+                    }
+                    Check(box.Value == i);
+                    box.Value = -1;
+                }
+            });
+    }
+
+    public static void InterlockedPublish()
+    {
+        Box? slot = null;
+        Run.Together(
+            () => { for (int i = 1; i <= 500; i++) { var b = new Box { Value = i }; while (Interlocked.CompareExchange(ref slot, b, null) != null) Thread.Yield(); } },
+            () => { for (int i = 1; i <= 500; i++) { Box? b; while ((b = Interlocked.Exchange(ref slot, null)) == null) Thread.Yield(); Check(b.Value == i); b.Value = 0; } });
+    }
+
+    class Ready { public int Data; public volatile bool Set; public bool Set2; }
+    public static void VolatilePublish()
+    {
+        var r = new Ready();
+        Run.Together(
+            () => { r.Data = 42; r.Set = true; while (!Volatile.Read(ref r.Set2)) Thread.Yield(); Check(r.Data == 43); },
+            () => { while (!r.Set) Thread.Yield(); Check(r.Data == 42); r.Data = 43; Volatile.Write(ref r.Set2, true); });
+    }
+
+    public static void StartJoin()
+    {
+        var box = new Box();
+        for (int i = 0; i < 20; i++)
+        {
+            box.Value++;
+            var t = new Thread(() => box.Value++);
+            t.Start();
+            t.Join();
+        }
+        Check(box.Value == 40);
+    }
+
+    public static void Tasks()
+    {
+        var box = new Box();
+        Task.Run(() => box.Value++).ContinueWith(_ => box.Value++).ContinueWith(_ => box.Value++, TaskScheduler.Default).Wait();
+        Task.WhenAll(Task.Run(() => { }), Task.Run(() => box.Value++)).GetAwaiter().GetResult();
+        ThreadPool.QueueUserWorkItem(_ => { lock (box) { box.Value++; Monitor.Pulse(box); } });
+        lock (box) while (box.Value < 5) Monitor.Wait(box);
+        Check(box.Value == 5);
+    }
+
+    public static void Await()
+    {
+        async Task<int> Inner(Box box, int n) { box.Value++; await Task.Yield(); box.Value++; if (n > 0) await Inner(box, n - 1); await Task.Delay(1); return box.Value++; }
+        var box = new Box();
+        Inner(box, 20).Wait();
+        Check(box.Value == 63);
+    }
+
+    public static void ParallelFor()
+    {
+        var data = new long[1000];
+        long total = 0;
+        Parallel.For(0, 1000, i => data[i] = i);
+        Parallel.For(0, 1000, () => 0L, (i, _, sum) => sum + data[i], sum => Interlocked.Add(ref total, sum));
+        Check(total == 499500);
+        Check(data.AsParallel().Select(x => x * 2).Sum() == 999000);
+    }
+
+    public static void Channels()
+    {
+        foreach (var channel in new[] { Channel.CreateUnbounded<Box>(), Channel.CreateBounded<Box>(3) })
+        {
+            var write = Task.Run(async () => { for (int i = 0; i < 1000; i++) await channel.Writer.WriteAsync(new Box { Value = i }); channel.Writer.Complete(); });
+            var read = Task.Run(async () => { int n = 0; await foreach (var b in channel.Reader.ReadAllAsync()) { Check(b.Value == n++); b.Value = 0; } });
+            Task.WaitAll(write, read);
+        }
+    }
+
+    public static void Concurrent()
+    {
+        var queue = new ConcurrentQueue<Box>();
+        var map = new ConcurrentDictionary<int, Box>();
+        var bag = new ConcurrentBag<Box>();
+        var stack = new ConcurrentStack<Box>();
+        Action body = () =>
+        {
+            for (int i = 0; i < 1000; i++)
+            {
+                queue.Enqueue(new Box { Value = 1 });
+                bag.Add(new Box { Value = 1 });
+                stack.Push(new Box { Value = 1 });
+                Check(map.GetOrAdd(i, static k => new Box { Value = k }).Value == i);
+                if (queue.TryDequeue(out var a)) { Check(a.Value == 1); a.Value = 0; }
+                if (bag.TryTake(out var b)) { Check(b.Value == 1); b.Value = 0; }
+                if (stack.TryPop(out var c)) { Check(c.Value == 1); c.Value = 0; }
+            }
+        };
+        Run.Together(body, body, body);
+        using var blocking = new BlockingCollection<Box>(4);
+        Run.Together(
+            () => { for (int i = 0; i < 200; i++) blocking.Add(new Box { Value = i }); blocking.CompleteAdding(); },
+            () => { int n = 0; foreach (var b in blocking.GetConsumingEnumerable()) Check(b.Value++ == n++); });
+    }
+
+    public static void Semaphores()
+    {
+        var box = new Box();
+        using var slim = new SemaphoreSlim(1);
+        using var semaphore = new Semaphore(1, 1);
+        using var mutex = new Mutex();
+        Action body = () => Run.Times(300, () =>
+        {
+            slim.Wait(); box.Value++; slim.Release();
+            slim.WaitAsync().Wait(); box.Value++; slim.Release();
+        });
+        Run.Together(body, body, body);
+        var other = new Box();
+        body = () => Run.Times(300, () => { semaphore.WaitOne(); other.Value++; semaphore.Release(); });
+        Run.Together(body, body);
+        body = () => Run.Times(300, () => { mutex.WaitOne(); other.Value++; mutex.ReleaseMutex(); });
+        Run.Together(body, body);
+        Check(box.Value == 1800 && other.Value == 1200);
+    }
+
+    public static void Events()
+    {
+        var box = new Box();
+        using var ping = new AutoResetEvent(false);
+        using var pong = new AutoResetEvent(false);
+        using var slim = new ManualResetEventSlim();
+        using var countdown = new CountdownEvent(2);
+        using var never = new ManualResetEvent(false);
+        Run.Together(
+            () => { for (int i = 0; i < 300; i++) { box.Value++; ping.Set(); pong.WaitOne(); } box.Value++; slim.Set(); countdown.Signal(); },
+            () => { for (int i = 0; i < 300; i++) { WaitHandle.WaitAny([never, ping]); box.Value++; pong.Set(); } slim.Wait(); box.Value++; countdown.Signal(); },
+            () => { countdown.Wait(); box.Value++; });
+        ThreadPool.RegisterWaitForSingleObject(ping, (_, _) => { box.Value++; pong.Set(); }, null, -1, true);
+        box.Value++;
+        WaitHandle.SignalAndWait(ping, pong);
+        Check(box.Value == 605);
+    }
+
+    public static void ReaderWriter()
+    {
+        var box = new Box();
+        using var gate = new ReaderWriterLockSlim();
+        Action write = () => Run.Times(500, () => { gate.EnterWriteLock(); box.Value++; gate.ExitWriteLock(); });
+        Action read = () => Run.Times(500, () => { gate.EnterReadLock(); Check(box.Value >= 0); gate.ExitReadLock(); });
+        Run.Together(write, read, read, write);
+        var spin = new SpinLock();
+        Action spinning = () => Run.Times(500, () => { bool taken = false; spin.Enter(ref taken); box.Value++; spin.Exit(); });
+        Run.Together(spinning, spinning);
+        Check(box.Value == 2000);
+    }
+
+    public static void LazyInit()
+    {
+        for (int i = 0; i < 50; i++)
+        {
+            var lazy = new Lazy<Box>(() => new Box { Value = 7 });
+            Box? initialized = null;
+            Action body = () => { Check(lazy.Value.Value == 7); Check(LazyInitializer.EnsureInitialized(ref initialized, () => new Box { Value = 8 }).Value == 8); };
+            Run.Together(body, body, body);
+        }
+    }
+
+    static class Statics
+    {
+        public static readonly List<int> List = new() { 1, 2, 3 };
+        public static Box Box = new() { Value = 5 };
+        static Statics() { Box.Value = 6; List.Add(4); }
+    }
+    public static void StaticInit()
+    {
+        Action body = () => { Check(Statics.List.Count == 4 && Statics.List[3] == 4); Check(Statics.Box.Value == 6); };
+        Run.Together(body, body, body, body);
+    }
+
+    [ThreadStatic] static int t_count;
+    [ThreadStatic] static Box? t_box;
+    public static void ThreadStatics()
+    {
+        Action body = () => { for (int i = 0; i < 1000; i++) { t_count++; (t_box ??= new Box()).Value++; } Check(t_count == t_box!.Value); };
+        for (int i = 0; i < 10; i++) Run.Together(body, body, body);
+    }
+
+    public static void Timers()
+    {
+        var box = new Box { Value = 1 };
+        using var done = new ManualResetEventSlim();
+        using var timer = new Timer(_ => { box.Value++; done.Set(); }, null, 5, Timeout.Infinite);
+        done.Wait();
+        Check(box.Value == 2);
+    }
+
+    public static void Cancel()
+    {
+        using var source = new CancellationTokenSource();
+        var box = new Box();
+        source.Token.Register(() => box.Value++);
+        var waiting = Task.Run(async () => { try { await Task.Delay(-1, source.Token); } catch (OperationCanceledException) { } });
+        box.Value++;
+        source.Cancel();
+        waiting.Wait();
+        Check(box.Value == 2);
+    }
+
+    public static void Collections()
+    {
+        // Objects move and their old addresses are used by others.
+        Action body = () =>
+        {
+            var kept = new List<Box>();
+            for (int i = 0; i < 200_000; i++)
+            {
+                var b = new Box { Value = i, Text = "x" };
+                if (i % 50 == 0) kept.Add(b);
+                if (i % 50_000 == 0) GC.Collect(i / 50_000 % 3);
+            }
+            for (int i = 0; i < kept.Count; i++) Check(kept[i].Value == i * 50);
+        };
+        Run.Together(body, body, body);
+    }
+
+    public static void Sockets()
+    {
+        var box = new Box();
+        using var listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        listener.Listen();
+        var server = Task.Run(async () =>
+        {
+            using var s = await listener.AcceptAsync();
+            var buffer = new byte[16];
+            for (int i = 0; i < 100; i++)
+            {
+                Check(await s.ReceiveAsync(buffer) > 0);
+                box.Value++;
+                await s.SendAsync(buffer.AsMemory(0, 1));
+            }
+        });
+        using var client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        client.Connect(listener.LocalEndPoint!);
+        var one = new byte[1];
+        for (int i = 0; i < 100; i++) { box.Value++; client.Send(one); client.Receive(one); }
+        server.Wait();
+        Check(box.Value == 200);
+    }
+
+    public static void ValueTaskSource()
+    {
+        var source = new Source();
+        var box = new Box();
+        var loop = Task.Run(async () => { for (int i = 0; i < 500; i++) { await source.Wait(); box.Value++; source.Consumed.Release(); } });
+        for (int i = 0; i < 500; i++) { box.Value++; source.Set(); source.Consumed.Wait(); }
+        loop.Wait();
+        Check(box.Value == 1000);
+    }
+
+    class Source : System.Threading.Tasks.Sources.IValueTaskSource
+    {
+        System.Threading.Tasks.Sources.ManualResetValueTaskSourceCore<bool> core = new() { RunContinuationsAsynchronously = true };
+        public readonly SemaphoreSlim Consumed = new(0);
+        public ValueTask Wait() => new(this, core.Version);
+        public void Set() => core.SetResult(true);
+        public void GetResult(short token) { core.GetResult(token); core.Reset(); }
+        public System.Threading.Tasks.Sources.ValueTaskSourceStatus GetStatus(short token) => core.GetStatus(token);
+        public void OnCompleted(Action<object?> c, object? s, short t, System.Threading.Tasks.Sources.ValueTaskSourceOnCompletedFlags f) => core.OnCompleted(c, s, t, f);
+    }
+
+    // IL of many shapes, to see that it still does what it did.
+    enum Color : byte { Red, Green }
+    record struct Point(int X, double Y);
+    interface IShape { int Size { get; } }
+    struct Square : IShape { public int Side; public int Size => Side * Side; }
+    static int SizeOf<T>(T[] items) where T : IShape { int n = 0; foreach (ref var i in items.AsSpan()) n += i.Size; for (int i = 0; i < items.Length; i++) { T copy = items[i]; items[i] = copy; n += copy.Size; } return n; }
+    static ref T Pick<T>(T[] items, int i) => ref items[i];
+    static unsafe long Unsafe(byte* p, int n) { long sum = 0; for (int i = 0; i < n; i++) { p[i] = (byte)i; sum += p[i]; } *(double*)p = 1.5; *(float*)(p + 8) = 2.5f; *(short*)(p + 12) = -3; return sum + (long)*(double*)p + (long)*(float*)(p + 8) + *(short*)(p + 12); }
+    static int Filtered(int x) { try { if (x > 0) throw new ArgumentException("a"); return 0; } catch (ArgumentException e) when (e.Message.Length == x) { return 1; } catch (Exception) { return 2; } finally { t_count++; } }
+    static int Switch(object o) => o switch { int i when i > 5 => i, int => 1, string { Length: > 2 } s => s.Length, Point(1, _) p => (int)p.Y, null => -1, _ => 0 };
+    public static unsafe void Shapes()
+    {
+        var points = new Point[4];
+        points[1] = new Point(1, 2.5); points[2] = points[1] with { X = 9 }; points[1].X += 3; Pick(points, 3).Y = 7;
+        Check(points[1] == new Point(4, 2.5) && points[2].X == 9 && points[3].Y == 7);
+        Color[] colors = [Color.Red, Color.Green]; colors[0] = colors[1]; Check(colors[0] == Color.Green);
+        string[] strings = ["a", "b"]; object[] objects = strings; objects[0] = "c"; Check(strings[0] == "c" && objects[1] is "b");
+        try { objects[1] = 5; Check(false); } catch (ArrayTypeMismatchException) { }
+        try { _ = strings[5]; Check(false); } catch (IndexOutOfRangeException) { }
+        try { Box? none = null; none!.Value = 1; Check(false); } catch (NullReferenceException) { }
+        try { Box? none = null; Check(none!.Value == 1); } catch (NullReferenceException) { }
+        Check(SizeOf(new Square[] { new() { Side = 2 }, new() { Side = 3 } }) == 26);
+        byte* p = stackalloc byte[16]; Check(Unsafe(p, 16) == 120);
+        Check(Filtered(0) == 0 && Filtered(1) == 1 && Filtered(5) == 2);
+        Check(Switch(9) == 9 && Switch(3) == 1 && Switch("abc") == 3 && Switch(new Point(1, 4)) == 4 && Switch(null!) == -1 && Switch(1.0) == 0);
+        var grid = new int[3, 3]; grid[1, 2] = 5; grid[1, 2]++; Check(grid[1, 2] == 6);
+        (int a, long b, string c) tuple = (1, 2, "3"); var holder = new Holder<(int, long, string)>(); holder.Item = tuple; holder.Items[0] = holder.Item; Check(holder.Items[0].Item3 == "3");
+        int? maybe = 5; var nullable = new Holder<int?>(); nullable.Item = maybe; nullable.Items[1] = null; Check(nullable.Item == 5 && nullable.Items[1] is null);
+        decimal[] money = [1.5m, 2.5m]; money[0] += money[1]; Check(money[0] == 4m);
+        float[] f = [1]; f[0] += 0.5f; nint[] n = [1]; n[0]++; short[] s = [1]; s[0]--; ulong[] u = [ulong.MaxValue]; u[0]++; Check(f[0] == 1.5f && n[0] == 2 && s[0] == 0 && u[0] == 0);
+        delegate*<int, int> pointer = &Filtered; Check(pointer(0) == 0);
+        IEnumerable<int> Count() { for (int i = 0; i < 5; i++) yield return i * i; }
+        Check(Count().Where(x => x % 2 == 0).Sum() == 20);
+        Check(string.Join(",", new SortedDictionary<int, string> { [2] = "b", [1] = "a" }.Values) == "a,b");
+        dynamic d = 5; Check(d + 1 == 6);
+        Check(System.Text.Json.JsonSerializer.Serialize(new Box { Value = 1 }, new System.Text.Json.JsonSerializerOptions { IncludeFields = true }).Contains("\"Value\":1"));
+        Check(System.Text.RegularExpressions.Regex.IsMatch("abc123", "[a-z]+[0-9]{3}"));
+    }
+
+    static void Check(bool ok, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+    {
+        if (!ok) throw new Exception($"wrong result at line {line}");
+    }
+}

@@ -1,0 +1,94 @@
+// Reading and writing method bodies and signatures.
+#pragma once
+#include "standard.h"
+
+#include "cor.h"
+#include "corprof.h"
+
+namespace race
+{
+using Bytes = std::basic_string<uint8_t>;
+
+enum Op : uint16_t // two byte opcodes are 0x100 + the second byte
+{
+#define OPDEF(c, s, pop, push, args, type, l, s1, s2, flow) c,
+#include "opcode.def"
+#undef OPDEF
+    kOpCount
+};
+
+struct Instruction
+{
+    uint16_t op;
+    uint32_t offset;          // in the original body
+    uint64_t operand = 0;     // for a branch, the index of its target
+    std::vector<int> targets; // of a switch
+    Bytes before, after;      // code to add around it
+    uint32_t newOffset = 0;
+};
+
+struct Clause
+{
+    uint32_t flags;
+    int tryStart, tryEnd, handlerStart, handlerEnd; // instruction indexes
+    uint32_t token;                                 // or the index of the filter
+};
+
+struct Method
+{
+    uint16_t maxStack = 8;
+    bool initLocals = false;
+    mdToken locals = 0;
+    std::vector<Instruction> code; // ends with one that stands for the end
+    std::vector<Clause> clauses;
+
+    bool Read(const uint8_t* body);
+    // The new body, header included, with every branch in its long form.
+    Bytes Write();
+
+private:
+    int IndexOf(uint32_t offset) const;
+};
+
+enum class Flow : uint8_t { Next, Branch, CondBranch, Call, Return, Throw, Meta, Break, Phi };
+enum class Operand : uint8_t { None, I1, I2, I4, I8, Branch1, Branch4, Switch };
+
+struct OpInfo
+{
+    const char* pop;
+    const char* push;
+    Operand operand;
+    Flow flow;
+};
+const OpInfo& Info(uint16_t op);
+
+void Append16(Bytes& to, uint16_t value);
+void Append32(Bytes& to, uint32_t value);
+void Append64(Bytes& to, uint64_t value);
+void AppendOp(Bytes& to, uint16_t op);
+void AppendCompressed(Bytes& to, uint32_t value);
+
+// ------------------------------------------------------------- signatures --
+
+using Sig = Bytes; // the signature of one type
+
+uint32_t ReadCompressed(const uint8_t*& at);
+void SkipType(const uint8_t*& at);
+// Copies a type without its modifiers, with generic parameters filled in.
+void CopyType(const uint8_t*& at, Bytes& to, const std::vector<Sig>* type, const std::vector<Sig>* method);
+
+struct MethodSig
+{
+    uint8_t convention;
+    uint32_t generic = 0;
+    Sig result;
+    std::vector<Sig> parameters; // without `this`
+    bool HasThis() const { return convention & 0x20; }
+};
+bool ReadMethodSig(const uint8_t* at, size_t size, MethodSig& to, const std::vector<Sig>* type, const std::vector<Sig>* method);
+
+bool IsStruct(const Sig& s);    // a value type that isn't a primitive, or a generic parameter
+bool IsReference(const Sig& s); // an object
+bool IsAddress(const Sig& s);   // a byref or a pointer
+int SizeOf(const Sig& s);       // 0 when only the runtime knows
+}

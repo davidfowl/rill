@@ -217,7 +217,8 @@ static class WebSocketAppTests
         (frames[^6], frames[^5]) = (0x88, 0x80);
         var sending = Task.Run(async () =>
         {
-            for (int at = 0; at < frames.Length;) at += await client.SendAsync(frames.AsMemory(at));
+            // In pieces: Windows takes a single send of any size without waiting.
+            for (int at = 0; at < frames.Length;) at += await client.SendAsync(frames.AsMemory(at, Math.Min(16 * 1024, frames.Length - at)));
         });
         Check(await Task.WhenAny(sending, Task.Delay(1500)) != sending, "an app that is not reading did not slow the client down");
         release.SetResult();

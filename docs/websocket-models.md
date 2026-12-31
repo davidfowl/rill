@@ -11,7 +11,7 @@ callback -> WebSocket -> async     The WebSocket code is callbacks. Only whole m
 
 **If the handler runs on the thread pool, put WebSocket below async.** The simple way to build on async sends every message on a round trip to the pool. Adding channels avoids the round trip, and then [the same app](#an-app-that-awaits-every-send) costs 20% to 50% more CPU than with WebSocket at the bottom. With WebSocket at the bottom the handler stays on the pool and takes everything that has arrived, so pipelined traffic costs 4 to 5.5 times less CPU than those round trips.
 
-**The core did not have to change.** `Rill.Async` needed one fix. A supported way to write from another thread is the core feature most worth trying next. See [what had to change](#what-had-to-change).
+**One thing was missing from the core: a way to send from another thread.** Everything here first worked without it. Rill now has [`ConnectionOutput`](protocol.md), and a message layer on a channel and `ConnectionOutput` costs about as much CPU as the hand-written one with half the code. See [what had to change](#what-had-to-change).
 
 ## What the app sees
 
@@ -42,7 +42,7 @@ Pass `WebSocketLayers.Channels` or `WebSocketLayers.RillAsync` to `WebSocketServ
 | WebSocket | [MessageWebSocket](../samples/Rill.WebSockets.Async/MessageWebSocket.cs), about 500 lines of callbacks and lock-free handoff | [AsyncMessageSocket](../samples/Rill.WebSockets.Async/AsyncMessageSocket.cs), about 250 lines of async code |
 | Below that | Rill callbacks | `Rill.Async`, then Rill callbacks |
 
-**There is a middle way.** [ChannelMessageSocket](../samples/Rill.WebSockets.Async/ChannelMessageSocket.cs) parses in callbacks like the first column, but `OnRead` puts each message on a `Channel` and replies come back on another. It replaces the hand-written handoff with a standard type, in about 280 lines.
+**There is a middle way.** [ChannelMessageSocket](../samples/Rill.WebSockets.Async/ChannelMessageSocket.cs) parses in callbacks like the first column, but `OnRead` puts each message on a `Channel` and replies go out through Rill's `ConnectionOutput`. It replaces the hand-written handoff with two ready-made types, in about 250 lines.
 
 A `Rill.Async` connection can only be used on its own worker. To let the app run anywhere, `AsyncMessageSocket` keeps a read loop and a write loop with the connection and joins them to the app with two channels. That also means that pings and disconnects are handled while the app is busy.
 
@@ -107,6 +107,8 @@ Work on the two workers is limited to two cores. The pool can use the rest, so p
 
 ### An app that awaits every send
 
+**These rows are from before `ConnectionOutput`.** `Channels` then sent its replies back on a second channel. [The current numbers](#with-connectionoutput) follow.
+
 The rows above use a handler that knows about batches and flushes once for each. This one copies each message to its own buffer and awaits one send per message, as the chat sample does. CPU is relative to callbacks, x64 / Arm64, from [a later run](https://github.com/davidfowl/rill/actions/runs/52932233595) on different machines.
 
 | Layers, with the handler on the pool | 1 in flight | 8 in flight |
@@ -129,7 +131,18 @@ The handoff takes 1.0 KB when idle. None of these count the app's own 4 KB buffe
 
 Sending from the pool helps an ordinary app that answers one message at a time and hurts it when messages arrive together. Going through the worker leaves time to merge sends, while a direct send makes one system call per message. These figures leave out the thin adapter to .NET's `WebSocket` type.
 
-**Idle memory per connection**
+#### With ConnectionOutput
+
+`Channels` now replies through `ConnectionOutput`, which writes on the sender's thread when nothing else is waiting. CPU and messages per second are relative to the hand-written handoff, x64 / Arm64, from [this run](https://github.com/davidfowl/rill/actions/runs/52936169745).
+
+| `Channels` | CPU, 1 in flight | CPU, 8 in flight | Messages/s, 1 | Messages/s, 8 |
+|---|---:|---:|---:|---:|
+| Replies on a second channel | +11% / +13% | +18% / +36% | not listed | not listed |
+| Replies through `ConnectionOutput` | **-16% / -22%** | +11% / +13% | +19% / +20% | -6% / -6% |
+
+It beats the hand-written handoff when clients wait for each reply, because it skips the switch back to the worker. It falls a little behind when messages arrive together, where the handoff moves a whole batch at once and the channel moves one message. An idle connection holds 0.8 KB less than with two channels.
+
+**Idle memory per connection, before `ConnectionOutput`**
 
 | Stack | Heap |
 |---|---:|
@@ -141,9 +154,9 @@ Sending from the pool helps an ordinary app that answers one message at a time a
 
 ## What had to change
 
-**Core: nothing.** Two rules shaped the code.
+**Core: `ConnectionOutput`.** The layers were first built without any change to the core. Two rules shaped them.
 
-- **Only the worker can write.** A pool handler hands its reply over and wakes the worker, which costs another thread switch. The fastest version avoids this by calling `send` on the raw socket from the pool, using about a quarter less CPU at one message in flight. It bypasses Rill's byte counts and turn budget, and it needs its own protection against the socket closing during the call. It relies on `DangerousGetSocketHandle` and an internal function, and it would not work with registered I/O on Windows. The sample does without it, so it performs like the plain "Pool" rows above. A supported cross-thread write could give pool-based layers this gain, but it has to merge sends too, or [ordinary apps get slower](#an-app-that-awaits-every-send) when messages arrive together.
+- **Only the worker could write.** A pool handler hands its reply over and wakes the worker, which costs another thread switch. The fastest version avoids this by calling `send` on the raw socket from the pool, using about a quarter less CPU at one message in flight. It bypasses Rill's byte counts and turn budget, and it needs its own protection against the socket closing during the call. It relies on `DangerousGetSocketHandle` and an internal function, and it would not work with registered I/O on Windows. The sample does without it, so it performs like the plain "Pool" rows above. `ConnectionOutput` is the supported version. It writes from the calling thread when it can, merges sends that arrive while a write is going on, and goes back to the worker where a direct write isn't possible.
 - **`OnRead` cannot write unless it consumes input.** Another thread can queue a reply just as half a frame arrives. The layer has to leave that reply for the `OnWake` that follows. This is easy to get wrong, and relaxing it would help.
 
 **`Rill.Async`: one fix, now in the package.** A library between a handler and its connection often completes its own `ValueTask` through the handler's context. That used to wait for another turn, by which time the input was gone. It now runs before the same turn ends. With eight messages in flight, CPU for such a helper fell by about 75% on x64 and Arm64, because replies can share a write again. A plain echo and an echo after pool work did not change measurably.

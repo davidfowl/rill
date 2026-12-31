@@ -1,0 +1,80 @@
+// The part that knows about threads, clocks and memory, and nothing about .NET.
+#pragma once
+#include <cstdint>
+#include <cstddef>
+
+namespace race
+{
+constexpr int kMaxFrames = 12;
+
+// One place in a method's IL that reads or writes memory. Its address is
+// compiled into the instrumented method, so sites are never freed.
+struct Site
+{
+    uintptr_t module;     // ModuleID
+    uint32_t method;      // methodDef token
+    uint32_t offset;      // offset in the original IL
+    uint32_t member;      // field or type token, or 0
+    uint16_t size;        // bytes, or 0 when the hook is given the size
+    bool write;
+};
+
+// One side of a race, as handed to the reporter.
+struct Access
+{
+    const Site* site;
+    uintptr_t frames[kMaxFrames]; // return addresses, innermost first
+    int frameCount;
+    int thread; // OS thread id
+    char threadName[16];
+    bool write;
+};
+
+struct Race
+{
+    uintptr_t address;
+    Access current, previous;
+};
+
+struct Options
+{
+    size_t shadowEntries = size_t(1) << 21; // 64 bytes each, a power of two
+    uint32_t delay = 0;                     // about one hook in this many waits
+    void (*report)(const Race&) = nullptr;  // called inside a hook: must be quick
+};
+
+void Initialize(const Options& options);
+
+// Every thread is stopped and memory is about to move, or has just moved.
+void Barrier();
+
+struct Counters
+{
+    uint64_t barriers, evictions, stacks, stacksLost;
+};
+Counters GetCounters();
+
+// The functions that instrumented code calls. A GC can't start during a call:
+// they're called like a managed method, without leaving cooperative mode.
+extern "C"
+{
+    void HookRead(void* address, const Site* site);
+    void HookWrite(void* address, const Site* site);
+    void HookReadSized(void* address, const Site* site, uint32_t size);
+    void HookWriteSized(void* address, const Site* site, uint32_t size);
+    void HookCopy(void* destination, void* source, size_t size, const Site* site);
+    void HookFill(void* destination, size_t size, const Site* site);
+
+    void HookAcquire(void* key);
+    void HookAcquireIf(int32_t taken, void* key);
+    void HookRelease(void* key);
+    void HookAcquireRelease(void* key);
+
+    void HookIgnoreEnter();
+    void HookIgnoreLeave();
+
+    // A static constructor has finished; a thread is about to use a static.
+    void HookStaticsReady();
+    void HookStatics();
+}
+}
