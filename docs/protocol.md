@@ -42,7 +42,7 @@ The context is a borrowed `readonly ref struct`. Both references are valid only 
 
 ### Results from another thread
 
-A context cannot leave its callback. `c.GetWaker()` returns a small handle that can. Store it, finish work on any thread, publish the result somewhere thread-safe and call `waker.Wake()`. The connection then gets an `OnWake` turn on its worker. Several wakes can share one callback, and a callback can run with nothing new to do, so check the published state each time. Waking a closed connection does nothing, even if its slot has been reused. [Rill.Async](async.md) uses this to resume an `await`.
+A context cannot leave its callback. `c.GetWaker()` returns a small handle that can. Store it, finish work on any thread, publish the result somewhere thread-safe and call `waker.Wake()`. The connection then gets an `OnWake` turn on its worker. Several wakes can share one callback, and a callback can run with nothing new to do, so check the published state each time. Waking a closed connection does nothing, even if its slot has been reused. **On Windows a wake is slow by default.** Another thread can't interrupt `WSAPoll`, so an otherwise idle worker notices a wake after about 14 ms. With `UseIocp` it takes microseconds. [Rill.Async](async.md) uses this to resume an `await`.
 
 ### Send from another thread
 

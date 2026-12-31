@@ -89,7 +89,7 @@ A small ASP.NET Core program took 2.3 s instead of 1.3 s, including startup. The
 
 ## Platforms
 
-Tested with .NET 11.0.1 on Linux x64. The build script also knows Arm64 and macOS. Windows would need work: the detector uses pthreads and `mmap`.
+Tested with .NET 11.0.1 on Linux x64, Linux Arm64 and macOS Arm64. CI runs the test cases and Rill's suite on all three. Windows would need work: the detector uses pthreads and `mmap`.
 
 The interfaces it uses are declared in headers that no package ships. The build script fetches them from `dotnet/runtime` at a fixed tag. Set `RACE_RUNTIME_SOURCE` to use your own copy.
 
