@@ -31,6 +31,15 @@ check()
     grep -q 'InvalidProgram\|BadImage' "$dir/without" && { echo "FAILED: $seed isn't valid"; exit 1; }
     $race $options "$dir/program.dll" >"$dir/with" 2>"$dir/reports"
     code=$?
+    if [ $code = 0 ] && [ ! -s "$dir/reports" ] && ! cmp -s "$dir/without" "$dir/with"; then
+        # .NET's optimizer has mistakes of its own, and different code hits different ones. One
+        # in the rewriting is there without the optimizer too.
+        export DOTNET_JITMinOpts=1
+        dotnet "$dir/program.dll" >"$dir/without" 2>&1
+        $race $options "$dir/program.dll" >"$dir/with" 2>"$dir/reports"
+        code=$?
+        cmp -s "$dir/without" "$dir/with" && echo "$seed differs only when .NET optimizes it"
+    fi
     if [ $code != 0 ] || [ -s "$dir/reports" ] || ! cmp -s "$dir/without" "$dir/with"; then
         echo "FAILED: $seed: exit $code. Without the detector, and with it, in $dir:"
         diff "$dir/without" "$dir/with" | head -20
