@@ -43,7 +43,7 @@ export -f check
 names=$(dotnet obj/cases/Cases.dll | tr -d '\r')
 processors=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc)
 for round in $(seq "$times"); do for name in $names; do echo "$name $round"; done; done |
-    xargs -P "$((processors / 2 + 1))" -L 1 bash -c 'check "$@"' _ || exit 1
+    xargs -P "$((processors / 2 + 1))" -n 2 bash -c 'check "$@"' _ || exit 1
 
 # Both sides of a race show the whole stack.
 for frame in InnerFrame MiddleFrame OuterFrame Together StartCallback; do

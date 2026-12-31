@@ -36,7 +36,7 @@ case $(uname -s) in
         link="-static-libstdc++ -static-libgcc -lpthread -ldl -Wl,-z,defs -Wl,--version-script=native/librace.map -Wl,--strip-debug" ;;
     MINGW* | MSYS* | CYGWIN*)
         library=librace.dll
-        os="-fms-runtime-lib=static -DUNICODE -D_UNICODE -D_HAS_EXCEPTIONS=0 -D_CRT_SECURE_NO_WARNINGS -DHOST_WINDOWS -DTARGET_WINDOWS
+        os="-fms-runtime-lib=static -DUNICODE -D_UNICODE -DNOMINMAX -D_HAS_EXCEPTIONS=0 -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -D_CRT_SECURE_NO_WARNINGS -DHOST_WINDOWS -DTARGET_WINDOWS
             -isystem $runtime/pal/prebuilt/inc -Wno-ignored-attributes"
         link="-fms-runtime-lib=static -Wl,/DEF:native/librace.def -luuid -lole32 -ladvapi32" ;;
     *) echo "race: $(uname -s) isn't supported" >&2; exit 1 ;;
