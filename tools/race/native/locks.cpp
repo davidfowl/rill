@@ -1,4 +1,5 @@
 #include "locks.h"
+#include "platform.h"
 
 #include <algorithm>
 #include <atomic>
@@ -315,9 +316,6 @@ void MoveLocks(const std::vector<uintptr_t>& from, const std::vector<uintptr_t>&
 
 extern "C"
 {
-#define FRAME __builtin_frame_address(0)
-#define WALKED __attribute__((disable_tail_calls)) // as in detector.cpp
-
 WALKED void HookLockAsk(void* lock)
 {
     LockThread* t = Self();

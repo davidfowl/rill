@@ -4,9 +4,13 @@
 #include "detector.h"
 #include "instrument.h"
 #include "locks.h"
+#include "platform.h"
 
-#include <pthread.h>
-#include <unistd.h>
+#ifdef _WIN32
+#define RACE_EXPORT extern "C" // exported by librace.def
+#else
+#define RACE_EXPORT extern "C" __attribute__((visibility("default")))
+#endif
 
 // {6B1B3D6C-6B0F-4C39-9C8B-0C5B6D1C7A52}
 static const GUID kClassId = {0x6B1B3D6C, 0x6B0F, 0x4C39, {0x9C, 0x8B, 0x0C, 0x5B, 0x6D, 0x1C, 0x7A, 0x52}};
@@ -15,12 +19,6 @@ namespace race
 {
 namespace
 {
-const char* Setting(const char* name)
-{
-    const char* value = getenv(name);
-    return value && *value ? value : nullptr;
-}
-
 std::vector<std::string> List(const char* text)
 {
     std::vector<std::string> to(1);
@@ -79,7 +77,7 @@ class Profiler : public CallbackBase
 public:
     HRESULT STDMETHODCALLTYPE Initialize(IUnknown* unknown) override
     {
-        if (FAILED(unknown->QueryInterface(__uuidof(ICorProfilerInfo10), reinterpret_cast<void**>(&profiler)))) return E_FAIL;
+        if (FAILED(unknown->QueryInterface(IID_ICorProfilerInfo10, reinterpret_cast<void**>(&profiler)))) return E_FAIL;
         // Every method is compiled from the IL we rewrite, never loaded as
         // machine code that was compiled ahead of time.
         HRESULT hr = profiler->SetEventMask2(COR_PRF_MONITOR_MODULE_LOADS | COR_PRF_DISABLE_ALL_NGEN_IMAGES, COR_PRF_HIGH_BASIC_GC);
@@ -99,8 +97,8 @@ public:
         if (const char* path = Setting("RACE_LOG"))
         {
             // Child processes inherit the setting, so each has its own file.
-            std::string file = std::string(path) + "." + std::to_string(getpid());
-            log = fopen(file.c_str(), "w");
+            std::string file = std::string(path) + "." + std::to_string(CurrentProcessId());
+            log = CreateLog(file);
         }
         if (!log) log = stderr;
         race::Initialize(options);
@@ -186,28 +184,17 @@ private:
         std::lock_guard<std::mutex> hold(racesLock);
         if (stopping || races.size() > 10000) return;
         races.push_back(race);
-        for (Access* access : {&races.back().current, &races.back().previous}) NameThread(access->thread, access->threadName);
+        for (Access* access : {&races.back().current, &races.back().previous}) NameOfThread(access->thread, access->threadName);
         racesReady.notify_one();
     }
 
     void Queue(LockCycle&& cycle)
     {
-        for (LockStep& step : cycle.steps) NameThread(step.thread, step.threadName);
+        for (LockStep& step : cycle.steps) NameOfThread(step.thread, step.threadName);
         std::lock_guard<std::mutex> hold(racesLock);
         if (stopping || cycles.size() > 1000) return;
         cycles.push_back(std::move(cycle));
         racesReady.notify_one();
-    }
-
-    static void NameThread(int thread, char (&name)[16])
-    {
-        char path[64];
-        snprintf(path, sizeof(path), "/proc/self/task/%d/comm", thread);
-        if (FILE* f = fopen(path, "r"))
-        {
-            if (fgets(name, sizeof(name), f)) name[strcspn(name, "\n")] = 0;
-            fclose(f);
-        }
     }
 
     // On a thread of its own, since the runtime only answers these questions
@@ -358,7 +345,7 @@ private:
         char address[32];
         snprintf(address, sizeof(address), "%llx", (unsigned long long)race.address);
         line += address;
-        line += "\",\"pid\":" + std::to_string(getpid());
+        line += "\",\"pid\":" + std::to_string(CurrentProcessId());
         line += ",\"current\":" + Describe(race.current, now) + ",\"previous\":" + Describe(race.previous, before) + "}\n";
         fwrite(line.data(), 1, line.size(), log);
     }
@@ -367,7 +354,7 @@ private:
     // unless one of its own is in the same cycle.
     void Report(const LockCycle& cycle)
     {
-        std::string line = std::string("{\"stuck\":") + (cycle.stuck ? "true" : "false") + ",\"pid\":" + std::to_string(getpid()) + ",\"steps\":[";
+        std::string line = std::string("{\"stuck\":") + (cycle.stuck ? "true" : "false") + ",\"pid\":" + std::to_string(CurrentProcessId()) + ",\"steps\":[";
         bool users = false;
         for (size_t i = 0; i < cycle.steps.size(); i++)
         {
@@ -451,10 +438,10 @@ public:
 }
 }
 
-extern "C" __attribute__((visibility("default"))) HRESULT STDMETHODCALLTYPE DllGetClassObject(REFCLSID classId, REFIID riid, LPVOID* result)
+RACE_EXPORT HRESULT STDMETHODCALLTYPE DllGetClassObject(REFCLSID classId, REFIID riid, LPVOID* result)
 {
     if (!result || classId != kClassId) return E_FAIL;
     return (new race::Factory())->QueryInterface(riid, result);
 }
 
-extern "C" __attribute__((visibility("default"))) HRESULT STDMETHODCALLTYPE DllCanUnloadNow() { return S_FALSE; }
+RACE_EXPORT HRESULT STDMETHODCALLTYPE DllCanUnloadNow() { return S_FALSE; }

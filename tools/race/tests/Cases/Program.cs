@@ -23,6 +23,7 @@ var cases = new Dictionary<string, Action>
     ["racy-after-unlock"] = Racy.AfterUnlock,
     ["racy-pointer"] = Racy.Pointer,
     ["racy-publish"] = Racy.Publish,
+    ["racy-stackalloc"] = Racy.StackAlloc,
     ["clean-lock"] = Clean.LockStatement,
     ["clean-lock-type"] = Clean.LockType,
     ["clean-monitor-wait"] = Clean.MonitorWait,
@@ -36,6 +37,7 @@ var cases = new Dictionary<string, Action>
     ["clean-concurrent"] = Clean.Concurrent,
     ["clean-semaphores"] = Clean.Semaphores,
     ["clean-events"] = Clean.Events,
+    ["clean-registered-wait"] = Clean.RegisteredWait,
     ["clean-reader-writer"] = Clean.ReaderWriter,
     ["clean-lazy"] = Clean.LazyInit,
     ["clean-statics"] = Clean.StaticInit,
@@ -271,6 +273,26 @@ static class Racy
     {
         var box = new Box();
         Run.Together(() => box.Value++, () => box.Value++);
+    }
+
+    // The stack is hardest to read past a method whose frame has no fixed size.
+    public static void StackAlloc()
+    {
+        var box = new Box();
+        Run.Together(() => OuterFrame(box, 1000), () => OuterFrame(box, 3000));
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)] static int OuterFrame(Box box, int size) => MiddleFrame(box, size) + size;
+    [MethodImpl(MethodImplOptions.NoInlining)] static int MiddleFrame(Box box, int size)
+    {
+        Span<int> room = stackalloc int[size];
+        room[size / 2] = size;
+        InnerFrame(box, room);
+        return room[size / 2];
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)] static void InnerFrame(Box box, Span<int> room)
+    {
+        room.Fill(3);
+        box.Value++;
     }
 
     public static void Static() => Run.Together(() => s_count++, () => Console.Write(s_count > 5 ? "!" : ""));
@@ -547,6 +569,23 @@ static class Clean
         body = () => Run.Times(300, () => { mutex.WaitOne(); other.Value++; mutex.ReleaseMutex(); });
         Run.Together(body, body);
         Check(box.Value == 1800 && other.Value == 1200);
+    }
+
+    // Nothing but the signal orders the two: the pool's waiting thread doesn't touch the event.
+    public static void RegisteredWait()
+    {
+        for (int i = 0; i < 20; i++)
+        {
+            var box = new Box();
+            using var signal = new AutoResetEvent(false);
+            using var done = new ManualResetEventSlim();
+            var wait = ThreadPool.RegisterWaitForSingleObject(signal, (_, _) => { box.Value++; done.Set(); }, null, -1, executeOnlyOnce: true);
+            Thread.Sleep(2);
+            box.Value++;
+            signal.Set();
+            done.Wait();
+            wait.Unregister(null);
+        }
     }
 
     public static void Events()
