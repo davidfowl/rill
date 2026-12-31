@@ -1,0 +1,30 @@
+name: hang
+on:
+  push:
+    paths: ['.github/workflows/hang.yml', '.github/hang/**']
+jobs:
+  hang:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env: { RILL_API: timed }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 11.0.x }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: dotnet build Rill.slnx -c Release
+      - run: |
+          dotnet tool install -g dotnet-stack
+          exit 0
+      - name: Cold, right after the tests as in CI, for half of the machines
+        if: matrix.n > 5
+        run: dotnet run --project tests/Rill.Tests -c Release --no-build
+      - run: node .github/hang/hang.mjs 1 1
+      - run: node .github/hang/hang.mjs 200 1
+      - run: node .github/hang/hang.mjs 120 6
