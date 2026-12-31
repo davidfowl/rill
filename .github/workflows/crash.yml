@@ -1,0 +1,35 @@
+name: crash
+on:
+  push:
+    paths: ['.github/workflows/crash.yml']
+jobs:
+  crash:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 11.0.x }
+      - run: tools/race/build.sh
+      - name: Find the module that crashes
+        run: |
+          cd tools/race
+          dotnet build tests/Rewrite -c Release -o obj/rewrite --nologo -v q
+          cdb="/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"; ls -la "$cdb"
+          export _NT_SYMBOL_PATH='srv*C:\sym*https://msdl.microsoft.com/download/symbols' DOTNET_TieredCompilation=0 MSYS2_ARG_CONV_EXCL='*'
+          for s in 1 4; do
+            dotnet obj/rewrite/Rewrite.dll $s 150 11 $s.dll
+            echo '{"runtimeOptions":{"tfm":"net11.0","framework":{"name":"Microsoft.NETCore.App","version":"11.0.0"}}}' > $s.runtimeconfig.json
+            for r in "" "bin/race.dll"; do for m in 0 1; do
+              DOTNET_JITMinOpts=$m dotnet $r $s.dll > o 2> e; echo "seed $s detector '$r' minopts $m: exit $? $(md5sum < o) $(grep -c . e)"; grep -A6 "Fatal\|0xC" e | head -8
+            done; done
+          done
+          for s in "1.dll" "bin/race.dll 4.dll"; do
+            echo "=== $s"
+            timeout 240 "$cdb" -o -g -G -c 'sxd ld;sxd clr;sxe -c ".echo ==AV;r rip,rcx,rdx,r8;u @rip L1;k 14;gn" av;g' "C:\\Program Files\\dotnet\\dotnet.exe" $s > log 2>&1 || true
+            grep -n "==AV" log | wc -l; L=$(grep -n "==AV" log | tail -1 | cut -d: -f1); tail -n +$L log | head -40; echo "--- end"; tail -5 log
+          done
