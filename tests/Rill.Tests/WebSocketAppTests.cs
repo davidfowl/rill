@@ -168,6 +168,8 @@ static class WebSocketAppTests
                 Interlocked.Increment(ref canceled);
                 // A token that is already cancelled when the call starts leaves the socket open.
                 Check(mode == "send" || socket.State == WebSocketState.Aborted, "state after a cancel");
+                // Then a polite close would wait for the client that stopped reading.
+                if (mode == "send") socket.Abort();
             }
             catch (WebSocketException) { Interlocked.Increment(ref lost); throw; }
         });

@@ -70,6 +70,7 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Han
 
     // Handler only, except as noted above.
     FrameBuffer output;
+    int handedOver; // Length of outbox while it is full. OnClose can release outbox at any time.
     Batch? reading;
     bool receiving;
     readonly Signal<WebSocketMessage> message = new();
@@ -178,6 +179,7 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Han
                     return default;
                 }
                 outbox = output;
+                handedOver = output.Length;
                 output = default;
                 Change(clear: HandlerOwns, set: WorkerOwns | Outbox);
                 waker.Wake();
@@ -188,6 +190,7 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Han
                 // Only this side sets Outbox, so outbox is ours until the exchange.
                 outbox = output;
                 if (Interlocked.CompareExchange(ref send, state | WorkerOwns | Outbox, state) != state) continue;
+                handedOver = output.Length;
                 output = default;
                 // An owner is in a write, or already has a wake on the way.
                 // A worker may be changing turnThread, but never to this thread's id.
@@ -197,7 +200,7 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Han
             if ((state & Taking) != 0) { spin.SpinOnce(); continue; }
             // The worker has not started on the last flush. Take it back and add to it, so
             // that a burst of sends leaves in one write and none of them waits.
-            if (outbox.Length + output.Length <= WebSocketWire.Window)
+            if (handedOver + output.Length <= WebSocketWire.Window)
             {
                 if (Interlocked.CompareExchange(ref send, state & ~Outbox, state) != state) continue;
                 output.Data.CopyTo(outbox.Append(output.Length));
@@ -206,7 +209,10 @@ internal sealed class MessageWebSocket(Func<MessageWebSocket, Task> handler, Han
                 continue;
             }
             var wait = (drained ??= new()).ArmVoid();
-            if (Interlocked.CompareExchange(ref send, state | Parked, state) == state) return wait;
+            int length = output.Length; // The worker moves output to outbox once this is parked.
+            if (Interlocked.CompareExchange(ref send, state | Parked, state) != state) continue;
+            handedOver = length;
+            return wait;
         }
     }
 
