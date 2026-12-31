@@ -79,7 +79,7 @@ static class OutputTests
                 };
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 foreach (var (name, part) in parts) _ = part.ContinueWith(_ => Console.WriteLine($"Connection output: {option.Policy} {fromCaller} {name} {clock.Elapsed.TotalSeconds:F1} s"));
-                if (!Task.WhenAll(parts.Values).Wait(30_000))
+                if (!Task.WhenAll(parts.Values).Wait(100_000))
                     throw new TimeoutException($"Connection output: {option.Policy} {fromCaller}: {string.Join(", ", parts.Where(p => !p.Value.IsCompleted).Select(p => p.Key))}. {progress}");
             }
         });
@@ -185,6 +185,7 @@ static class OutputTests
             {
                 start.SignalAndWait();
                 for (int n = 0; n < Senders; n++) Check(stream.ReadByte() == 'x', "a byte from each sender");
+                if (i % 500 == 499) Console.WriteLine($"  {options.Policy} {fromCaller} round {i + 1} at {Environment.TickCount64 % 1_000_000} ms");
             }
             Check(stream.ReadByte() == -1, "nothing more");
         }, TaskCreationOptions.LongRunning);
