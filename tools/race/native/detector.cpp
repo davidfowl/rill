@@ -548,38 +548,41 @@ Counters GetCounters()
 
 extern "C"
 {
+// The stack is walked from the hook's own frame. That has to exist until the
+// walk is over, so the last call of a hook can't become a jump.
 #define FRAME __builtin_frame_address(0)
+#define WALKED __attribute__((disable_tail_calls))
 
-void HookRead(void* address, const Site* site)
+WALKED void HookRead(void* address, const Site* site)
 {
     Thread* t = Self();
     Range(t, address, site->size, false, site, FRAME);
 }
 
-void HookWrite(void* address, const Site* site)
+WALKED void HookWrite(void* address, const Site* site)
 {
     Thread* t = Self();
     Range(t, address, site->size, true, site, FRAME);
 }
 
-void HookReadSized(void* address, const Site* site, uint32_t size)
+WALKED void HookReadSized(void* address, const Site* site, uint32_t size)
 {
     Range(Self(), address, size, false, site, FRAME);
 }
 
-void HookWriteSized(void* address, const Site* site, uint32_t size)
+WALKED void HookWriteSized(void* address, const Site* site, uint32_t size)
 {
     Range(Self(), address, size, true, site, FRAME);
 }
 
-void HookCopy(void* destination, void* source, size_t size, const Site* site)
+WALKED void HookCopy(void* destination, void* source, size_t size, const Site* site)
 {
     Thread* t = Self();
     Range(t, source, size, false, site, FRAME);
     Range(t, destination, size, true, site, FRAME);
 }
 
-void HookFill(void* destination, size_t size, const Site* site)
+WALKED void HookFill(void* destination, size_t size, const Site* site)
 {
     Range(Self(), destination, size, true, site, FRAME);
 }
