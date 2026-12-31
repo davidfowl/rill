@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using RaceDetector;
 
 const string Usage = """
-    Runs a .NET program and reports its data races.
+    Runs a .NET program and reports its data races and deadlocks.
 
     usage: race [options] <app.dll | command> [arguments]
 
@@ -14,8 +14,10 @@ const string Usage = """
       --exclude <names>    don't check these assemblies
       --no-socket-order    don't assume that what is sent on any file or socket is
                            ordered before what is received later
+      --no-deadlocks       only look for races
+      --stop-on-deadlock   end the program when threads wait for each other forever
       --framework          also report races inside the framework
-      --exit-code <n>      when there are races and the program itself succeeds
+      --exit-code <n>      when there is a report and the program itself succeeds
                            (default 66)
       --json <file>        also write the raw reports there
       --verbose            print what was instrumented
@@ -26,7 +28,7 @@ const string Usage = """
 var environment = new Dictionary<string, string>();
 string? suppressions = null, json = null;
 int exitCode = 66, next = 0;
-bool verbose = false;
+bool verbose = false, stop = false;
 
 try
 {
@@ -40,6 +42,8 @@ try
         else if (option == "--include") environment["RACE_INCLUDE"] = args[++next];
         else if (option == "--exclude") environment["RACE_EXCLUDE"] = args[++next];
         else if (option == "--no-socket-order") environment["RACE_IGNORE_SOCKETS"] = "1";
+        else if (option == "--no-deadlocks") environment["RACE_NO_DEADLOCKS"] = "1";
+        else if (option == "--stop-on-deadlock") stop = true;
         else if (option == "--framework") environment["RACE_FRAMEWORK"] = "1";
         else if (option == "--exit-code") exitCode = int.Parse(args[++next]);
         else if (option == "--json") json = args[++next];
@@ -86,7 +90,14 @@ Process process;
 try { process = Process.Start(start)!; }
 catch (System.ComponentModel.Win32Exception e) { return Fail($"can't run {start.FileName}: {e.Message}"); }
 
-while (!process.WaitForExit(100)) reports.Read();
+bool stopped = false;
+while (!process.WaitForExit(100))
+{
+    reports.Read();
+    if (!stop || !reports.Stuck || stopped) continue;
+    process.Kill(entireProcessTree: true);
+    stopped = true;
+}
 reports.Read();
 Directory.Delete(folder, recursive: true);
 
@@ -94,9 +105,12 @@ if (!reports.Started)
     Console.Error.WriteLine("race: the detector never started. Is this a .NET program, and not native AOT?");
 if (reports.Count > 0)
     Console.Error.WriteLine($"Found {reports.Count} data race{(reports.Count == 1 ? "" : "s")}.");
-if (reports.Suppressed > 0 && (verbose || reports.Count > 0))
+if (reports.Deadlocks > 0)
+    Console.Error.WriteLine($"Found {reports.Deadlocks} {(reports.Stuck ? "" : "possible ")}deadlock{(reports.Deadlocks == 1 ? "" : "s")}.");
+int found = reports.Count + reports.Deadlocks;
+if (reports.Suppressed > 0 && (verbose || found > 0))
     Console.Error.WriteLine($"{reports.Suppressed} more matched {suppressions}.");
-return process.ExitCode == 0 && reports.Count > 0 ? exitCode : process.ExitCode;
+return stopped || process.ExitCode == 0 && found > 0 ? exitCode : process.ExitCode;
 
 static int Fail(string? why)
 {

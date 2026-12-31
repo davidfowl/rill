@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs every case under the detector. A racy one must be reported and a clean
-# one must not. Repeat with: run.sh <times>. Needs build.sh first.
+# Runs every case under the detector. A racy one and one that can deadlock
+# must be reported, and a clean one must not. Repeat with: run.sh <times>. Needs build.sh first.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 times=${1:-3}
@@ -18,11 +18,16 @@ check()
     local name=$1 round=$2 options=
     # Every other round with delays, which must not cause false reports either.
     [ $((round % 2)) = 0 ] && options=--delay=100
+    case $name in stuck-*) options="$options --stop-on-deadlock" ;; esac
     local file=$out/$name.$round
     limit dotnet bin/race.dll $options obj/cases/Cases.dll "$name" >"$file" 2>&1
     local code=$? want=0
-    case $name in racy-*) want=66 ;; esac
-    grep -q '^done' "$file" || code="$code, not done"
+    case $name in
+    racy-*) want=66 && grep -q '^WARNING: DATA RACE' "$file" || code="$code, no race" ;;
+    deadlock-*) want=66 && grep -q '^WARNING: POSSIBLE DEADLOCK' "$file" || code="$code, no deadlock" ;;
+    stuck-*) want=66 && grep -q '^DEADLOCK' "$file" || code="$code, not stuck" ;;
+    esac
+    case $name in stuck-*) ;; *) grep -q '^done' "$file" || code="$code, not done" ;; esac
     if [ "$code" != "$want" ]; then
         echo "FAILED: $name, round $round: exit $code, not $want"
         cat "$file"

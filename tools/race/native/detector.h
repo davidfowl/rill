@@ -54,6 +54,12 @@ struct Counters
 };
 Counters GetCounters();
 
+// For locks.cpp. A hook's own frame, and what comes back is 0 if there is no
+// room. The frames are return addresses, innermost first.
+uint32_t SaveStack(void* frame);
+int StackFrames(uint32_t stack, uintptr_t* frames);
+int ThreadId();
+
 // The functions that instrumented code calls. A GC can't start during a call:
 // they're called like a managed method, without leaving cooperative mode.
 extern "C"

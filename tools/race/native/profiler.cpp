@@ -3,6 +3,7 @@
 #include "callback_base.h"
 #include "detector.h"
 #include "instrument.h"
+#include "locks.h"
 
 #include <pthread.h>
 #include <unistd.h>
@@ -65,11 +66,15 @@ class Profiler : public CallbackBase
     std::mutex racesLock;
     std::condition_variable racesReady;
     std::vector<Race> races;
+    std::vector<LockCycle> cycles;
     bool stopping = false;
     std::thread reporter;
     std::set<std::string> reported;
     FILE* log = nullptr;
     size_t hidden = 0;
+    ICorProfilerInfo13* handles = nullptr;
+    std::vector<uintptr_t> locks;
+    std::vector<ObjectHandleID> lockHandles;
 
 public:
     HRESULT STDMETHODCALLTYPE Initialize(IUnknown* unknown) override
@@ -99,6 +104,12 @@ public:
         }
         if (!log) log = stderr;
         race::Initialize(options);
+        if (!Setting("RACE_NO_DEADLOCKS"))
+        {
+            // Without these handles, which .NET 7 added, a GC would lose the locks.
+            if (FAILED(unknown->QueryInterface(IID_ICorProfilerInfo13, reinterpret_cast<void**>(&handles)))) return E_FAIL;
+            InitializeLocks([](LockCycle&& cycle) { instance->Queue(std::move(cycle)); });
+        }
         reporter = std::thread([this] { ReportRaces(); });
         return S_OK;
     }
@@ -121,6 +132,26 @@ public:
     HRESULT STDMETHODCALLTYPE GarbageCollectionStarted(int, BOOL[], COR_PRF_GC_REASON) override
     {
         Barrier();
+        if (!handles) return S_OK;
+        locks = LockAddresses();
+        lockHandles.assign(locks.size(), nullptr);
+        for (size_t i = 0; i < locks.size(); i++) handles->CreateHandle(locks[i], COR_PRF_HANDLE_TYPE_WEAK, &lockHandles[i]);
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE GarbageCollectionFinished() override
+    {
+        if (!handles) return S_OK;
+        std::vector<uintptr_t> now(locks.size());
+        for (size_t i = 0; i < locks.size(); i++)
+        {
+            if (!lockHandles[i]) continue;
+            ObjectID object = 0;
+            if (SUCCEEDED(handles->GetObjectIDFromHandle(lockHandles[i], &object))) now[i] = object;
+            handles->DestroyHandle(lockHandles[i]);
+        }
+        MoveLocks(locks, now);
+        locks.clear();
         return S_OK;
     }
 
@@ -155,17 +186,26 @@ private:
         std::lock_guard<std::mutex> hold(racesLock);
         if (stopping || races.size() > 10000) return;
         races.push_back(race);
-        for (Access* access : {&races.back().current, &races.back().previous}) NameThread(*access);
+        for (Access* access : {&races.back().current, &races.back().previous}) NameThread(access->thread, access->threadName);
         racesReady.notify_one();
     }
 
-    static void NameThread(Access& access)
+    void Queue(LockCycle&& cycle)
+    {
+        for (LockStep& step : cycle.steps) NameThread(step.thread, step.threadName);
+        std::lock_guard<std::mutex> hold(racesLock);
+        if (stopping || cycles.size() > 1000) return;
+        cycles.push_back(std::move(cycle));
+        racesReady.notify_one();
+    }
+
+    static void NameThread(int thread, char (&name)[16])
     {
         char path[64];
-        snprintf(path, sizeof(path), "/proc/self/task/%d/comm", access.thread);
+        snprintf(path, sizeof(path), "/proc/self/task/%d/comm", thread);
         if (FILE* f = fopen(path, "r"))
         {
-            if (fgets(access.threadName, sizeof(access.threadName), f)) access.threadName[strcspn(access.threadName, "\n")] = 0;
+            if (fgets(name, sizeof(name), f)) name[strcspn(name, "\n")] = 0;
             fclose(f);
         }
     }
@@ -174,19 +214,25 @@ private:
     // to threads that aren't running managed code.
     void ReportRaces()
     {
+        auto looked = std::chrono::steady_clock::now();
         for (;;)
         {
             std::vector<Race> batch;
+            std::vector<LockCycle> locked;
             bool last;
             {
                 std::unique_lock<std::mutex> hold(racesLock);
-                racesReady.wait(hold, [&] { return stopping || !races.empty(); });
+                racesReady.wait_for(hold, std::chrono::milliseconds(500), [&] { return stopping || !races.empty() || !cycles.empty(); });
                 batch.swap(races);
+                locked.swap(cycles);
                 last = stopping;
             }
             for (const Race& race : batch) Report(race);
+            for (const LockCycle& cycle : locked) Report(cycle);
             fflush(log);
             if (last) return;
+            auto time = std::chrono::steady_clock::now();
+            if (handles && time - looked > std::chrono::milliseconds(400)) looked = time, FindStuckThreads();
         }
     }
 
@@ -268,11 +314,7 @@ private:
         for (int i = 0; i < access.frameCount; i++)
         {
             Frame f;
-            if (!Resolve(access.frames[i], f))
-            {
-                if (verbose) fprintf(log, "#no method at %#llx, frame %d of %d\n", (unsigned long long)access.frames[i], i, access.frameCount);
-                continue;
-            }
+            if (!Resolve(access.frames[i], f)) continue;
             // The first is the method with the access, or one it's inlined in.
             if (i == 0 && f.module == top.module && f.method == top.method) continue;
             frames.push_back(f);
@@ -321,20 +363,58 @@ private:
         fwrite(line.data(), 1, line.size(), log);
     }
 
+    // A lock that the framework takes for itself isn't the program's business,
+    // unless one of its own is in the same cycle.
+    void Report(const LockCycle& cycle)
+    {
+        std::string line = std::string("{\"stuck\":") + (cycle.stuck ? "true" : "false") + ",\"pid\":" + std::to_string(getpid()) + ",\"steps\":[";
+        bool users = false;
+        for (size_t i = 0; i < cycle.steps.size(); i++)
+        {
+            const LockStep& step = cycle.steps[i];
+            line += std::string(i ? "," : "") + "{\"thread\":" + std::to_string(step.thread) + ",\"threadName\":" + Quote(step.threadName);
+            for (bool holds : {true, false})
+            {
+                const LockStack& stack = holds ? step.holds : step.asks;
+                std::vector<Frame> frames;
+                for (int f = 0; f < stack.count; f++)
+                {
+                    Frame frame;
+                    if (!Resolve(stack.frames[f], frame)) continue;
+                    // The methods of the lock itself say nothing.
+                    if (frames.empty() && (frame.name.rfind("System.Threading.Monitor.", 0) == 0 || frame.name.rfind("System.Threading.Lock", 0) == 0)) continue;
+                    frames.push_back(frame);
+                }
+                users |= !frames.empty() && !frames[0].module->framework;
+                line += std::string(holds ? ",\"holds\":" : ",\"asks\":") + Describe(frames);
+            }
+            line += "}";
+        }
+        line += "]}\n";
+        if (!users && !internal) hidden++;
+        else fwrite(line.data(), 1, line.size(), log);
+    }
+
     static std::string Describe(const Access& access, const std::vector<Frame>& frames)
     {
         std::string member;
         if (access.site->member) member = MemberName(frames[0].module->import, access.site->member);
         std::string to = "{\"write\":";
         to += access.write ? "true" : "false";
-        to += ",\"thread\":" + std::to_string(access.thread) + ",\"threadName\":" + Quote(access.threadName) + ",\"member\":" + Quote(member) + ",\"frames\":[";
+        to += ",\"thread\":" + std::to_string(access.thread) + ",\"threadName\":" + Quote(access.threadName) + ",\"member\":" + Quote(member) + ",\"frames\":";
+        return to + Describe(frames) + "}";
+    }
+
+    static std::string Describe(const std::vector<Frame>& frames)
+    {
+        std::string to = "[";
         for (size_t i = 0; i < frames.size(); i++)
         {
             const Frame& f = frames[i];
             to += std::string(i ? "," : "") + "{\"module\":" + Quote(f.module->path) + ",\"token\":" + std::to_string(f.method) +
                   ",\"offset\":" + std::to_string(f.offset) + ",\"name\":" + Quote(f.name) + ",\"framework\":" + (f.module->framework ? "true" : "false") + "}";
         }
-        return to + "]}";
+        return to + "]";
     }
 };
 

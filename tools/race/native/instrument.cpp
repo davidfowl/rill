@@ -1,4 +1,5 @@
 #include "instrument.h"
+#include "locks.h"
 
 namespace race
 {
@@ -126,15 +127,24 @@ struct Edge
 // R/A: the same for a handle or address, D/E: through a pointer to an object
 // i: acquire argument 0 if the result is true, t: acquire the result
 // s: acquire every handle in the span in argument 0
+// L/T: about to wait for/try the lock in argument 0, K/k: got it, or if the
+// result is true, U: let go of it, W/w: before and after Monitor.Wait
 // (/): stop and resume following synchronization, f/m: memory freed/allocated
 const Edge kEdges[] = {
-    {"System.Threading.Monitor", "Enter", 1, "", "a0"},
-    {"System.Threading.Monitor", "TryEnter", 1, "", "i"},
-    {"System.Threading.Monitor", "TryEnter", 2, "", "i"},
-    {"System.Threading.Monitor", "Exit", 1, "r0", ""},
-    {"System.Threading.Monitor", "Wait", 2, "r0", "a0"},
-    {"System.Threading.Monitor", "SynchronizedMethodEnter", 2, "", "a0"},
-    {"System.Threading.Monitor", "SynchronizedMethodExit", 2, "r0", ""},
+    {"System.Threading.Monitor", "Enter", 1, "L", "a0K"},
+    {"System.Threading.Monitor", "TryEnter", 1, "T", "ik"},
+    {"System.Threading.Monitor", "TryEnter", 2, "T", "ik"},
+    {"System.Threading.Monitor", "Exit", 1, "Ur0", ""},
+    {"System.Threading.Monitor", "Wait", 2, "Wr0", "a0w"},
+    {"System.Threading.Monitor", "SynchronizedMethodEnter", 2, "L", "a0K"},
+    {"System.Threading.Monitor", "SynchronizedMethodExit", 2, "Ur0", ""},
+    // It orders threads with atomics, so only deadlocks need to know.
+    {"System.Threading.Lock", "Enter", 0, "L", "K"},
+    {"System.Threading.Lock", "EnterAndGetCurrentThreadId", 0, "L", "K"},
+    {"System.Threading.Lock", "TryEnter", 0, "T", "k"},
+    {"System.Threading.Lock", "TryEnter_Outlined", 1, "T", "k"},
+    {"System.Threading.Lock", "Exit", 0, "U", ""},
+    {"System.Threading.Lock", "Exit", 1, "U", ""},
     {"System.Threading.Thread", "StartCore", 0, "r0", ""},
     {"System.Threading.Thread", "StartCallback", 1, "E0", "D0"},
     {"System.Threading.Thread", "JoinInternal", 1, "", "i"},
@@ -1146,6 +1156,13 @@ private:
                 Append16(to, 0);
                 call(sigAddress, &HookAcquireAll);
                 break;
+            case 'L': Argument(to, 0); call(sigObject, &HookLockAsk); break;
+            case 'T': Argument(to, 0); call(sigObject, &HookLockTry); break;
+            case 'K': Argument(to, 0); call(sigObject, &HookLockTaken); break;
+            case 'k': AppendOp(to, CEE_DUP); Argument(to, 0); call(sigIfObject, &HookLockTakenIf); break;
+            case 'U': Argument(to, 0); call(sigObject, &HookLockFree); break;
+            case 'W': Argument(to, 0); call(sigObject, &HookLockWait); break;
+            case 'w': Argument(to, 0); call(sigObject, &HookLockWaited); break;
             case '(': call(sigNothing, &HookIgnoreEnter); break;
             case ')': call(sigNothing, &HookIgnoreLeave); break;
             case 'f': Constant(to, reinterpret_cast<void*>(kFreedMemory)); call(sigAddress, &HookRelease); break;

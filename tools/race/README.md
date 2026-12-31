@@ -1,6 +1,6 @@
-# Race detector for .NET
+# Race and deadlock detector for .NET
 
-This runs a .NET program and reports its data races, much as `go run -race` does. A data race is two threads touching the same memory, at least one of them writing, with nothing that orders one before the other.
+This runs a .NET program and reports its data races, much as `go run -race` does. It also reports [deadlocks](#deadlocks), which Go's doesn't. A data race is two threads touching the same memory, at least one of them writing, with nothing that orders one before the other.
 
 It works on programs as they are. There is nothing to reference, no source change and no rewritten DLL on disk. A CLR profiler adds the checks while the program loads. Nothing in it knows about Rill, which is only [what it was tested on](#what-it-found).
 
@@ -24,19 +24,46 @@ Previous write of Box.Value by thread 29126 (dotnet):
 Found 1 data race.
 ```
 
-Each race is printed once. The exit code is 66 if there were any and the program itself succeeded, so a test run fails in CI.
+Each race is printed once. The exit code is 66 if anything was reported and the program itself succeeded, so a test run fails in CI.
 
 **It only sees code that runs, and memory that two threads really touch.** A quiet run does not prove that there are no races. The threads don't have to collide, though: it reports two accesses that nothing orders even if they were milliseconds apart. That is why it finds what a stress test misses.
+
+## Deadlocks
+
+If one thread takes lock A and then B, and another takes B and then A, they can end up waiting for each other forever. That usually takes bad timing, so tests pass. The tool reports the two orders even if the threads never met:
+
+```text
+WARNING: POSSIBLE DEADLOCK: threads take the same locks in different orders
+Thread 28066 (dotnet) took lock A:
+  Bank.Transfer
+      Bank.cs:12
+and then lock B:
+  Bank.Transfer
+      Bank.cs:13
+
+Thread 28065 (dotnet) took lock B:
+  ...
+```
+
+If threads really are waiting for each other, it says `DEADLOCK` within about a second. The program stays stuck, as it would without the tool. `--stop-on-deadlock` ends it, which is useful in CI.
+
+It follows `lock`, `Monitor`, `Lock` and synchronized methods, and cycles of up to five threads. It says nothing when a lock that both threads hold keeps them apart, when one side only tries with `TryEnter`, or when a single thread uses both orders.
+
+**It doesn't see waits for anything but these locks.** Blocking on a task with `.Result` or `.Wait()`, joining a thread that needs your lock, a semaphore, an event and `ReaderWriterLockSlim` can all deadlock without a report.
+
+**A report may be impossible in practice.** Two orders that something else keeps apart, such as a startup phase that has ended, are still reported. Hide one with `--suppress`.
 
 ## Options
 
 | Option | |
 |---|---|
 | `--delay[=N]` | Wait a little at about one check in N, near the end of locks and hand-overs. Finds races in windows a few instructions wide. Try `--delay=100` in a second run |
-| `--suppress <file>` | Hide races with a method that matches a line of the file. `*` matches anything and `#` starts a comment |
+| `--suppress <file>` | Hide reports with a method that matches a line of the file. `*` matches anything and `#` starts a comment |
 | `--include`, `--exclude <names>` | Assemblies to check or not, separated by commas. By default everything except `System.*`, `Microsoft.*` and the installed shared frameworks |
 | `--no-socket-order` | See [sockets](#what-counts-as-order) |
-| `--framework` | Also report races inside the framework, most of which are deliberate |
+| `--no-deadlocks` | Only look for races |
+| `--stop-on-deadlock` | End the program when threads wait for each other forever |
+| `--framework` | Also report races and lock orders inside the framework, most of which are deliberate |
 | `--json <file>` | Also write the raw reports |
 | `--exit-code <n>` | Instead of 66 |
 | `--verbose` | Say what was instrumented and how many stacks and words were dropped |
@@ -48,6 +75,8 @@ The program can be any command that starts .NET, such as `dotnet test`. Child pr
 1. **Every method is rewritten as its module loads.** The profiler adds a call before each read and write of a field, array element, static or pointer in your code. Framework code gets one only at its `Interlocked`, `Volatile` and `volatile` operations, because that is where order comes from. The ordinary collections and `StringBuilder` also get memory checks, so two threads using one `Dictionary` is a race in your code. ReadyToRun images are turned off, since precompiled code has no checks.
 2. **Each thread keeps a vector clock.** Releasing a lock stores the thread's clock with the lock. Taking the lock merges it into the next thread's. An access is ordered before another if the second thread's clock has caught up with the first.
 3. **Shadow memory remembers the last three accesses** to each 8 bytes, with the thread, its time, the bytes and the stack. A new access that overlaps an unordered one is a race, and both stacks are at hand. Go and C++'s ThreadSanitizer work the same way.
+
+**For deadlocks** it keeps a graph of which lock was taken while holding which, with the thread and both stacks. A cycle is a possible deadlock. Twice a second it also looks for threads that haven't moved since the last look and wait for each other's locks. Unlike the memory history, the graph survives a garbage collection: the tool asks the runtime where each lock went.
 
 ### What counts as order
 
@@ -83,7 +112,7 @@ The program can be any command that starts .NET, such as `dotnet test`. Child pr
 | Allocate and walk a list | 4.2 ms | 143 ms | 34x |
 | `await Task.Yield()` | 4.3 ms | 31 ms | 7x |
 | Copy 64 KB blocks | 2.8 ms | 8.3 ms | 3x |
-| `lock` | 20 ms | 32 ms | 2x |
+| `lock` | 20 ms | 44 ms | 2x |
 
 A small ASP.NET Core program took 2.3 s instead of 1.3 s, including startup. The simplest program starts in about 0.7 s instead of 0.1 s. Expect at least 200 MB more memory.
 
@@ -95,7 +124,7 @@ The interfaces it uses are declared in headers that no package ships. The build 
 
 ## Tests
 
-`tests/run.sh` runs 38 small programs, each three times. The 14 racy ones must be reported and the 24 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. To add a case, add a method to [Cases](tests/Cases/Program.cs).
+`tests/run.sh` runs 54 small programs, each three times. The 14 racy ones and the 9 that deadlock or could must be reported and the 31 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. To add a case, add a method to [Cases](tests/Cases/Program.cs).
 
 ### What it found
 
@@ -118,4 +147,4 @@ To see what it catches, five bugs were put back into `ConnectionOutput`, Rill's 
 
 The last two bugs hold the lock as they should and do the wrong thing under it. **A race detector doesn't replace tests that check results.** Nor is one run enough for a narrow window, as the third row shows.
 
-The code is in [native](native): [detector.cpp](native/detector.cpp) has the clocks and shadow memory, [instrument.cpp](native/instrument.cpp) decides what is checked and what counts as order, [il.cpp](native/il.cpp) reads and writes IL, and [profiler.cpp](native/profiler.cpp) talks to the runtime. [cli](cli) starts the program and prints the reports.
+The code is in [native](native): [detector.cpp](native/detector.cpp) has the clocks and shadow memory, [locks.cpp](native/locks.cpp) has the lock graph, [instrument.cpp](native/instrument.cpp) decides what is checked and what counts as order, [il.cpp](native/il.cpp) reads and writes IL, and [profiler.cpp](native/profiler.cpp) talks to the runtime. [cli](cli) starts the program and prints the reports.

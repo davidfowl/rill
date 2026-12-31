@@ -3,6 +3,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 
@@ -46,6 +47,22 @@ var cases = new Dictionary<string, Action>
     ["clean-poll"] = Clean.Poll,
     ["clean-value-task"] = Clean.ValueTaskSource,
     ["clean-shapes"] = Clean.Shapes,
+    ["deadlock-order"] = Deadlocks.Order,
+    ["deadlock-lock-type"] = Deadlocks.LockType,
+    ["deadlock-three"] = Deadlocks.Three,
+    ["deadlock-methods"] = Deadlocks.Methods,
+    ["deadlock-after-gc"] = Deadlocks.AfterCollections,
+    ["deadlock-inside-gc"] = Deadlocks.HeldInCollections,
+    ["deadlock-exception"] = Deadlocks.AfterException,
+    ["stuck-two"] = Deadlocks.StuckTwo,
+    ["stuck-three"] = Deadlocks.StuckThree,
+    ["clean-order-same"] = CleanOrder.Same,
+    ["clean-order-gate"] = CleanOrder.Gate,
+    ["clean-order-one-thread"] = CleanOrder.OneThread,
+    ["clean-order-try"] = CleanOrder.Try,
+    ["clean-order-again"] = CleanOrder.Again,
+    ["clean-order-wait"] = CleanOrder.Wait,
+    ["clean-order-gc"] = CleanOrder.Collections,
 };
 
 if (args.Length == 0)
@@ -77,6 +94,173 @@ static class Run
 class Box { public int Value; public string? Text; }
 struct Pair { public int A; public string? C; }
 class Holder<T> { public T? Item; public Pair Pair; public T?[] Items = new T?[8]; }
+
+// Every program here ends, except the stuck ones. It only could have hung.
+static class Deadlocks
+{
+    internal static void InTurn(params Action[] bodies)
+    {
+        foreach (var body in bodies)
+        {
+            var thread = new Thread(() => body());
+            thread.Start();
+            thread.Join();
+        }
+    }
+
+    internal static void Collect()
+    {
+        // Leaves gaps, so that what is kept moves.
+        var kept = new List<object>();
+        for (int i = 0; i < 20_000; i++) { _ = new byte[100]; if (i % 10 == 0) kept.Add(new byte[50]); }
+        GC.Collect(0);
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+        GC.KeepAlive(kept);
+    }
+
+    public static void Order()
+    {
+        object a = new(), b = new();
+        InTurn(() => { lock (a) lock (b) { } }, () => { lock (b) lock (a) { } });
+    }
+
+    public static void LockType()
+    {
+        object a = new();
+        Lock b = new();
+        InTurn(() => { lock (a) lock (b) { } }, () => { b.Enter(); Monitor.Enter(a); Monitor.Exit(a); b.Exit(); });
+    }
+
+    public static void Three()
+    {
+        object a = new(), b = new(), c = new();
+        InTurn(() => { lock (a) lock (b) { } }, () => { lock (b) lock (c) { } }, () => { lock (c) lock (a) { } });
+    }
+
+    class Account
+    {
+        int money = 100;
+        [MethodImpl(MethodImplOptions.Synchronized)] void Add(int n) => money += n;
+        [MethodImpl(MethodImplOptions.Synchronized)] public void Send(Account to, int n) { money -= n; to.Add(n); }
+    }
+
+    public static void Methods()
+    {
+        Account a = new(), b = new();
+        InTurn(() => a.Send(b, 1), () => b.Send(a, 1));
+    }
+
+    public static void AfterCollections()
+    {
+        _ = new byte[1000];
+        object a = new(), b = new();
+        InTurn(() => { lock (a) lock (b) { } }, Collect, () => { lock (b) lock (a) { } });
+    }
+
+    public static void HeldInCollections()
+    {
+        _ = new byte[1000];
+        object a = new(), b = new();
+        InTurn(() => { lock (a) { Collect(); lock (b) { } } }, () => { lock (b) { Collect(); lock (a) { } } });
+    }
+
+    public static void AfterException()
+    {
+        object a = new(), b = new();
+        InTurn(() =>
+        {
+            try { Monitor.Enter(null!); } catch (ArgumentNullException) { }
+            try { lock (b) throw new Exception(); } catch (Exception) { }
+            lock (a) lock (b) { }
+        }, () => { lock (b) lock (a) { } });
+    }
+
+    public static void StuckTwo()
+    {
+        object a = new(), b = new();
+        using var both = new Barrier(2);
+        Run.Together(() => { lock (a) { both.SignalAndWait(); lock (b) { } } }, () => { lock (b) { both.SignalAndWait(); lock (a) { } } });
+    }
+
+    public static void StuckThree()
+    {
+        object a = new(), c = new();
+        Lock b = new();
+        using var all = new Barrier(3);
+        Run.Together(
+            () => { lock (a) { all.SignalAndWait(); lock (b) { } } },
+            () => { lock (b) { all.SignalAndWait(); lock (c) { } } },
+            () => { lock (c) { all.SignalAndWait(); lock (a) { } } });
+    }
+}
+
+static class CleanOrder
+{
+    public static void Same()
+    {
+        object a = new(), b = new();
+        void Both() => Run.Times(1000, () => { lock (a) lock (b) { } });
+        Run.Together(Both, Both, Both);
+    }
+
+    // The two orders can't happen at the same time.
+    public static void Gate()
+    {
+        object gate = new(), a = new(), b = new();
+        Run.Together(
+            () => Run.Times(1000, () => { lock (gate) lock (a) lock (b) { } }),
+            () => Run.Times(1000, () => { lock (gate) lock (b) lock (a) { } }));
+    }
+
+    public static void OneThread()
+    {
+        object a = new(), b = new();
+        lock (a) lock (b) { }
+        lock (b) lock (a) { }
+    }
+
+    // The second thread gives up instead of waiting.
+    public static void Try()
+    {
+        object a = new();
+        Lock b = new();
+        Run.Together(
+            () => Run.Times(1000, () => { lock (a) lock (b) { } }),
+            () => Run.Times(1000, () => { lock (b) if (Monitor.TryEnter(a, 1)) Monitor.Exit(a); }));
+    }
+
+    public static void Again()
+    {
+        object a = new(), b = new();
+        void Both() => Run.Times(1000, () => { lock (a) lock (b) lock (a) lock (b) { } });
+        Run.Together(Both, Both);
+    }
+
+    // The waiter lets go of a, and takes nothing else while it has b.
+    public static void Wait()
+    {
+        object a = new(), b = new();
+        bool ready = false;
+        Run.Together(
+            () => { lock (a) while (!ready) Monitor.Wait(a); },
+            () => { lock (a) { lock (b) { } ready = true; Monitor.PulseAll(a); } },
+            () => Run.Times(100, () => { lock (a) lock (b) { } }));
+    }
+
+    public static void Collections()
+    {
+        var locks = Enumerable.Range(0, 200).Select(_ => new object()).ToArray();
+        void All()
+        {
+            for (int round = 0; round < 5; round++)
+            {
+                for (int i = 0; i + 1 < locks.Length; i++) lock (locks[i]) lock (locks[i + 1]) { }
+                Deadlocks.Collect();
+            }
+        }
+        Run.Together(All, All);
+    }
+}
 
 static class Racy
 {

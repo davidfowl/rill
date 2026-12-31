@@ -82,11 +82,11 @@ jobs:
         with:
           dotnet-version: 11.0.x
       - run: tools/race/build.sh
-      - name: Find the races in small programs that have them, and none in those that don't
+      - name: Find the races and deadlocks in small programs that have them, and none in those that don't
         run: tools/race/tests/run.sh
       - run: dotnet build tests/Rill.Tests -c Release
-      - name: Look for races in Rill
-        run: dotnet tools/race/bin/race.dll --verbose tests/Rill.Tests/bin/Release/net11.0/Rill.Tests.dll
+      - name: Look for races and deadlocks in Rill
+        run: dotnet tools/race/bin/race.dll --stop-on-deadlock --verbose tests/Rill.Tests/bin/Release/net11.0/Rill.Tests.dll
       - name: Look for races in sends from any thread, with delays
         run: dotnet tools/race/bin/race.dll --delay=100 tests/Rill.Tests/bin/Release/net11.0/Rill.Tests.dll output
 

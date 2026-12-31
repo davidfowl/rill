@@ -541,6 +541,18 @@ void Barrier()
         }
 }
 
+uint32_t SaveStack(void* frame) { return SaveStack(Self(), frame, nullptr); }
+
+int StackFrames(uint32_t stack, uintptr_t* frames)
+{
+    memcpy(frames, stacks[stack].frames, sizeof(stacks[stack].frames));
+    int n = 0;
+    while (n < kMaxFrames && frames[n]) n++;
+    return n;
+}
+
+int ThreadId() { return Self()->id; }
+
 Counters GetCounters()
 {
     return {barriers.load(), evictions.load(), stackCount.load(), stacksLost.load()};

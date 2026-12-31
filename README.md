@@ -136,7 +136,7 @@ Across three Linux hosts the server recorded **zero managed bytes allocated duri
 
 ## Correctness
 
-A timer can expire while another worker owns a connection. Rill records the wakeup and gives the connection another turn when the owner finishes. The [TLA+ model](model/README.md) checks this handoff, cancellation and slot reuse under bounded concurrency. The native tests exercise the implementation, and CI also runs them under a [data race detector for .NET](tools/race/README.md) that lives in this repository and works on any program.
+A timer can expire while another worker owns a connection. Rill records the wakeup and gives the connection another turn when the owner finishes. The [TLA+ model](model/README.md) checks this handoff, cancellation and slot reuse under bounded concurrency. The native tests exercise the implementation, and CI also runs them under a [race and deadlock detector for .NET](tools/race/README.md) that lives in this repository and works on any program.
 
 After building the solution, run the test suite and the independent HTTP and WebSocket clients. The clients require Node.js 24. The last command fuzzes the platform's default poller for 15 seconds. The [reliability study](docs/reliability.md#reproduce) lists the other backends and the fault injection runs.
 

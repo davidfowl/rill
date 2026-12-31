@@ -5,6 +5,8 @@ using System.Text.RegularExpressions;
 namespace RaceDetector;
 
 record Race(string Address, int Pid, Access Current, Access Previous);
+record LockCycle(bool Stuck, int Pid, LockStep[] Steps);
+record LockStep(int Thread, string ThreadName, Frame[] Holds, Frame[] Asks);
 record Access(bool Write, int Thread, string ThreadName, string Member, Frame[] Frames);
 record Frame(string Module, int Token, int Offset, string Name, bool Framework);
 
@@ -22,6 +24,8 @@ sealed partial class Reports
     readonly Symbols symbols = new();
 
     public int Count { get; private set; }
+    public int Deadlocks { get; private set; }
+    public bool Stuck { get; private set; }
     public int Suppressed { get; private set; }
     public bool Started => files.Count > 0;
 
@@ -64,16 +68,51 @@ sealed partial class Reports
             return;
         }
         json?.WriteLine(line);
+        if (line.StartsWith("{\"stuck\""))
+        {
+            Print(JsonSerializer.Deserialize<LockCycle>(line, Json)!);
+            return;
+        }
         var race = JsonSerializer.Deserialize<Race>(line, Json)!;
         string now = Describe(race.Current, "", out string first), before = Describe(race.Previous, "Previous ", out string second);
         if (!seen.Add(string.CompareOrdinal(first, second) < 0 ? first + second : second + first)) return;
-        if (suppressions.Any(s => race.Current.Frames.Concat(race.Previous.Frames).Any(f => s.IsMatch(f.Name) || s.IsMatch(Pretty(f.Name)))))
-        {
-            Suppressed++;
-            return;
-        }
+        if (IsSuppressed(race.Current.Frames.Concat(race.Previous.Frames))) return;
         Count++;
         Console.Error.Write($"==================\nWARNING: DATA RACE\n{now}\n{before}==================\n");
+    }
+
+    bool IsSuppressed(IEnumerable<Frame> frames)
+    {
+        if (!frames.Any(f => suppressions.Any(s => s.IsMatch(f.Name) || s.IsMatch(Pretty(f.Name))))) return false;
+        Suppressed++;
+        return true;
+    }
+
+    void Print(LockCycle cycle)
+    {
+        var text = new StringBuilder("==================\n");
+        text.Append(cycle.Stuck ? "DEADLOCK: these threads are waiting for each other\n"
+            : "WARNING: POSSIBLE DEADLOCK: threads take the same locks in different orders\n");
+        var places = new List<string>();
+        for (int i = 0; i < cycle.Steps.Length; i++)
+        {
+            var step = cycle.Steps[i];
+            string name = step.ThreadName.Length > 0 ? $" ({step.ThreadName})" : "";
+            text.Append($"Thread {step.Thread}{name} took lock {(char)('A' + i)}:\n");
+            string holds = Append(text, step.Holds);
+            text.Append($"{(cycle.Stuck ? "and is waiting for" : "and then")} lock {(char)('A' + (i + 1) % cycle.Steps.Length)}:\n");
+            places.Add(holds + " " + Append(text, step.Asks));
+            if (i + 1 < cycle.Steps.Length) text.Append('\n');
+        }
+        text.Append("==================\n");
+        string key = string.Join(", ", places.Order());
+        // The order of the locks is usually reported just before the threads get stuck.
+        bool first = seen.Add(key);
+        if (!first && !cycle.Stuck || cycle.Stuck && !seen.Add("stuck " + key)) return;
+        if (IsSuppressed(cycle.Steps.SelectMany(s => s.Holds.Concat(s.Asks)))) return;
+        if (first) Deadlocks++;
+        Stuck |= cycle.Stuck;
+        Console.Error.Write(text);
     }
 
     string Describe(Access access, string prefix, out string where)
@@ -85,14 +124,21 @@ sealed partial class Reports
         text.Append($" by thread {access.Thread}");
         if (access.ThreadName.Length > 0) text.Append($" ({access.ThreadName})");
         text.Append(":\n");
-        where = "";
-        foreach (var frame in access.Frames)
+        where = Append(text, access.Frames);
+        return text.ToString();
+    }
+
+    // Returns the first place that isn't in the framework.
+    string Append(StringBuilder text, Frame[] frames)
+    {
+        string where = "";
+        foreach (var frame in frames)
         {
             string? line = symbols.Line(frame);
             text.Append($"  {Pretty(frame.Name)}{(line is null ? "" : $"\n      {line}")}\n");
             if (where.Length == 0 && !frame.Framework) where = line ?? $"{frame.Name}+{frame.Offset}";
         }
-        return text.ToString();
+        return where;
     }
 
     // Undoes the names the compiler makes up for lambdas and async methods.
