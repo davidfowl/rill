@@ -427,6 +427,8 @@ private:
                ",\"local\":" + std::to_string(site->kind == LockSite::Local ? static_cast<int>(site->token) : -1) + "}";
     }
 
+    static const char* KindOf(LockStep::Kind kind) { return kind == LockStep::Lock ? "\"\"" : kind == LockStep::Task ? "\"task\"" : "\"thread\""; }
+
     // A lock that the framework takes for itself isn't the program's business,
     // unless one of its own is in the same cycle.
     void Report(const LockCycle& cycle)
@@ -448,12 +450,16 @@ private:
                     // The methods of the lock itself say nothing.
                     if (frames.empty() && (frame.name.rfind("System.Threading.Monitor.", 0) == 0 || frame.name.rfind("System.Threading.Lock", 0) == 0 ||
                                            frame.name.rfind("System.Threading.ReaderWriterLockSlim.", 0) == 0)) continue;
+                    if (frames.empty() && !holds && step.asksKind != LockStep::Lock &&
+                        (frame.name.rfind("System.Threading.Tasks.Task", 0) == 0 || frame.name.rfind("System.Threading.Thread.", 0) == 0 ||
+                         frame.name.rfind("System.Runtime.CompilerServices.", 0) == 0)) continue;
                     frames.push_back(frame);
                 }
                 users |= !frames.empty() && !frames[0].module->framework;
                 line += std::string(holds ? ",\"holds\":" : ",\"asks\":") + Describe(frames);
             }
             line += std::string(",\"back\":") + (step.back ? "true" : "false") + ",\"type\":" + Quote(TypeOf(step.type)) +
+                    ",\"runs\":" + KindOf(step.holdsKind) + ",\"awaits\":" + KindOf(step.asksKind) + ",\"indirect\":" + (step.indirect ? "true" : "false") +
                     ",\"holdsLock\":" + Describe(step.holdsSite) + ",\"asksLock\":" + Describe(step.asksSite) + "}";
         }
         line += "]}\n";

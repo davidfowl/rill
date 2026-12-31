@@ -15,6 +15,10 @@ namespace
 constexpr int kMaxHeld = 32;   // locks beyond this aren't followed
 constexpr int kMaxCycle = 5;   // threads
 constexpr size_t kMaxEdges = 1 << 18;
+constexpr int kMaxRuns = 64;   // tasks that run inside each other on one thread
+constexpr int kMaxWaits = 64;  // tasks that one thread waits for at once
+constexpr uintptr_t kNoLock = 1; // pending, when it's for a task or thread
+constexpr uintptr_t kThisThread = 1;
 
 void (*report)(LockCycle&&);
 
@@ -23,6 +27,7 @@ struct Held
     std::atomic<uintptr_t> lock;
     std::atomic<uint32_t> stack;
     std::atomic<const LockSite*> site;
+    std::atomic<uintptr_t> type;
     std::atomic<bool> away; // inside Monitor.Wait
 };
 
@@ -41,7 +46,13 @@ struct LockThread
     const LockSite *nextSite, *pendingSite;
     bool ignoring;
 
-    std::atomic<uintptr_t> waiting; // for this lock, while holding others
+    std::atomic<uintptr_t> waiting; // for this lock, while it holds up others
+    std::atomic<int> runCount;      // the tasks it runs and the thread it is
+    std::atomic<uintptr_t> runs[kMaxRuns];
+    std::atomic<int> waitCount;     // for all of these tasks, or for one thread
+    std::atomic<uintptr_t> waits[kMaxWaits];
+    std::atomic<bool> joining;
+    uintptr_t gathering;            // what waits for tasks: a task, or kThisThread
     std::atomic<uint64_t> turn;     // changes whenever waiting does
     uint64_t known[256];            // hashes of orders that are in the graph
 };
@@ -72,6 +83,28 @@ std::vector<std::pair<LockThread*, uint64_t>> suspects;
 size_t edges;
 uint64_t serials;
 
+// Which task needs which other one before it can end. Full of old ones, which
+// do no harm: a task that has ended isn't run by any thread. It has room for a
+// limited number, so with many tasks some deadlocks can be missed.
+struct Needs
+{
+    static constexpr int kSize = 8;
+    std::atomic_flag busy = ATOMIC_FLAG_INIT;
+    uint8_t next = 0;
+    struct { uintptr_t task, on; } pairs[kSize];
+    void lock() { while (busy.test_and_set(std::memory_order_acquire)) YieldThread(); }
+    void unlock() { busy.clear(std::memory_order_release); }
+};
+constexpr int kNeeds = 512;
+Needs needs[kNeeds];
+
+void Need(uintptr_t task, uintptr_t on)
+{
+    Needs& n = needs[(task >> 3) * 0x9E3779B97F4A7C15ull >> 55];
+    std::lock_guard<Needs> hold(n);
+    n.pairs[n.next++ % Needs::kSize] = {task, on};
+}
+
 struct LockThreadHolder
 {
     LockThread* thread = nullptr;
@@ -81,6 +114,8 @@ struct LockThreadHolder
         std::lock_guard<std::mutex> hold(lockGraph);
         thread->count = 0;
         thread->waiting = 0;
+        thread->runCount = 0;
+        thread->waitCount = 0;
         thread->turn++;
         threads.erase(std::find(threads.begin(), threads.end(), thread));
         unused.push_back(thread);
@@ -101,6 +136,7 @@ __attribute__((noinline)) LockThread* Start()
     t->pending = 0;
     t->nextSite = nullptr;
     t->ignoring = false;
+    t->gathering = 0;
     std::fill(std::begin(t->known), std::end(t->known), 0);
     threads.push_back(t);
     selfHolder.thread = t;
@@ -242,9 +278,9 @@ void WaitHolding(LockThread* t)
         order = Mix(order, away ? 0 : h.lock.load(std::memory_order_relaxed));
         order = Mix(order, h.stack.load(std::memory_order_relaxed));
     }
-    if (!any) return; // it can't keep anyone waiting
+    if (!any && !t->runCount.load(std::memory_order_relaxed)) return; // it can't keep anyone waiting
     uint64_t& known = t->known[order >> 56];
-    if (known != order)
+    if (any && known != order)
     {
         known = order;
         Remember(t, t->pending, t->pendingStack);
@@ -274,6 +310,120 @@ void SetAway(LockThread* t, uintptr_t key, bool away)
     for (int i = 0; i < t->count; i++)
         if (t->held[i].lock == key) t->held[i].away = away;
 }
+
+void WaitFor(LockThread* t, void* task)
+{
+    int count = t->waitCount.load(std::memory_order_relaxed);
+    if (count == kMaxWaits) return;
+    t->waits[count].store(reinterpret_cast<uintptr_t>(task), std::memory_order_relaxed);
+    t->waitCount.store(count + 1);
+    t->turn.fetch_add(1);
+}
+
+void StopWaitingForTasks(LockThread* t)
+{
+    t->gathering = 0;
+    if (!t->waitCount.load(std::memory_order_relaxed)) return;
+    t->waitCount.store(0);
+    t->turn.fetch_add(1);
+}
+
+// What keeps a thread waiting, and who could end that.
+struct Blocker
+{
+    LockThread* thread;
+    LockStep::Kind kind;
+    uintptr_t lock;
+    bool indirect;
+};
+
+// Every one of a task's needs has to end first, so any of them that never does
+// is enough. That isn't so for WhenAny, which is why it isn't in there.
+void FindRunners(uintptr_t task, LockStep::Kind kind, bool indirect, std::unordered_set<uintptr_t>& seen, std::vector<Blocker>& found)
+{
+    if (!seen.insert(task).second || seen.size() > 1000) return;
+    bool runs = false;
+    for (LockThread* u : threads)
+        for (int i = 0; i < u->runCount; i++)
+            if (u->runs[i] == task) found.push_back({u, kind, 0, indirect}), runs = true;
+    if (runs) return;
+    std::vector<uintptr_t> next;
+    {
+        Needs& n = needs[(task >> 3) * 0x9E3779B97F4A7C15ull >> 55];
+        std::lock_guard<Needs> hold(n);
+        for (auto& p : n.pairs) if (p.task == task) next.push_back(p.on);
+    }
+    for (uintptr_t on : next) FindRunners(on, kind, true, seen, found);
+}
+
+std::vector<Blocker> FindBlockers(const LockThread* t)
+{
+    std::vector<Blocker> found;
+    if (uintptr_t lock = t->waiting)
+        for (LockThread* u : threads)
+            for (int i = 0; u != t && i < u->count; i++)
+                if (u->held[i].lock == lock && !u->held[i].away) return {{u, LockStep::Lock, lock, false}};
+    std::unordered_set<uintptr_t> seen;
+    for (int i = 0; i < t->waitCount; i++) FindRunners(t->waits[i], t->joining ? LockStep::Thread : LockStep::Task, false, seen, found);
+    return found;
+}
+
+struct Search
+{
+    std::vector<std::pair<LockThread*, uint64_t>> now;
+    std::unordered_set<LockThread*> done;
+    std::vector<Blocker> path; // each blocks the one before
+
+    void Visit(const Blocker& b)
+    {
+        if (done.count(b.thread)) return;
+        auto from = std::find_if(path.begin(), path.end(), [&](const Blocker& p) { return p.thread == b.thread; });
+        if (from != path.end())
+        {
+            std::vector<Blocker> circle(from, path.end());
+            circle[0] = b;
+            return Found(circle);
+        }
+        path.push_back(b);
+        for (const Blocker& next : FindBlockers(b.thread)) Visit(next);
+        path.pop_back();
+        done.insert(b.thread);
+    }
+
+    void Found(const std::vector<Blocker>& circle)
+    {
+        // The threads were read one after the other while they ran, so this may
+        // be a mix of moments. If all of them still wait in the same turn at
+        // the next look, none has moved in between, and none ever will.
+        bool same = true;
+        uint64_t key = 2;
+        for (const Blocker& c : circle)
+        {
+            std::pair<LockThread*, uint64_t> seen{c.thread, c.thread->turn};
+            now.push_back(seen);
+            same &= std::find(suspects.begin(), suspects.end(), seen) != suspects.end();
+            key += Mix(Mix(2, c.thread->serial), seen.second);
+        }
+        if (!same || !reported.insert(key).second) return;
+        LockCycle cycle{true, {}};
+        for (size_t i = 0; i < circle.size(); i++)
+        {
+            const Blocker& c = circle[i];
+            LockThread* t = c.thread;
+            uint32_t holds = 0;
+            const LockSite* site = nullptr;
+            uintptr_t type = 0;
+            for (int h = 0; c.lock && h < t->count; h++)
+                if (t->held[h].lock == c.lock && !holds) holds = t->held[h].stack, site = t->held[h].site, type = t->held[h].type;
+            LockStep step = Describe(t->id, holds, t->pendingStack, t->waiting && IsAway(t, t->waiting), site, t->pendingSite, type);
+            step.holdsKind = c.kind;
+            step.asksKind = circle[(i + 1) % circle.size()].kind;
+            step.indirect = c.indirect;
+            cycle.steps.push_back(step);
+        }
+        report(std::move(cycle));
+    }
+};
 }
 
 void InitializeLocks(void (*to)(LockCycle&&)) { report = to; }
@@ -281,58 +431,9 @@ void InitializeLocks(void (*to)(LockCycle&&)) { report = to; }
 void FindStuckThreads()
 {
     std::lock_guard<std::mutex> hold(lockGraph);
-    std::vector<std::pair<LockThread*, uint64_t>> now;
-    std::unordered_set<LockThread*> done;
-    for (LockThread* start : threads)
-    {
-        std::vector<LockThread*> path;
-        LockThread* t = start;
-        while (t && !done.count(t) && std::find(path.begin(), path.end(), t) == path.end())
-        {
-            path.push_back(t);
-            uintptr_t lock = t->waiting;
-            LockThread* owner = nullptr;
-            if (lock)
-                for (LockThread* u : threads)
-                    for (int i = 0; u != t && i < u->count; i++)
-                        if (u->held[i].lock == lock && !u->held[i].away) owner = u;
-            t = owner;
-        }
-        auto from = t && !done.count(t) ? std::find(path.begin(), path.end(), t) : path.end();
-        done.insert(path.begin(), path.end());
-        if (from == path.end()) continue;
-
-        // The threads were read one after the other while they ran, so this may
-        // be a mix of moments. If all of them still wait in the same turn at
-        // the next look, none has moved in between, and none ever will.
-        std::vector<LockThread*> circle(from, path.end());
-        bool same = true;
-        for (LockThread* c : circle)
-        {
-            std::pair<LockThread*, uint64_t> seen{c, c->turn};
-            now.push_back(seen);
-            same &= std::find(suspects.begin(), suspects.end(), seen) != suspects.end();
-        }
-        if (!same) continue;
-        uint64_t key = 2;
-        for (LockThread* c : circle) key += Mix(Mix(2, c->serial), c->turn);
-        if (!reported.insert(key).second) continue;
-        LockCycle cycle{true, {}};
-        for (size_t i = 0; i < circle.size(); i++)
-        {
-            LockThread* c = circle[i];
-            uintptr_t wanted = circle[(i + circle.size() - 1) % circle.size()]->waiting;
-            uint32_t holds = 0;
-            const LockSite* site = nullptr;
-            for (int h = 0; h < c->count; h++)
-                if (c->held[h].lock == wanted && !holds) holds = c->held[h].stack, site = c->held[h].site;
-            auto node = nodes.find(wanted);
-            cycle.steps.push_back(Describe(c->id, holds, c->pendingStack, IsAway(c, c->waiting), site, c->pendingSite,
-                                           node == nodes.end() ? 0 : node->second->type));
-        }
-        report(std::move(cycle));
-    }
-    suspects.swap(now);
+    Search search;
+    for (LockThread* t : threads) search.Visit({t, LockStep::Lock, 0, false});
+    suspects.swap(search.now);
 }
 
 std::vector<uint32_t> StillHeld()
@@ -352,8 +453,14 @@ std::vector<uintptr_t> LockAddresses()
     for (LockThread* t : threads)
     {
         for (int i = 0; i < t->count; i++) all.insert(t->held[i].lock);
-        if (t->pending) all.insert(t->pending);
+        if (t->pending && t->pending != kNoLock) all.insert(t->pending);
+        for (int i = 0; i < t->runCount; i++) all.insert(t->runs[i]);
+        for (int i = 0; i < t->waitCount; i++) all.insert(t->waits[i]);
+        if (t->gathering && t->gathering != kThisThread) all.insert(t->gathering);
     }
+    for (Needs& n : needs)
+        for (auto& p : n.pairs) all.insert(p.task), all.insert(p.on);
+    all.erase(0);
     return {all.begin(), all.end()};
 }
 
@@ -376,13 +483,28 @@ void MoveLocks(const std::vector<uintptr_t>& from, const std::vector<uintptr_t>&
             to.stack = t->held[i].stack.load();
             to.site = t->held[i].site.load();
             to.away = t->held[i].away.load();
+            to.type = t->held[i].type.load();
             to.lock = lock;
         }
         t->count = kept;
-        if (t->pending) t->pending = now(t->pending);
+        if (t->pending && t->pending != kNoLock) t->pending = now(t->pending);
+        for (int i = 0; i < t->runCount; i++) t->runs[i] = now(t->runs[i]);
+        for (int i = 0; i < t->waitCount; i++) t->waits[i] = now(t->waits[i]);
+        if (t->gathering && t->gathering != kThisThread) t->gathering = now(t->gathering);
         if (t->waiting) t->waiting = now(t->waiting);
         std::fill(std::begin(t->known), std::end(t->known), 0);
     }
+
+    std::vector<std::pair<uintptr_t, uintptr_t>> pairs;
+    for (Needs& n : needs)
+        for (int i = 0; i < Needs::kSize; i++)
+        {
+            auto& p = n.pairs[(n.next + i) % Needs::kSize]; // the oldest first
+            uintptr_t task = now(p.task), on = now(p.on);
+            if (task && on) pairs.push_back({task, on});
+            p = {};
+        }
+    for (auto& p : pairs) Need(p.first, p.second);
 
     std::unordered_map<uintptr_t, Node*> kept;
     std::unordered_set<Node*> dead;
@@ -439,6 +561,7 @@ void HookLockTaken(void* lock)
     t->held[count].stack.store(t->pendingStack, std::memory_order_relaxed);
     t->held[count].site.store(t->pendingSite, std::memory_order_relaxed);
     t->held[count].away.store(false, std::memory_order_relaxed);
+    t->held[count].type.store(*static_cast<uintptr_t*>(lock), std::memory_order_relaxed);
     t->count.store(count + 1, std::memory_order_release);
 }
 
@@ -463,6 +586,7 @@ void HookLockFree(void* lock)
         t->held[at].stack.store(t->held[at + 1].stack.load(std::memory_order_relaxed), std::memory_order_relaxed);
         t->held[at].site.store(t->held[at + 1].site.load(std::memory_order_relaxed), std::memory_order_relaxed);
         t->held[at].away.store(t->held[at + 1].away.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        t->held[at].type.store(t->held[at + 1].type.load(std::memory_order_relaxed), std::memory_order_relaxed);
     }
     t->count.store(count - 1, std::memory_order_release);
 }
@@ -487,6 +611,69 @@ void HookLockWaited(void* lock)
     SetAway(t, key, false);
 }
 
+void HookRun(void* task)
+{
+    LockThread* t = Self();
+    int count = t->runCount.load(std::memory_order_relaxed);
+    if (!report || !task || count == kMaxRuns) return;
+    t->runs[count].store(reinterpret_cast<uintptr_t>(task), std::memory_order_relaxed);
+    t->runCount.store(count + 1, std::memory_order_release);
+}
+
+void HookRunThrough(void** task) { HookRun(*task); }
+
+void HookRunDone(void* task)
+{
+    LockThread* t = Self();
+    for (int i = t->runCount.load(std::memory_order_relaxed) - 1; i >= 0; i--)
+        if (t->runs[i].load(std::memory_order_relaxed) == reinterpret_cast<uintptr_t>(task)) return t->runCount.store(i, std::memory_order_release);
+}
+
+// One that can be cancelled or takes a limited time isn't stuck.
+WALKED void HookThreadWait(void* thread, int32_t milliseconds)
+{
+    LockThread* t = Self();
+    if (milliseconds != -1 || !Begin(t, reinterpret_cast<void*>(kNoLock), FRAME)) return;
+    t->joining = true;
+    WaitFor(t, thread);
+}
+
+WALKED void HookTaskWait(int32_t milliseconds, void* cancellation)
+{
+    LockThread* t = Self();
+    if (milliseconds != -1 || cancellation || !Begin(t, reinterpret_cast<void*>(kNoLock), FRAME)) return;
+    t->joining = false;
+    t->gathering = kThisThread;
+}
+
+void HookGather(void* promise) { Self()->gathering = reinterpret_cast<uintptr_t>(promise); }
+
+void HookTaskAwaited(void* task)
+{
+    LockThread* t = Self();
+    if (t->gathering == kThisThread) WaitFor(t, task);
+    else if (t->gathering && report) Need(t->gathering, reinterpret_cast<uintptr_t>(task));
+}
+
+void HookTaskWaited()
+{
+    LockThread* t = Self();
+    if (t->pending == kNoLock) t->pending = 0;
+    StopWaitingForTasks(t);
+}
+
+void HookDepends(void* task, void* on)
+{
+    if (!report || !task || !on) return;
+    HookRunDone(task); // whoever goes on with it can be another thread
+    Need(reinterpret_cast<uintptr_t>(task), reinterpret_cast<uintptr_t>(on));
+}
+
+void HookContinues(void* task, void* on, void* cancellation)
+{
+    if (!cancellation) HookDepends(task, on);
+}
+
 void LockCallFailed()
 {
     LockThread* t = self;
@@ -496,6 +683,7 @@ void LockCallFailed()
     uintptr_t key = t->pending;
     t->pending = 0;
     StopWaiting(t);
+    StopWaitingForTasks(t);
     SetAway(t, key, false); // Wait takes the lock again before it throws
 }
 }

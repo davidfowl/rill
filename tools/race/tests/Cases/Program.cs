@@ -84,6 +84,17 @@ var cases = new Dictionary<string, Action>
     ["deadlock-limit-orders"] = Limits.Orders,
     ["racy-limit-stacks"] = Limits.Stacks,
     ["stuck-try-forever"] = Deadlocks.StuckTryForever,
+    ["stuck-task-wait"] = Deadlocks.StuckTaskWait,
+    ["stuck-task-result"] = Deadlocks.StuckTaskResult,
+    ["stuck-task-chain"] = Deadlocks.StuckTaskChain,
+    ["stuck-task-all"] = Deadlocks.StuckTaskAll,
+    ["stuck-task-when-all"] = Deadlocks.StuckTaskWhenAll,
+    ["stuck-task-continue"] = Deadlocks.StuckTaskContinue,
+    ["stuck-task-self"] = Deadlocks.StuckTaskSelf,
+    ["stuck-task-moved"] = Deadlocks.StuckTaskMoved,
+    ["stuck-join"] = Deadlocks.StuckJoin,
+    ["clean-task-gives-up"] = Clean.TaskGivesUp,
+    ["clean-task-nested"] = Clean.TaskNested,
     ["stuck-wait"] = Deadlocks.StuckWait,
     ["stuck-two"] = Deadlocks.StuckTwo,
     ["stuck-three"] = Deadlocks.StuckThree,
@@ -331,6 +342,84 @@ static class Deadlocks
         Run.Together(
             () => { lock (a) lock (b) { ready.Set(); Monitor.Wait(a); } },
             () => { ready.Wait(); lock (a) { Monitor.Pulse(a); lock (b) { } } });
+    }
+
+    // Each holds a lock while it waits for a task that needs it.
+    public static void StuckTaskWait()
+    {
+        object a = new();
+        lock (a) Task.Run(() => { lock (a) { } }).Wait();
+    }
+
+    public static void StuckTaskResult()
+    {
+        object a = new();
+        async Task<int> Get()
+        {
+            await Task.Delay(1);
+            lock (a) return 1;
+        }
+        lock (a) _ = Get().Result;
+    }
+
+    // The task that needs it is far from the one that is waited for.
+    public static void StuckTaskChain()
+    {
+        object a = new();
+        async Task<int> Inner() { await Task.Yield(); lock (a) return 1; }
+        async ValueTask<int> Middle() { await Task.Yield(); return await Inner().ConfigureAwait(false); }
+        async Task<int> Outer() => await Middle() + 1;
+        lock (a) Task.Run(Outer).GetAwaiter().GetResult();
+    }
+
+    public static void StuckTaskAll()
+    {
+        object a = new();
+        lock (a) Task.WaitAll(Task.Delay(1), Task.Run(() => { lock (a) { } }), Task.Delay(1));
+    }
+
+    public static void StuckTaskWhenAll()
+    {
+        object a = new();
+        async Task<int> Get(int i) { await Task.Delay(1); if (i == 1) lock (a) { } return i; }
+        lock (a) Task.WhenAll(Get(0), Get(1), Get(2)).Wait();
+    }
+
+    public static void StuckTaskContinue()
+    {
+        object a = new();
+        lock (a) Task.Run(() => { lock (a) { } }).ContinueWith(_ => { }).Wait();
+    }
+
+    // No lock at all.
+    public static void StuckTaskSelf()
+    {
+        Task task = null!;
+        using var ready = new ManualResetEventSlim();
+        task = Task.Run(async () => { ready.Wait(); await Task.Yield(); task.Wait(); });
+        ready.Set();
+        task.Wait();
+    }
+
+    public static void StuckTaskMoved()
+    {
+        object a = new();
+        using var waits = new ManualResetEventSlim();
+        async Task Get() { await Task.Yield(); waits.Wait(); Collect(); lock (a) { } }
+        _ = new byte[1000];
+        var thread = new Thread(() => { lock (a) Task.Run(Get).Wait(); });
+        thread.Start();
+        Thread.Sleep(100);
+        Collect();
+        waits.Set();
+        thread.Join();
+    }
+
+    public static void StuckJoin()
+    {
+        object a = new();
+        var thread = new Thread(() => { lock (a) { } });
+        lock (a) { thread.Start(); thread.Join(); }
     }
 
     public static void StuckTwo()
@@ -773,6 +862,60 @@ static class Clean
         if (epoll_ctl(poll, 1, ready, change) != 0) throw new Exception("epoll_ctl");
         waiter.Join();
         if (box.Value != 2) throw new Exception("lost");
+    }
+
+    // Each looks stuck for a while, but isn't.
+    public static void TaskGivesUp()
+    {
+        object a = new();
+        Task Ask() => Task.Run(() => { lock (a) { } });
+        lock (a)
+        {
+            Check(!Ask().Wait(1000));
+            using var cancel = new CancellationTokenSource(1000);
+            try { Ask().Wait(cancel.Token); Check(false); } catch (OperationCanceledException) { }
+            Check(Task.WhenAny(Ask(), Task.Delay(1000)).Wait(Timeout.Infinite));
+            Check(Task.WaitAny(Ask(), Task.Delay(1000)) == 1);
+            using var other = new CancellationTokenSource(1000);
+            try { Ask().ContinueWith(_ => { }, other.Token).Wait(); Check(false); } catch (AggregateException) { }
+            var thread = new Thread(() => { lock (a) { } });
+            thread.Start();
+            Check(!thread.Join(1000));
+        }
+        lock (a) { }
+    }
+
+    // Waits inside waits, some of which run the task themselves, and a lock that is let go of in time.
+    public static void TaskNested()
+    {
+        object a = new();
+        int total = 0;
+        async Task<int> Count(int depth)
+        {
+            if (depth == 0) { await Task.Yield(); lock (a) total++; return 1; }
+            var both = await Task.WhenAll(Count(depth - 1), Task.Run(() => Count(depth - 1)));
+            lock (a) total++;
+            return both[0] + both[1];
+        }
+        for (int i = 0; i < 20; i++)
+        {
+            Check(Task.Run(() => Count(5).Result).Result == 32);
+            var slow = Task.Run(() => { Thread.Sleep(5); lock (a) total++; });
+            var after = slow.ContinueWith(_ => { lock (a) total++; });
+            try { Task.WaitAll(after, Task.Run(() => throw new InvalidOperationException())); } catch (AggregateException) { }
+            lock (a) Task.Run(() => { }).Wait();
+        }
+        // The task is over, though the thread that ran it goes on to something that waits.
+        lock (a)
+        {
+            var source = new TaskCompletionSource();
+            var first = Task.Run(async () => { await source.Task; });
+            var then = first.ContinueWith(_ => { lock (a) total++; }, TaskContinuationOptions.ExecuteSynchronously);
+            source.SetResult();
+            first.Wait();
+            Thread.Sleep(1000);
+        }
+        lock (a) Check(total > 0);
     }
 
     // What dependency injection does: code made at run time takes the lock, where no

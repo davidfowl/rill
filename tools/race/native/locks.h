@@ -34,6 +34,10 @@ struct LockStep
     const LockSite *holdsSite, *asksSite; // null if it's not the program that took it
     uintptr_t type;                       // ClassID of the lock it holds, or 0
     bool back; // it let go of that one in Monitor.Wait, and needs it again
+    // It can also hold up a task by running it, or a thread by being it, and
+    // wait for one of those.
+    enum Kind { Lock, Task, Thread } holdsKind, asksKind;
+    bool indirect; // the task it runs isn't the one waited for, but that one needs it
 };
 
 struct LockCycle
@@ -73,5 +77,15 @@ extern "C"
     void HookLockFree(void* lock);
     void HookLockWait(void* lock);  // Monitor.Wait lets go of it for a while
     void HookLockWaited(void* lock);
+    void HookRun(void* task);       // this thread runs a task, or is a thread
+    void HookRunThrough(void** task);
+    void HookRunDone(void* task);
+    void HookThreadWait(void* thread, int32_t milliseconds);     // Join
+    void HookTaskWait(int32_t milliseconds, void* cancellation); // for the tasks that follow in HookTaskAwaited
+    void HookGather(void* promise); // the same, but a task waits for them, not this thread
+    void HookTaskAwaited(void* task);
+    void HookTaskWaited();
+    void HookDepends(void* task, void* on); // one task can't end before the other
+    void HookContinues(void* task, void* on, void* cancellation);
 }
 }

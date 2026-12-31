@@ -70,6 +70,10 @@ done
 for name in ' is Names.gate' ' is an element of Names.stripes'; do
     [ "$(grep -cF "$name" "$out/deadlock-names.1")" = 1 ] || { echo "FAILED: a wrong name"; cat "$out/deadlock-names.1"; exit 1; }
 done
+expect stuck-task-chain 'runs a task that task '
+expect stuck-task-wait 'and is waiting for task '
+expect stuck-task-self 'this thread is waiting for itself'
+expect stuck-join 'to end:'
 expect deadlock-limit-held 'may be missed: a thread held more than 32 locks'
 expect deadlock-limit-orders 'may be missed: there were more than 262,144 orders'
 expect racy-limit-stacks 'may be missed: there were too many different stacks'

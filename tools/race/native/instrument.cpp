@@ -151,6 +151,11 @@ struct Edge
 // L/T: about to wait for/try the lock in argument 0, N: either, as argument 1
 // is a number of milliseconds or -1 for no limit, K/k: got it, or if the
 // result is true, U: let go of it, W/w: before and after Monitor.Wait
+// [/]: starts and stops running the task in an argument, { as E, D: the task in
+// the first argument waits for the second, C: the same, unless cancelled by 3
+// P: about to join thread 0, Y: about to wait for tasks, for the milliseconds
+// in 1 or until cancelled by 2, V: this is one of them, G: about to have the
+// promise in 0 wait for tasks, y: no longer waits
 // b: like i and k, but the result is in the bool that argument 2 points to
 // (/): stop and resume following synchronization, x/X: the same for deadlocks,
 // f/m: memory freed/allocated
@@ -190,13 +195,27 @@ const Edge kEdges[] = {
     // rest would leave no room for the program's own.
     {"System.Collections.Concurrent.ConcurrentDictionary`2", "AcquirePostFirstLock", 2, "x", "X"},
     {"System.Threading.Thread", "StartCore", 0, "r0", ""},
-    {"System.Threading.Thread", "StartCallback", 1, "E0", "", 11},
+    {"System.Threading.Thread", "StartCallback", 1, "E0{0", "", 11},
     // Who joins this thread goes on before StartCallback is over.
-    {"System.Threading.Thread", "OnThreadExited", 0, "r0", "", 11},
-    {"System.Threading.Thread", "StartCallback", 0, "a0", "r0", 0, 10},
+    {"System.Threading.Thread", "OnThreadExited", 0, "r0]0", "", 11},
+    {"System.Threading.Thread", "StartCallback", 0, "a0[0", "]0r0", 0, 10},
     {"System.Threading.Thread+StartHelper", "Run", 0, "", "e"},
-    {"System.Threading.Thread", "JoinInternal", 1, "", "i", 11},
-    {"System.Threading.Thread", "Join", 1, "", "i", 0, 10},
+    {"System.Threading.Thread", "JoinInternal", 1, "P", "iy", 11},
+    {"System.Threading.Thread", "Join", 1, "P", "iy", 0, 10},
+    // A wait for a task can never end if it is stuck itself. An async method is
+    // a task too, which a thread runs from one await to the next.
+    {"System.Threading.Tasks.Task", "ExecuteWithThreadLocal", 2, "[0", "]0"},
+    {"System.Threading.Tasks.Task", "FinishContinuations", 0, "]0", ""},
+    {"System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1", "MoveNext", 1, "[0", "]0"},
+    {"System.Runtime.CompilerServices.TaskAwaiter", "UnsafeOnCompletedInternal", 3, "D10", ""},
+    {"System.Threading.Tasks.Task", "SpinThenBlockingWait", 2, "Y", "y"},
+    {"System.Threading.Tasks.Task", "WaitAllBlockingCore", 3, "Y", "y"},
+    {"System.Threading.Tasks.Task", "AddCompletionAction", 2, "V", ""},
+    {"System.Threading.Tasks.Task", "ContinueWithCore", 4, "C", ""},
+    {"System.Threading.Tasks.Task+WhenAllPromise", ".ctor", 1, "G", "y"},
+    {"System.Threading.Tasks.Task+WhenAllPromise`1", ".ctor", 1, "G", "y"},
+    {"System.Threading.Tasks.UnwrapPromise`1", ".ctor", 2, "D01", ""},
+    {"System.Threading.Tasks.UnwrapPromise`1", "ProcessInnerTask", 1, "D01", ""},
     {"System.Threading.ThreadPoolWorkQueue", "Enqueue", 2, "r1(", ")"},
     {"System.Threading.ThreadPoolWorkQueue", "EnqueueAtHighPriority", 1, "r1(", ")"},
     {"System.Threading.ThreadPoolWorkQueue", "Dequeue", 2, "(", ")t"},
@@ -325,7 +344,7 @@ private:
     std::unordered_set<uint32_t> valueTypes, classTypes;
     bool typesScanned = false;
 
-    mdSignature sigAddressSite, sigAddressSiteSize, sigAddress, sigObject, sigSite, sigObjectTime, sigIfObject, sigIfAddress, sigWaitedMany, sigNothing, sigCopy, sigFill;
+    mdSignature sigAddressSite, sigAddressSiteSize, sigAddress, sigObject, sigSite, sigObjectTime, sigIfObject, sigTwoObjects, sigThreeObjects, sigIfAddress, sigWaitedMany, sigNothing, sigCopy, sigFill;
 
     mdSignature Signature(std::initializer_list<uint8_t> parameters)
     {
@@ -350,6 +369,8 @@ private:
         sigObject = Signature({ELEMENT_TYPE_OBJECT});
         sigSite = Signature({i});
         sigObjectTime = Signature({ELEMENT_TYPE_OBJECT, ELEMENT_TYPE_I4});
+        sigTwoObjects = Signature({ELEMENT_TYPE_OBJECT, ELEMENT_TYPE_OBJECT});
+        sigThreeObjects = Signature({ELEMENT_TYPE_OBJECT, ELEMENT_TYPE_OBJECT, ELEMENT_TYPE_OBJECT});
         sigIfObject = Signature({ELEMENT_TYPE_I4, ELEMENT_TYPE_OBJECT});
         sigIfAddress = Signature({ELEMENT_TYPE_I4, ELEMENT_TYPE_I});
         sigWaitedMany = Signature({ELEMENT_TYPE_I4, ELEMENT_TYPE_I, ELEMENT_TYPE_I4});
@@ -1503,6 +1524,14 @@ private:
             if (body.code[i].op == CEE_RET) EdgeCode(Start(i).before, edge.exit, sig);
     }
 
+    // A CancellationToken is only a reference to its source.
+    static void Cancellation(Bytes& to, int argument)
+    {
+        AppendOp(to, CEE_LDARGA);
+        Append16(to, argument);
+        AppendOp(to, CEE_LDIND_REF);
+    }
+
     void EdgeCode(Bytes& to, const char* what, const MethodSig& sig)
     {
         auto call = [&](mdSignature s, auto* f) { Call(to, s, reinterpret_cast<void*>(f)); };
@@ -1549,6 +1578,16 @@ private:
             case 'U': Argument(to, 0); call(sigObject, &HookLockFree); break;
             case 'W': Argument(to, 0); call(sigObject, &HookLockWait); break;
             case 'w': Argument(to, 0); call(sigObject, &HookLockWaited); break;
+            case '[': Argument(to, *++what - '0'); call(sigObject, &HookRun); break;
+            case ']': Argument(to, *++what - '0'); call(sigObject, &HookRunDone); break;
+            case '{': Argument(to, *++what - '0'); call(sigAddress, &HookRunThrough); break;
+            case 'D': Argument(to, *++what - '0'); Argument(to, *++what - '0'); call(sigTwoObjects, &HookDepends); break;
+            case 'C': Argument(to, 1); Argument(to, 0); Cancellation(to, 3); call(sigThreeObjects, &HookContinues); break;
+            case 'P': Argument(to, 0); Argument(to, 1); call(sigObjectTime, &HookThreadWait); break;
+            case 'Y': Argument(to, 1); Cancellation(to, 2); call(sigIfObject, &HookTaskWait); break;
+            case 'V': Argument(to, 0); call(sigObject, &HookTaskAwaited); break;
+            case 'G': Argument(to, 0); call(sigObject, &HookGather); break;
+            case 'y': call(sigNothing, &HookTaskWaited); break;
             case 'x': call(sigNothing, &HookLocksIgnore); break;
             case 'X': call(sigNothing, &HookLocksFollow); break;
             case '(': call(sigNothing, &HookIgnoreEnter); break;

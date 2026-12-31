@@ -172,6 +172,12 @@ A thread that asks with a time limit gives up, so it adds no edge. `TryEnter` wi
 
 This matters. With a pause added in the middle of each look, `clean-order-contention` was reported as stuck in 7 of 8 runs when one look was enough, and in none of 8 with two.
 
+**Tasks and threads** are part of the second search only. A thread holds up each task that it runs, and the thread that it is, just as it holds up whoever wants its locks. An async method is run by a different thread after each `await`, and by none in between. So the detector also notes which task needs which other one (`Need`), and follows those from the task that is waited for until it finds one that a thread runs. Two things make this safe:
+- **All of a task's needs have to end first**, so one that never does is enough. For `WhenAny` that isn't true, so it isn't noted.
+- **Old notes do no harm.** They are only ever overwritten, but a task that has ended isn't run by any thread, so nothing comes of them. `FinishContinuations` is where a task stops being run. The thread can go on to other work inside the same call, and that no longer holds anyone up.
+
+They aren't in the graph of orders, because each task is a new object. That graph would grow with every task that takes a lock.
+
 A thread in `Monitor.Wait` counts as waiting for the lock from the start, before anyone wakes it. That is right for a cycle: only a thread that has the lock can wake it, and that one is stuck.
 
 A lock call can also end with an exception, for example after `Thread.Interrupt`. The hook at its end doesn't run then, so the profiler's callback for a caught exception (`LockCallFailed`) says that the thread stopped asking.

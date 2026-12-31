@@ -62,7 +62,20 @@ It follows `lock`, `Monitor`, `Lock` and synchronized methods, the write and upg
 
 `Monitor.Wait` is easy to overlook. It lets go of its own lock only, keeps the others, and needs its own back before it returns. The report says so when that is one of the two steps.
 
-**It doesn't see waits for anything but these locks.** Blocking on a task with `.Result` or `.Wait()`, joining a thread that needs your lock, a semaphore, an event and the read locks of `ReaderWriterLockSlim` can all deadlock without a report.
+**Blocking on a task or a thread counts too, once it happens.** This one gets stuck if the task starts before the lock is free:
+
+```csharp
+lock (gate) Load().Wait();   // and Load has a lock (gate) after an await
+```
+
+The tool reports it as a `DEADLOCK`, with both stacks. It follows `.Result`, `.Wait()`, `GetAwaiter().GetResult()`, `Task.WaitAll` and `Thread.Join`. The task that needs the lock can be far from the one you wait for: it goes through `await`, `Task.WhenAll`, `ContinueWith` and the task that `Task.Run` returns for an async method. A task that waits for itself is found as well.
+
+The tradeoffs:
+- **It has to happen.** For locks, a dangerous order is enough for a warning. For tasks and threads there is no such warning yet, so a run where the timing is lucky says nothing.
+- **A wait that can end is never reported.** That is one with a time limit or a `CancellationToken`, or for `Task.WhenAny`.
+- **It remembers about 4,000 links between tasks.** In a program that awaits a great deal at once, it can forget the one that matters and miss the deadlock.
+
+**These can deadlock without a report:** semaphores, events, the read locks of `ReaderWriterLockSlim`, a `TaskCompletionSource` that nobody completes, a thread pool with no free threads, and a UI thread that blocks on a task which needs that thread to go on.
 
 **A report may be impossible in practice.** Two orders that something else keeps apart, such as a startup phase that has ended, are still reported. Hide one with `--suppress`.
 
@@ -189,7 +202,7 @@ docker run --rm -v "$PWD:/rill" almalinux:8 sh /rill/tools/race/tests/container.
 
 ## Tests
 
-`tests/run.sh` runs 87 small programs, each three times. The 20 racy ones and the 23 that deadlock or could must be reported and the 44 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. `tests/versions.sh` runs them on .NET 8, 9 and 10. To add a case, add a method to [Cases](tests/Cases/Program.cs).
+`tests/run.sh` runs 98 small programs, each three times. The 20 racy ones and the 32 that deadlock or could must be reported and the 46 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. `tests/versions.sh` runs them on .NET 8, 9 and 10. To add a case, add a method to [Cases](tests/Cases/Program.cs).
 
 `tests/fuzz.sh` tests the deadlock half with [random programs](tests/Fuzz/Program.cs). They take and leave locks in every way there is, with collections and exceptions in between, and write down what each thread did. A slow and simple search then says whether that could deadlock, and the detector must say the same. CI runs 80 of them on each platform. The same number always makes the same program, though threads that run at the same time can still take turns differently.
 
@@ -201,7 +214,7 @@ Making the detector admit its limits found two more. A `ConcurrentDictionary` ta
 
 Tests by the same author as the code share its blind spots, so two kinds of programs came from elsewhere.
 
-**[SharpDetect](https://github.com/acizmarik/sharpdetect)** is another race and deadlock detector for .NET, also a CLR profiler. Its tests are 240 small programs that say in their name whether there is a race. The first run here gave 7 false races, and they led to most of the entries for older versions, `WaitAny`, abandoned mutexes and read locks. There are none now. 17 of the programs still get no report on .NET 10 where SharpDetect's authors expect one:
+**[SharpDetect](https://github.com/acizmarik/sharpdetect)** is another race and deadlock detector for .NET, also a CLR profiler. Its tests are 240 small programs that say in their name whether there is a race. The first run here gave 7 false races, and they led to most of the entries for older versions, `WaitAny`, abandoned mutexes and read locks. There are none now. 15 of the programs still get no report on .NET 10 where SharpDetect's authors expect one:
 
 | Programs | Why |
 |---:|---|
@@ -210,7 +223,6 @@ Tests by the same author as the code share its blind spots, so two kinds of prog
 | 2 | An ordinary write to a flag that is read with `Volatile` |
 | 1 | A `CompareExchange` that fails counts as order here |
 | 1 | It needs a preview feature of .NET 10 |
-| 2 | They deadlock on `Thread.Join` |
 
 **A web program** sends 900 requests, 24 at a time, through ASP.NET Core, Entity Framework Core, Dapper, Serilog, Polly, MediatR, AutoMapper, FluentValidation and Newtonsoft.Json. On each version of .NET the only races reported are in Newtonsoft.Json, which fills fields on demand without a lock. The run also found that .NET's dependency injection takes locks in code made at run time, which used to look like locks that were never let go of on .NET 8 and 9.
 
