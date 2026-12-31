@@ -7,6 +7,11 @@ times=${1:-3}
 dotnet build tests/Cases -c Release -o obj/cases --nologo -v q || exit 1
 out=$(mktemp -d)
 export out
+limit()
+{
+    if command -v timeout >/dev/null; then timeout 120 "$@"; else "$@"; fi # macOS has none
+}
+export -f limit
 
 check()
 {
@@ -14,7 +19,7 @@ check()
     # Every other round with delays, which must not cause false reports either.
     [ $((round % 2)) = 0 ] && options=--delay=100
     local file=$out/$name.$round
-    timeout 120 dotnet bin/race.dll $options obj/cases/Cases.dll "$name" >"$file" 2>&1
+    limit dotnet bin/race.dll $options obj/cases/Cases.dll "$name" >"$file" 2>&1
     local code=$? want=0
     case $name in racy-*) want=66 ;; esac
     grep -q '^done' "$file" || code="$code, not done"

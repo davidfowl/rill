@@ -318,6 +318,11 @@ inline int Capture(Thread* t, void* frame, uintptr_t* frames, uint64_t* hash)
     {
         uintptr_t up = reinterpret_cast<uintptr_t*>(at)[0];
         uintptr_t pc = reinterpret_cast<uintptr_t*>(at)[1];
+#ifdef __aarch64__
+        // .NET signs return addresses where the CPU can check them. The
+        // signature is above the 48 bits of the address.
+        pc &= (uintptr_t(1) << 48) - 1;
+#endif
         if (pc < 4096) break;
         frames[n++] = pc;
         h = (h ^ pc) * 1099511628211ull;
