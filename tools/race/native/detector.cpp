@@ -1,4 +1,5 @@
 #include "detector.h"
+#include "platform.h"
 
 #include <algorithm>
 #include <atomic>
@@ -8,18 +9,6 @@
 #include <mutex>
 #include <new>
 #include <vector>
-
-#include <pthread.h>
-#include <sched.h>
-#include <sys/mman.h>
-#include <time.h>
-#include <unistd.h>
-#ifdef __linux__
-#include <sys/syscall.h>
-#endif
-
-#define LIKELY(x) __builtin_expect(!!(x), 1)
-#define UNLIKELY(x) __builtin_expect(!!(x), 0)
 
 namespace race
 {
@@ -37,21 +26,10 @@ struct SpinLock
     void lock()
     {
         for (int i = 0; held.exchange(1, std::memory_order_acquire) != 0; i++)
-            if (i > 64) sched_yield();
+            if (i > 64) YieldThread();
     }
     void unlock() { held.store(0, std::memory_order_release); }
 };
-
-void* Reserve(size_t bytes)
-{
-    void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    if (p == MAP_FAILED)
-    {
-        fprintf(stderr, "race: out of memory\n");
-        abort();
-    }
-    return p;
-}
 
 // ---------------------------------------------------------------- threads --
 
@@ -70,6 +48,10 @@ struct Thread
     uint32_t lastStack;
     uint64_t lastHash;
     char name[16];
+#ifdef RACE_UNWIND
+    Unwind unwinds[1024]; // by return address, since the last GC
+    uint64_t unwindsFrom;
+#endif
     uint64_t clock[kMaxThreads]; // clock[slot] is this thread's own time
 };
 
@@ -128,25 +110,8 @@ __attribute__((noinline)) Thread* StartThread()
     t->lastStack = 0;
     t->lastHash = 0;
     t->random = 2463534242u + t->slot * 7919u;
-#ifdef __linux__
-    t->id = static_cast<int>(syscall(SYS_gettid));
-    pthread_attr_t attributes;
-    void* low = nullptr;
-    size_t size = 0;
-    if (pthread_getattr_np(pthread_self(), &attributes) == 0)
-    {
-        pthread_attr_getstack(&attributes, &low, &size);
-        pthread_attr_destroy(&attributes);
-    }
-    t->stackLow = reinterpret_cast<uintptr_t>(low);
-    t->stackHigh = t->stackLow + size;
-#else
-    uint64_t id = 0;
-    pthread_threadid_np(nullptr, &id);
-    t->id = static_cast<int>(id);
-    t->stackHigh = reinterpret_cast<uintptr_t>(pthread_get_stackaddr_np(pthread_self()));
-    t->stackLow = t->stackHigh - pthread_get_stacksize_np(pthread_self());
-#endif
+    t->id = CurrentThreadId();
+    StackLimits(&t->stackLow, &t->stackHigh);
     holder.thread = t;
     current = t;
     return t;
@@ -176,8 +141,7 @@ inline void MaybeDelay(Thread* t)
     // Mostly long enough for another thread to take a lock, and now and then
     // for it to be woken up and finish something.
     uint32_t most = (x >> 28) == 0 ? 5000000 : 200000;
-    timespec wait{0, static_cast<long>((x >> 4) % most)};
-    nanosleep(&wait, nullptr);
+    SleepFor((x >> 4) % most);
 }
 
 // ----------------------------------------------------- synchronization keys --
@@ -307,8 +271,47 @@ struct Stack
 };
 Stack* stacks;
 
-// Compiled .NET methods keep the usual chain of frame pointers on 64-bit
-// Linux and macOS, so a stack is a few loads. A broken chain ends it early.
+uint64_t Add(uint64_t hash, uintptr_t pc)
+{
+    hash = (hash ^ pc) * 1099511628211ull;
+    return hash ^ hash >> 31;
+}
+
+#ifdef RACE_UNWIND
+// Windows x64 has no chain of frame pointers. Its unwind tables are slow to
+// read, so each thread remembers what they say about a return address.
+inline int Capture(Thread* t, void* frame, uintptr_t* frames, uint64_t* hash)
+{
+    int n = 0;
+    uint64_t h = 1469598103934665603ull;
+    uintptr_t at = reinterpret_cast<uintptr_t>(frame);
+    uintptr_t pointer = reinterpret_cast<uintptr_t*>(at)[0], pc = reinterpret_cast<uintptr_t*>(at)[1], stack = at + 16;
+    // A GC can free code, and another method's can take its place.
+    uint64_t now = barriers.load(std::memory_order_relaxed);
+    if (t->unwindsFrom != now)
+    {
+        memset(t->unwinds, 0, sizeof(t->unwinds));
+        t->unwindsFrom = now;
+    }
+    while (pc >= 4096)
+    {
+        frames[n++] = pc;
+        h = Add(h, pc);
+        if (n == kMaxFrames || stack < t->stackLow || stack + 8 > t->stackHigh) break;
+        Unwind& u = t->unwinds[(pc ^ pc >> 10) & 1023];
+        if (u.pc != pc) u = FindUnwind(pc, stack, pointer);
+        uintptr_t caller = (u.fromFrame ? pointer : stack) + u.caller;
+        if (caller <= stack || caller > t->stackHigh || u.saved > caller - stack) break;
+        if (u.saved) pointer = *reinterpret_cast<uintptr_t*>(caller - u.saved);
+        pc = *reinterpret_cast<uintptr_t*>(caller - 8);
+        stack = caller;
+    }
+    *hash = h;
+    return n;
+}
+#else
+// Compiled .NET methods keep the usual chain of frame pointers everywhere
+// else, so a stack is a few loads. A broken chain ends it early.
 inline int Capture(Thread* t, void* frame, uintptr_t* frames, uint64_t* hash)
 {
     int n = 0;
@@ -325,14 +328,14 @@ inline int Capture(Thread* t, void* frame, uintptr_t* frames, uint64_t* hash)
 #endif
         if (pc < 4096) break;
         frames[n++] = pc;
-        h = (h ^ pc) * 1099511628211ull;
-        h ^= h >> 31;
+        h = Add(h, pc);
         if (up <= at) break;
         at = up;
     }
     *hash = h;
     return n;
 }
+#endif
 
 uint32_t SaveStack(Thread* t, void* frame, const Site* site)
 {
@@ -352,7 +355,7 @@ uint32_t SaveStack(Thread* t, void* frame, const Site* site)
         uint64_t seen = s.hash.load(std::memory_order_acquire);
         while (seen == 1)
         {
-            sched_yield();
+            YieldThread();
             seen = s.hash.load(std::memory_order_acquire);
         }
         if (seen == 0)
@@ -560,11 +563,6 @@ Counters GetCounters()
 
 extern "C"
 {
-// The stack is walked from the hook's own frame. That has to exist until the
-// walk is over, so the last call of a hook can't become a jump.
-#define FRAME __builtin_frame_address(0)
-#define WALKED __attribute__((disable_tail_calls))
-
 WALKED void HookRead(void* address, const Site* site)
 {
     Thread* t = Self();

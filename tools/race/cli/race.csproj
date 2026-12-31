@@ -5,5 +5,32 @@
     <RootNamespace>RaceDetector</RootNamespace>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Native code when it's published, as pack.sh does for the tool package. -->
+    <PublishAot>true</PublishAot>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    <OptimizationPreference>Size</OptimizationPreference>
   </PropertyGroup>
+  <PropertyGroup>
+    <PackAsTool>true</PackAsTool>
+    <!-- `dotnet race app.dll`, like `dotnet test`. -->
+    <ToolCommandName>dotnet-race</ToolCommandName>
+    <PackageId>dotnet-race</PackageId>
+    <Version>0.1.0-preview.1</Version>
+    <Description>Finds data races and deadlocks in .NET programs while they run, much as `go run -race` does.</Description>
+    <PackageTags>race;deadlock;threads;concurrency;profiler</PackageTags>
+    <RepositoryUrl>https://github.com/davidfowl/rill</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- One package for each, and a small one that picks the right one. -->
+    <RuntimeIdentifiers>linux-x64;linux-arm64;linux-musl-x64;linux-musl-arm64;osx-x64;osx-arm64;win-x64;win-arm64</RuntimeIdentifiers>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+  <!-- The detector that build.sh made for this machine goes next to the program. -->
+  <ItemGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <Content Include="../bin/librace.so" Condition="$(RuntimeIdentifier.StartsWith('linux'))" Link="librace.so" CopyToPublishDirectory="Always" Pack="false" />
+    <Content Include="../bin/librace.dylib" Condition="$(RuntimeIdentifier.StartsWith('osx'))" Link="librace.dylib" CopyToPublishDirectory="Always" Pack="false" />
+    <Content Include="../bin/librace.dll" Condition="$(RuntimeIdentifier.StartsWith('win'))" Link="librace.dll" CopyToPublishDirectory="Always" Pack="false" />
+  </ItemGroup>
 </Project>

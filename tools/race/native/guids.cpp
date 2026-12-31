@@ -40,5 +40,7 @@ DEFINE_GUID(IID_ICorProfilerInfo13, 0x6E6C7EE2,0x0701,0x4EC2,0x9D,0x29,0x2E,0x87
 DEFINE_GUID(IID_ICorProfilerInfo14, 0XF460E352,0XD76D,0X4FE9,0X83,0X5F,0XF6,0XAF,0X9D,0X6E,0X86,0X2D);
 DEFINE_GUID(IID_ICorProfilerInfo15, 0XB446462D,0XBD22,0X41DD,0X87,0X2D,0XDC,0X71,0X4C,0X49,0XEB,0X56);
 
+#ifndef _WIN32
 #include <cstring>
 extern "C" bool minipal_guid_equals(GUID const* a, GUID const* b) { return memcmp(a, b, sizeof(GUID)) == 0; }
+#endif

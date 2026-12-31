@@ -71,9 +71,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        include:
+          - { rid: linux-x64, os: ubuntu-latest, image: 'almalinux:8' }
+          - { rid: linux-arm64, os: ubuntu-24.04-arm, image: 'almalinux:8' }
+          - { rid: linux-musl-x64, os: ubuntu-latest, image: 'mcr.microsoft.com/dotnet/sdk:11.0-alpine' }
+          - { rid: linux-musl-arm64, os: ubuntu-24.04-arm, image: 'mcr.microsoft.com/dotnet/sdk:11.0-alpine' }
+          - { rid: osx-arm64, os: macos-latest }
+          - { rid: osx-x64, os: macos-15-intel }
+          - { rid: win-x64, os: windows-latest }
+          - { rid: win-arm64, os: windows-11-arm }
+    name: race-detector (${{ matrix.rid }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,14 +93,28 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 11.0.x
-      - run: tools/race/build.sh
-      - name: Find the races and deadlocks in small programs that have them, and none in those that don't
-        run: tools/race/tests/run.sh
+      # The tests are small programs that have races or deadlocks, which must be
+      # reported, and ones that don't. They run with the installed package.
+      - name: Build, pack and test the tool in a container
+        if: matrix.image
+        run: |
+          docker run --rm -v "$PWD:/rill" "${{ matrix.image }}" sh /rill/tools/race/tests/container.sh
+          sudo chown -R "$(id -u)" .
+      - name: Build and pack the tool
+        if: '!matrix.image'
+        run: tools/race/pack.sh
       - run: dotnet build tests/Rill.Tests -c Release
-      - name: Look for races and deadlocks in Rill
-        run: dotnet tools/race/bin/race.dll --stop-on-deadlock --verbose tests/Rill.Tests/bin/Release/net11.0/Rill.Tests.dll
+      - name: Look for races and deadlocks in Rill, and test the package here too
+        if: ${{ !contains(matrix.rid, 'musl') }}
+        run: tools/race/tests/package.sh ${{ matrix.image && 1 || 3 }} --stop-on-deadlock --verbose tests/Rill.Tests/bin/Release/net11.0/Rill.Tests.dll
       - name: Look for races in sends from any thread, with delays
+        if: ${{ !contains(matrix.rid, 'musl') }}
         run: dotnet tools/race/bin/race.dll --delay=100 tests/Rill.Tests/bin/Release/net11.0/Rill.Tests.dll output
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dotnet-race.${{ matrix.rid }}
+          path: tools/race/bin/packages/*.nupkg
 
   check-model:
     runs-on: ubuntu-latest

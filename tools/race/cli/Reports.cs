@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace RaceDetector;
@@ -10,11 +11,13 @@ record LockStep(int Thread, string ThreadName, Frame[] Holds, Frame[] Asks);
 record Access(bool Write, int Thread, string ThreadName, string Member, Frame[] Frames);
 record Frame(string Module, int Token, int Offset, string Name, bool Framework);
 
+[JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
+[JsonSerializable(typeof(Race)), JsonSerializable(typeof(LockCycle))]
+sealed partial class ReportJson : JsonSerializerContext;
+
 /// <summary>Follows the files that the detector writes, one for each process, and prints each race once.</summary>
 sealed partial class Reports
 {
-    static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
-
     readonly string folder;
     readonly StreamWriter? json;
     readonly List<Regex> suppressions = [];
@@ -70,10 +73,10 @@ sealed partial class Reports
         json?.WriteLine(line);
         if (line.StartsWith("{\"stuck\""))
         {
-            Print(JsonSerializer.Deserialize<LockCycle>(line, Json)!);
+            Print(JsonSerializer.Deserialize(line, ReportJson.Default.LockCycle)!);
             return;
         }
-        var race = JsonSerializer.Deserialize<Race>(line, Json)!;
+        var race = JsonSerializer.Deserialize(line, ReportJson.Default.Race)!;
         string now = Describe(race.Current, "", out string first), before = Describe(race.Previous, "Previous ", out string second);
         if (!seen.Add(string.CompareOrdinal(first, second) < 0 ? first + second : second + first)) return;
         if (IsSuppressed(race.Current.Frames.Concat(race.Previous.Frames))) return;

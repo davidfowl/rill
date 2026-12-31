@@ -108,7 +108,7 @@ struct Callee
     MethodSig sig;
     mdToken owner = 0;
     Atomic atomic = Atomic::No;
-    int io = 0; // 1 sends to a file or socket, 2 receives, 3 both
+    int io = 0; // what it asks of the OS: see kSends
 };
 
 // What a method means to the detector beyond the code in it. The framework's
@@ -184,6 +184,15 @@ const char* const kOpaque[] = {
 
 const int kFreedMemory = 1, kSockets = 2; // keys that aren't addresses
 
+#ifdef _WIN32
+const WCHAR kThreadStatic[] = L"System.ThreadStaticAttribute";
+#else
+const WCHAR kThreadStatic[] = u"System.ThreadStaticAttribute";
+#endif
+
+// Sends on a file or socket, receives, or signals the handle in argument 0.
+const int kSends = 1, kReceives = 2, kSignals = 4;
+
 const std::pair<const char*, int> kSystemCalls[] = {
     {"send", 1}, {"sendto", 1}, {"sendmsg", 1}, {"sendmmsg", 1}, {"write", 1}, {"writev", 1}, {"sendfile", 1},
     {"connect", 1}, {"shutdown", 1}, {"close", 1}, {"recv", 2}, {"recvfrom", 2}, {"recvmsg", 2}, {"recvmmsg", 2},
@@ -193,6 +202,14 @@ const std::pair<const char*, int> kSystemCalls[] = {
     {"SystemNative_Shutdown", 1}, {"SystemNative_Receive", 2}, {"SystemNative_ReceiveMessage", 2},
     {"SystemNative_Read", 2}, {"SystemNative_Accept", 2}, {"SystemNative_WaitForSocketEvents", 2},
     {"SystemNative_TryChangeSocketEventRegistration", 1},
+    // Windows. What starts an overlapped operation orders the code before it
+    // with the code that sees it complete, whichever way the data goes.
+    {"closesocket", 1}, {"select", 2}, {"WSAPoll", 2}, {"WSAConnect", 1}, {"WSASend", 3}, {"WSASendTo", 3}, {"WSASendMsg", 3},
+    {"WSARecv", 3}, {"WSARecvFrom", 3}, {"WSARecvMsg", 3}, {"AcceptEx", 3}, {"ConnectEx", 3}, {"TransmitFile", 3}, {"WSAEventSelect", 1},
+    {"WSAEnumNetworkEvents", 2}, {"WSAGetOverlappedResult", 2}, {"ReadFile", 3}, {"WriteFile", 3}, {"ReadFileScatter", 3},
+    {"WriteFileGather", 3}, {"DeviceIoControl", 3}, {"ConnectNamedPipe", 3}, {"GetOverlappedResult", 2}, {"GetOverlappedResultEx", 2},
+    {"CreateIoCompletionPort", 1}, {"PostQueuedCompletionStatus", 1}, {"GetQueuedCompletionStatus", 2}, {"GetQueuedCompletionStatusEx", 2},
+    {"CancelIoEx", 1}, {"SetEvent", kSignals}, {"ReleaseSemaphore", kSignals}, {"ReleaseMutex", kSignals},
 };
 
 extern "C" void HookAcquireAll(void** span)
@@ -565,7 +582,7 @@ private:
         {
             const void* data;
             ULONG bytes;
-            f.threadStatic = import->GetCustomAttributeByName(definition, u"System.ThreadStaticAttribute", &data, &bytes) == S_OK;
+            f.threadStatic = import->GetCustomAttributeByName(definition, kThreadStatic, &data, &bytes) == S_OK;
         }
         return f;
     }
@@ -904,6 +921,19 @@ private:
         case CEE_STELEM_REF: StoreElement(i, kObject, kObject); return;
         case CEE_STELEM: { Sig type = ValueType(token, stack); StoreElement(i, type, type, token); return; }
         case CEE_CALL: case CEE_CALLVIRT: CallSite(i, token); return;
+#ifdef _WIN32
+        // Parts of Winsock have no name to call them by. This could be one.
+        case CEE_CALLI:
+        {
+            PCCOR_SIGNATURE sig;
+            ULONG size;
+            if (!atomics || !settings.sockets || FAILED(import->GetSigFromToken(token, &sig, &size))) return;
+            int convention = sig[0] & IMAGE_CEE_CS_CALLCONV_MASK;
+            if ((convention >= IMAGE_CEE_CS_CALLCONV_C && convention <= IMAGE_CEE_CS_CALLCONV_FASTCALL) ||
+                convention == IMAGE_CEE_CS_CALLCONV_UNMANAGED) SystemCall(i, kSends | kReceives);
+            return;
+        }
+#endif
         }
     }
 
@@ -1091,28 +1121,31 @@ private:
         Local(to, CEE_LDLOC, value);
     }
 
+    // As in Go: what is sent before is seen by who receives after.
+    void SystemCall(size_t i, int io)
+    {
+        Bytes& to = Start(i).before;
+        Bytes& after = body.code[i].after;
+        if (io & kSends)
+        {
+            Constant(to, reinterpret_cast<void*>(kSockets));
+            Call(to, sigAddress, reinterpret_cast<void*>(&HookRelease));
+        }
+        if (io & kReceives)
+        {
+            Constant(after, reinterpret_cast<void*>(kSockets));
+            Call(after, sigAddress, reinterpret_cast<void*>(&HookAcquire));
+        }
+    }
+
     void CallSite(size_t i, mdToken token)
     {
         if (!atomics) return;
         const Callee& c = GetCallee(token);
         Bytes& to = Start(i).before;
-        Bytes& after = body.code[i].after;
-        if (c.io && settings.sockets)
-        {
-            // As in Go: what is sent before is seen by who receives after.
-            if (c.io & 1)
-            {
-                Constant(to, reinterpret_cast<void*>(kSockets));
-                Call(to, sigAddress, reinterpret_cast<void*>(&HookRelease));
-            }
-            if (c.io & 2)
-            {
-                Constant(after, reinterpret_cast<void*>(kSockets));
-                Call(after, sigAddress, reinterpret_cast<void*>(&HookAcquire));
-            }
-            return;
-        }
-        if (c.atomic == Atomic::No) return;
+        if (c.io & (kSends | kReceives) && settings.sockets) SystemCall(i, c.io);
+        bool signals = c.io & kSignals && c.known && !c.sig.parameters.empty() && c.sig.parameters[0] == kNativeInt;
+        if (c.atomic == Atomic::No && !signals) return;
         std::vector<int> values;
         for (size_t n = c.sig.parameters.size() - 1; n > 0; n--)
         {
@@ -1120,9 +1153,10 @@ private:
             Local(to, CEE_STLOC, values.back());
         }
         AppendOp(to, CEE_DUP);
+        if (signals) Call(to, sigAddress, reinterpret_cast<void*>(&HookRelease));
         if (c.atomic == Atomic::Exchange) AppendOp(to, CEE_DUP);
-        if (c.atomic != Atomic::Load) ReleaseBefore(to);
-        if (c.atomic != Atomic::Store) AcquireAfter(i);
+        if (c.atomic == Atomic::Store || c.atomic == Atomic::Exchange) ReleaseBefore(to);
+        if (c.atomic == Atomic::Load || c.atomic == Atomic::Exchange) AcquireAfter(i);
         for (size_t n = values.size(); n > 0; n--) Local(to, CEE_LDLOC, values[n - 1]);
     }
 

@@ -3,11 +3,14 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
+#include <compare>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
+#include <ios>
 #include <map>
 #include <memory>
 #include <mutex>

@@ -58,8 +58,8 @@ catch (Exception e) when (e is IndexOutOfRangeException or FormatException)
 if (next >= args.Length) return Fail("nothing to run");
 
 string library = Path.Combine(AppContext.BaseDirectory,
-    OperatingSystem.IsMacOS() ? "librace.dylib" : OperatingSystem.IsWindows() ? "race.dll" : "librace.so");
-if (!File.Exists(library)) return Fail($"{library} is missing: run tools/race/build.sh");
+    OperatingSystem.IsMacOS() ? "librace.dylib" : OperatingSystem.IsWindows() ? "librace.dll" : "librace.so");
+if (!File.Exists(library)) return Fail($"{library} is missing");
 
 string folder = Directory.CreateTempSubdirectory("race-").FullName;
 environment["RACE_LOG"] = Path.Combine(folder, "log");
@@ -75,7 +75,9 @@ string command = args[next++];
 var start = new ProcessStartInfo { UseShellExecute = false };
 if (command.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
 {
-    start.FileName = Environment.ProcessPath is { } host && Path.GetFileNameWithoutExtension(host) == "dotnet" ? host : "dotnet";
+    // The one that runs this, if any does: the tool can be native code.
+    start.FileName = Environment.ProcessPath is { } host && Path.GetFileNameWithoutExtension(host) == "dotnet" ? host
+        : Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } sdk ? sdk : "dotnet";
     start.ArgumentList.Add(command);
 }
 else start.FileName = command;
@@ -99,7 +101,8 @@ while (!process.WaitForExit(100))
     stopped = true;
 }
 reports.Read();
-Directory.Delete(folder, recursive: true);
+try { Directory.Delete(folder, recursive: true); }
+catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // a process it started still runs
 
 if (!reports.Started)
     Console.Error.WriteLine("race: the detector never started. Is this a .NET program, and not native AOT?");

@@ -113,12 +113,12 @@ public:
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** result) override
     {
-        if (riid == IID_IUnknown || riid == __uuidof(ICorProfilerCallback) ||
-            riid == __uuidof(ICorProfilerCallback2) || riid == __uuidof(ICorProfilerCallback3) ||
-            riid == __uuidof(ICorProfilerCallback4) || riid == __uuidof(ICorProfilerCallback5) ||
-            riid == __uuidof(ICorProfilerCallback6) || riid == __uuidof(ICorProfilerCallback7) ||
-            riid == __uuidof(ICorProfilerCallback8) || riid == __uuidof(ICorProfilerCallback9) ||
-            riid == __uuidof(ICorProfilerCallback10) || riid == __uuidof(ICorProfilerCallback11))
+        if (riid == IID_IUnknown || riid == IID_ICorProfilerCallback ||
+            riid == IID_ICorProfilerCallback2 || riid == IID_ICorProfilerCallback3 ||
+            riid == IID_ICorProfilerCallback4 || riid == IID_ICorProfilerCallback5 ||
+            riid == IID_ICorProfilerCallback6 || riid == IID_ICorProfilerCallback7 ||
+            riid == IID_ICorProfilerCallback8 || riid == IID_ICorProfilerCallback9 ||
+            riid == IID_ICorProfilerCallback10 || riid == IID_ICorProfilerCallback11)
         {
             *result = this;
             AddRef();
