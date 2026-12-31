@@ -215,13 +215,13 @@ class Generator(ModuleBuilder module, Random random)
             il.Emit(OpCodes.Stsfld, Any(statics[type]));
             break;
         case 2:
-            Node();
+            Node(type != T.Struct);
             Expression(type, 2);
             if (type != T.Struct && Chance(15)) il.Emit(OpCodes.Unaligned, (byte)1);
             Volatile(type);
             il.Emit(OpCodes.Stfld, Any(fields[type]));
             break;
-        case 3: Element(type); Expression(type, 2); StoreElement(type); break;
+        case 3: Element(type, type != T.Struct); Expression(type, 2); StoreElement(type); break;
         case 4: Address(type); Expression(type, 2); StoreIndirect(type); break;
         case 5: Address(type); il.Emit(OpCodes.Initobj, Clr(type)); break;
         case 6: Address(type); Address(type); il.Emit(OpCodes.Cpobj, Clr(type)); break;
@@ -433,22 +433,23 @@ class Generator(ModuleBuilder module, Random random)
 
     // --------------------------------------------------------- expressions --
 
-    // A node, or now and then null.
-    void Node()
+    // A node, or now and then null. Not for a struct to go in: .NET 9 looks at where
+    // it goes before the call that makes it, though the code says to do that after.
+    void Node(bool orNull = true)
     {
-        int kind = Next(20);
+        int kind = orNull ? Next(20) : 5;
         if (kind == 0) il.Emit(OpCodes.Ldnull);
         else if (kind < 5) il.Emit(OpCodes.Newobj, newNode);
         else il.Emit(OpCodes.Ldsfld, shared);
-        if (Chance(10)) il.Emit(OpCodes.Ldfld, next);
+        if (orNull && Chance(10)) il.Emit(OpCodes.Ldfld, next);
     }
 
     // An array and an index, which now and then is outside.
-    void Element(T type)
+    void Element(T type, bool orOutside = true)
     {
-        if (Chance(3)) il.Emit(OpCodes.Ldnull);
+        if (orOutside && Chance(3)) il.Emit(OpCodes.Ldnull);
         else il.Emit(OpCodes.Ldsfld, arrays[type]);
-        if (Chance(5)) il.Emit(OpCodes.Ldc_I4, Any([-1, 8, int.MaxValue]));
+        if (orOutside && Chance(5)) il.Emit(OpCodes.Ldc_I4, Any([-1, 8, int.MaxValue]));
         else if (Chance(50)) il.Emit(OpCodes.Ldc_I4, Next(8));
         else
         {

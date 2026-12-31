@@ -100,10 +100,10 @@ int Method::IndexOf(uint32_t offset) const
 
 const uint8_t* CodeOf(const uint8_t* body, size_t length, uint32_t& size)
 {
-    bool small = length > 0 && (body[0] & 3) == 2;
-    if (!small && length < 12) return nullptr;
-    size_t header = small ? 1 : (body[1] >> 4) * 4;
-    size = small ? body[0] >> 2 : Load<uint32_t>(body + 4);
+    bool tiny = length > 0 && (body[0] & 3) == 2;
+    if (!tiny && length < 12) return nullptr;
+    size_t header = tiny ? 1 : (body[1] >> 4) * 4;
+    size = tiny ? body[0] >> 2 : Load<uint32_t>(body + 4);
     return header <= length && size <= length - header ? body + header : nullptr;
 }
 
