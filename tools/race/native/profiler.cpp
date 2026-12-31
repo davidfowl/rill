@@ -268,7 +268,11 @@ private:
         for (int i = 0; i < access.frameCount; i++)
         {
             Frame f;
-            if (!Resolve(access.frames[i], f)) continue;
+            if (!Resolve(access.frames[i], f))
+            {
+                if (verbose) fprintf(log, "#no method at %#llx, frame %d of %d\n", (unsigned long long)access.frames[i], i, access.frameCount);
+                continue;
+            }
             // The first is the method with the access, or one it's inlined in.
             if (i == 0 && f.module == top.module && f.method == top.method) continue;
             frames.push_back(f);

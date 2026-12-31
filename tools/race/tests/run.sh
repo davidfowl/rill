@@ -26,6 +26,8 @@ check()
     if [ "$code" != "$want" ]; then
         echo "FAILED: $name, round $round: exit $code, not $want"
         cat "$file"
+        echo "--- once more, in detail"
+        limit dotnet bin/race.dll --framework --verbose $options obj/cases/Cases.dll "$name" 2>&1 | grep -v ' methods, '
         exit 1
     fi
 }

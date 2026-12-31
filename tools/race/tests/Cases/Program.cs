@@ -136,7 +136,12 @@ static class Racy
         Run.Together(() => Set(a, "1"), () => Set(a, "2"));
     }
 
-    static async Task Add(Box box, Task gate) { await gate; box.Value++; }
+    static async Task Add(Box box, Task gate)
+    {
+        await gate;
+        Thread.Sleep(5); // Long enough for the pool to run some of these on another thread.
+        box.Value++;
+    }
     public static void Async()
     {
         var box = new Box();
