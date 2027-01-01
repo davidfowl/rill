@@ -28,6 +28,8 @@ Measure("Take a semaphore", 100_000, () => { for (int i = 0; i < 100_000; i++) {
 Measure("Take four semaphores on four threads", 400_000, () => Parallel.For(0, 4, n => { for (int i = 0; i < 100_000; i++) { own[n].Wait(); own[n].Release(); } }));
 Measure("Interlocked.Increment", 500_000, () => { for (int i = 0; i < 500_000; i++) Interlocked.Increment(ref node.Atomic); });
 Measure("Await a free semaphore", 50_000, () => Semaphore().Wait());
+Measure("Await four semaphores on four threads", 200_000, () => Task.WaitAll(Enumerable.Range(0, 4).Select(n => Task.Run(async () => { for (int i = 0; i < 50_000; i++) { await own[n].WaitAsync(); own[n].Release(); } })).ToArray()));
+Measure("Await Task.Yield on four threads", 200_000, () => Task.WaitAll(Enumerable.Range(0, 4).Select(_ => Task.Run(async () => { for (int i = 0; i < 50_000; i++) await Task.Yield(); })).ToArray()));
 Measure("Await Task.Run", 20_000, () => Tasks().Wait());
 
 // The best of four, after one to warm up.

@@ -28,9 +28,11 @@ struct LockStack
 // One thread of a cycle: it holds one lock and asks for the next one's.
 struct LockStep
 {
-    int thread;
+    int thread; // 0 for an async method that no thread runs right now
     char threadName[16];
     LockStack holds, asks;
+    LockStack wanted;            // where the task that it waits for asks for the next lock
+    const LockSite* wantedSite;  // the same
     const LockSite *holdsSite, *asksSite; // null if it's not the program that took it
     uintptr_t type;                       // ClassID of the lock it holds, or 0
     bool back; // it let go of that one in Monitor.Wait, and needs it again
@@ -81,6 +83,18 @@ extern "C"
     void HookMutexMade(void* mutex);
     void HookSemaphoreAsk(void* semaphore, int32_t milliseconds, void* cancellation);
     void HookSemaphoreFree(void* semaphore, int32_t count);
+    void HookSemaphoreFreed();
+    // The same for WaitAsync. An async method that has a semaphore takes it along
+    // from thread to thread, so it's the method's task that has it.
+    void HookSemaphoreAskAsync(void* semaphore);
+    void HookSemaphoreQueued(void* waiter, void* semaphore); // waits, as a task
+    void HookSemaphoreResult(void* task); // what WaitAsync returns
+    void HookSemaphoreUnqueued(void* semaphore, void* waiter);
+    void HookSemaphoreTakenAsync(int32_t taken, void* semaphore);
+    void HookSuspending();           // the next call suspends the method that it's in
+    void HookSuspended(void* task);  // and this is the task of that method
+    void HookTaskEnded(void* task);
+    void HookTaskRead(void* task);   // this thread goes on with its result
     void HookLockWait(void* lock);  // Monitor.Wait lets go of it for a while
     void HookLockWaited(void* lock);
     void HookRun(void* task);       // this thread runs a task, or is a thread
@@ -92,6 +106,7 @@ extern "C"
     void HookTaskAwaited(void* task);
     void HookTaskWaited();
     void HookDepends(void* task, void* on); // one task can't end before the other
+    void HookAwaits(void* task, void* on);  // the same for an async method, which awaits one at a time
     void HookContinues(void* task, void* on, void* cancellation);
 }
 }

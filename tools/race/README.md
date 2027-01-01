@@ -80,12 +80,30 @@ The tradeoffs of following tasks and threads:
 A `SemaphoreSlim` or `Semaphore` that starts with a count of 1 is often used as a lock, so it's followed like one. Taking it again on the same thread is a deadlock too, since unlike a lock it doesn't let its owner in twice.
 
 A semaphore doesn't know who has it, though, and any thread may release it. So the tool watches how it's used:
-- **Once another thread than the one that took it releases it, it is no longer a lock**, and the tool ignores it from then on. That is how threads take turns or hand work over, and it's fine.
+- **Once anyone but the one who took it releases it, it is no longer a lock**, and the tool ignores it from then on. That is how threads take turns or hand work over, and it's fine.
 - **A warning about an order waits for proof**: the thread that took the semaphore has to have released it at least once. So does a report of a thread that waits for itself.
 - **Two or more threads that are stuck are reported at once.** If another thread was about to release the semaphore for the first time, that report is wrong. It ends with a line that says so.
 
+**With `WaitAsync` the async method has the semaphore**, whichever thread runs it. The tool follows it across each `await`, and to the caller when a method like `LockAsync()` returns something to dispose of. So it finds async methods that wait for each other even when no thread is blocked:
+
+```text
+DEADLOCK: this async method is waiting for itself
+  Lock A is Cache.gate, of type System.Threading.SemaphoreSlim
+
+An async method took lock A:
+  Cache.Refresh
+      Cache.cs:12
+and awaits a task that, itself or through others, waits for lock A:
+  Cache.Get
+      Cache.cs:5
+  Cache.Refresh
+      Cache.cs:13
+```
+
 The tradeoff is that some real deadlocks are missed:
-- **Ones with `WaitAsync`.** An async method can go on with another thread after an `await`, and the tool doesn't follow who has the semaphore then. A semaphore that `WaitAsync` took is ignored from its next release on.
+- **With `WaitAsync` it has to happen.** There is no warning about the order alone.
+- **Programs compiled with .NET 11's `runtime-async`.** Their methods suspend in a way that the tool can't see, so for `WaitAsync` it says nothing.
+- **A semaphore taken with `Wait` and released after an `await`, on another thread.** It counts as handed over. Use `WaitAsync` there, which is better anyway.
 - **Ones with a count above 1, or a `Semaphore` with a name**, which another program could release.
 - **Ones where a thread takes it through `WaitHandle.WaitAny` or `WaitAll`.** The same goes for a `Mutex`.
 
@@ -179,6 +197,7 @@ The rows in the table above are normal in any longer run, so they give no such l
 | Take a free lock | 25 ns | 170 ns |
 | `Interlocked.Increment` | 6 ns | 85 ns |
 | `await` a free `SemaphoreSlim` | 45 ns | 340 ns |
+| The same on four threads, each with its own | 44 ns | 1,000 ns |
 | `await Task.Run` | 0.7 us | 2.2 us |
 
 Real programs do other things too. The C# compiler, on 200 files and all four CPUs, took 14 s instead of 7.5 s. With the compiler's own code checked as well, it took 23 s. A small ASP.NET Core program took 4.1 s instead of 1.3 s, most of it for startup, because every method is compiled from scratch. The simplest program takes about 0.2 s longer. Expect at least 200 MB more memory.
@@ -223,11 +242,11 @@ docker run --rm -v "$PWD:/rill" almalinux:8 sh /rill/tools/race/tests/container.
 
 ## Tests
 
-`tests/run.sh` runs 121 small programs, each three times. The 24 racy ones and the 42 that deadlock or could must be reported and the 55 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. `tests/versions.sh` runs them and the random programs below on .NET 8, 9 and 10. To add a case, add a method to [Cases](tests/Cases/Program.cs).
+`tests/run.sh` runs 130 small programs, each three times. The 24 racy ones and the 48 that deadlock or could must be reported and the 58 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. `tests/versions.sh` runs them and the random programs below on .NET 8, 9 and 10. To add a case, add a method to [Cases](tests/Cases/Program.cs).
 
-`tests/fuzz.sh` tests the deadlock half with [random programs](tests/Fuzz/Program.cs). They take and leave locks in every way there is, with collections and exceptions in between, and write down what each thread did. A slow and simple search then says whether that could deadlock, and the detector must say the same. CI runs 80 of them on each platform. The same number always makes the same program, though threads that run at the same time can still take turns differently.
+`tests/fuzz.sh` tests the deadlock half with [random programs](tests/Fuzz/Program.cs). They take and leave locks in every way there is, with collections and exceptions in between, and write down what each thread did. A slow and simple search then says whether that could deadlock, and the detector must say the same. Others are [async methods](tests/Fuzz/Async.cs) that take semaphores, and those really get stuck or not. CI runs 100 of them on each platform. The same number always makes the same program, though threads that run at the same time can still take turns differently.
 
-When this was new, it disagreed with the detector about half of the programs that could deadlock. The detector took a `TryEnter` without a limit for one that gives up, and didn't know that `Monitor.Wait` takes its lock again. The cases written for those also showed that a thread whose `Enter` was ended by `Thread.Interrupt` still counted as waiting, which could report a deadlock that wasn't there. All three are fixed. A longer run on a busy machine found one more: on .NET 8 and 9, the detector didn't notice a lock that was taken with `Monitor.TryEnter(object, ref bool)`. Adding semaphores and mutexes to the programs found two more mistakes in the code for those before it was merged.
+When this was new, it disagreed with the detector about half of the programs that could deadlock. The detector took a `TryEnter` without a limit for one that gives up, and didn't know that `Monitor.Wait` takes its lock again. The cases written for those also showed that a thread whose `Enter` was ended by `Thread.Interrupt` still counted as waiting, which could report a deadlock that wasn't there. All three are fixed. A longer run on a busy machine found one more: on .NET 8 and 9, the detector didn't notice a lock that was taken with `Monitor.TryEnter(object, ref bool)`. Adding semaphores, mutexes and async methods to the programs found several more in the code for those before it was merged.
 
 Making the detector admit its limits found two more. A `ConcurrentDictionary` takes all of its locks each time it grows, up to 1,024, and a dozen large ones used up the room for everyone else's. And each `Task.Wait` that really waited left behind a lock that the thread seemed to hold forever, which hid deadlocks and could make one up. `run.sh` now checks that no lock is left over at the end.
 

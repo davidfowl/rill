@@ -2,6 +2,7 @@
 //
 //   Fuzz turns <seed>      the threads run one after the other, so they can't get stuck
 //   Fuzz together <seed>   they run at the same time, and may
+//   Fuzz async <seed>      async methods with semaphores, see Async.cs
 //
 // FUZZ_WITHOUT turns kinds of locking off, to see which one a difference comes from: any of
 // "forever" (TryEnter without a limit), "wait" (Monitor.Wait), "try", "modern" (Lock),
@@ -15,6 +16,13 @@ using System.Runtime.CompilerServices;
 int seed = int.Parse(args[1]);
 bool together = args[0] == "together";
 bool trace = args.Length > 2;
+if (args[0] == "async")
+{
+    string end = AsyncPrograms.Run(seed, trace);
+    Console.WriteLine(end);
+    Console.Out.Flush();
+    Environment.Exit(0);
+}
 var random = new Random(seed);
 
 int lockCount = random.Next(2, 7), scripts = random.Next(2, 7);
