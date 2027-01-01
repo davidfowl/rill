@@ -19,6 +19,7 @@ constexpr int kMaxRuns = 64;   // tasks that run inside each other on one thread
 constexpr int kMaxWaits = 64;  // tasks that one thread waits for at once
 constexpr uintptr_t kNoLock = 1; // pending, when it's for a task or thread
 constexpr uintptr_t kThisThread = 1;
+constexpr uintptr_t kHookFrame = 512; // at most, in bytes
 
 void (*report)(LockCycle&&);
 
@@ -685,8 +686,9 @@ WALKED void HookSemaphoreAsk(void* semaphore, int32_t milliseconds, void* cancel
     else if (Begin(t, semaphore, FRAME))
     {
         // Before .NET 10, the locks inside Wait are followed from Wait itself, whose
-        // place on the stack is the same. They are nested all the same.
-        t->pendingFrame++;
+        // place on the stack is the same. They are nested all the same. On Arm64 the
+        // place also depends on the size of the hook's own frame.
+        t->pendingFrame += kHookFrame;
         t->again = had && !s.mutex;
         // Having one already is no proof that it waits for itself, unless
         // it's known that nobody else releases it.
