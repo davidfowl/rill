@@ -158,7 +158,7 @@ struct Edge
 // is a number of milliseconds or -1 for no limit, K/k: got it, or if the
 // result is true, U: let go of it, W/w: before and after Monitor.Wait
 // [/]: starts and stops running the task in an argument, { as E, D: the task in
-// the first argument waits for the second, C: the same, unless cancelled by 3
+// the first argument waits for the second, d: the async method in 1 awaits 0, C: the same, unless cancelled by 3
 // P: about to join thread 0, Y: about to wait for tasks, for the milliseconds
 // in 1 or until cancelled by 2, V: this is one of them, G: about to have the
 // promise in 0 wait for tasks, y: no longer waits
@@ -221,7 +221,7 @@ const Edge kEdges[] = {
     {"System.Threading.Tasks.Task", "ExecuteWithThreadLocal", 2, "[0", "]0"},
     {"System.Threading.Tasks.Task", "FinishContinuations", 0, "<]0", ""},
     {"System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1", "MoveNext", 1, "[0", "]0"},
-    {"System.Runtime.CompilerServices.TaskAwaiter", "UnsafeOnCompletedInternal", 3, "D10", ""},
+    {"System.Runtime.CompilerServices.TaskAwaiter", "UnsafeOnCompletedInternal", 3, "d", ""},
     {"System.Threading.Tasks.Task", "SpinThenBlockingWait", 2, "Y", "y"},
     {"System.Threading.Tasks.Task", "WaitAllBlockingCore", 3, "Y", "y"},
     {"System.Threading.Tasks.Task", "AddCompletionAction", 2, "V", ""},
@@ -258,6 +258,8 @@ const Edge kEdges[] = {
     {"System.Threading.SemaphoreSlim", "RemoveAsyncWaiter", 1, "-", ""},
     {"System.Runtime.CompilerServices.TaskAwaiter", "ValidateEnd", 2, "=", ""},
     {"System.Threading.Tasks.Task`1", "get_Result", 0, "", "="},
+    // Before others can see that it's over. FinishContinuations is for the rest.
+    {"System.Threading.Tasks.Task`1", "TrySetResult", 1, "<", ""},
     {"System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1", "GetStateMachineBox", 2, "", ">"},
     // One with a name can be released by another program, so those aren't followed.
     {"System.Threading.Semaphore", ".ctor", 2, "", "O"},
@@ -1772,6 +1774,7 @@ private:
             case ']': Argument(to, *++what - '0'); call(sigObject, &HookRunDone); break;
             case '{': Argument(to, *++what - '0'); call(sigAddress, &HookRunThrough); break;
             case 'D': Argument(to, *++what - '0'); Argument(to, *++what - '0'); call(sigTwoObjects, &HookDepends); break;
+            case 'd': Argument(to, 1), Argument(to, 0); call(sigTwoObjects, &HookAwaits); break;
             case 'C': Argument(to, 1); Argument(to, 0); Cancellation(to, 3); call(sigThreeObjects, &HookContinues); break;
             case 'P': Argument(to, 0); Argument(to, 1); call(sigObjectTime, &HookThreadWait); break;
             case 'Y': Argument(to, 1); Cancellation(to, 2); call(sigIfObject, &HookTaskWait); break;

@@ -106,6 +106,7 @@ extern "C"
     void HookTaskAwaited(void* task);
     void HookTaskWaited();
     void HookDepends(void* task, void* on); // one task can't end before the other
+    void HookAwaits(void* task, void* on);  // the same for an async method, which awaits one at a time
     void HookContinues(void* task, void* on, void* cancellation);
 }
 }

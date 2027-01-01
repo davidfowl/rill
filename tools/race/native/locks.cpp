@@ -127,9 +127,10 @@ std::atomic<size_t> waiterCount, holderCount, endedCount;          // to know wi
 size_t edges;
 uint64_t serials;
 
-// Which task needs which other one before it can end. Full of old ones, which
-// do no harm: a task that has ended isn't run by any thread. It has room for a
-// limited number, so with many tasks some deadlocks can be missed.
+// Which task needs which other one before it can end. Those of a task go when it
+// ends, and an async method has only its last await. It has room for a limited
+// number, so with many tasks that wait at once some deadlocks can be missed. Any
+// old ones do no harm: a task that has ended isn't run by any thread.
 struct Needs
 {
     static constexpr int kSize = 8;
@@ -142,11 +143,26 @@ struct Needs
 constexpr int kNeeds = 512;
 Needs needs[kNeeds];
 
-void Need(uintptr_t task, uintptr_t on)
+Needs& NeedsAt(uintptr_t task) { return needs[(task >> 3) * 0x9E3779B97F4A7C15ull >> 55]; }
+
+void Need(uintptr_t task, uintptr_t on, bool only = false)
 {
-    Needs& n = needs[(task >> 3) * 0x9E3779B97F4A7C15ull >> 55];
+    Needs& n = NeedsAt(task);
     std::lock_guard<Needs> hold(n);
-    n.pairs[n.next++ % Needs::kSize] = {task, on};
+    int at = -1;
+    for (int i = 0; i < Needs::kSize; i++)
+    {
+        if (only && n.pairs[i].task == task) n.pairs[i] = {};
+        if (at < 0 && !n.pairs[i].task) at = i;
+    }
+    n.pairs[at < 0 ? n.next++ % Needs::kSize : at] = {task, on};
+}
+
+void NeedNothing(uintptr_t task)
+{
+    Needs& n = NeedsAt(task);
+    std::lock_guard<Needs> hold(n);
+    for (auto& p : n.pairs) if (p.task == task) p = {};
 }
 
 // Notes who has a semaphore now: a method that t runs, or a task, or nobody we know.
@@ -175,6 +191,15 @@ void Give(uintptr_t semaphore, LockThread* t, uintptr_t frame, uintptr_t task)
     if (t) t->claims.push_back({semaphore, frame}), t->claimCount = t->claims.size();
     if (task) holders.insert({task, semaphore});
     holderCount = holders.size();
+}
+
+// The task is over or about to be, and nobody is known to wait for it. Whoever
+// reads its result has the semaphore.
+void GiveToReader(uintptr_t semaphore, uintptr_t task)
+{
+    Give(semaphore, nullptr, 0, task);
+    auto s = semaphores.find(semaphore);
+    if (s != semaphores.end()) s->second.ended = true, endedCount++;
 }
 
 struct LockThreadHolder
@@ -486,7 +511,7 @@ bool FindHolder(uintptr_t lock, const LockThread* asker, LockStep::Kind asked, c
 std::vector<uintptr_t> NeedsOf(uintptr_t task)
 {
     std::vector<uintptr_t> all;
-    Needs& n = needs[(task >> 3) * 0x9E3779B97F4A7C15ull >> 55];
+    Needs& n = NeedsAt(task);
     std::lock_guard<Needs> hold(n);
     for (auto& p : n.pairs) if (p.task == task) all.push_back(p.on);
     return all;
@@ -632,8 +657,8 @@ void PassOn(uintptr_t semaphore, uintptr_t task)
         std::lock_guard<Needs> hold(n);
         for (auto& p : n.pairs) if (p.on == task) next = p.task;
     }
-    Give(semaphore, nullptr, 0, next ? next : task);
-    if (!next) semaphores[semaphore].ended = true, endedCount++;
+    if (next) Give(semaphore, nullptr, 0, next);
+    else GiveToReader(semaphore, task);
 }
 }
 
@@ -961,10 +986,17 @@ void HookSemaphoreResult(void* task)
 {
     LockThread* t = Self();
     uintptr_t key = reinterpret_cast<uintptr_t>(task);
-    if (!t->queued || t->queued == key || !waiterCount.load(std::memory_order_relaxed)) return;
+    if (!t->queued || t->queued == key) return;
     std::lock_guard<std::mutex> hold(lockGraph);
     auto w = waiters.find(t->queued);
-    if (w != waiters.end()) w->second.task = key;
+    if (w != waiters.end())
+    {
+        w->second.task = key;
+        return;
+    }
+    // It has got the semaphore in the meantime.
+    auto h = holders.find(t->queued);
+    if (h != holders.end()) GiveToReader(h->second, key);
 }
 
 // It was its turn, or it gave up.
@@ -981,7 +1013,8 @@ void HookSemaphoreUnqueued(void* semaphore, void* waiter)
     {
         s->second.stack = w->second.stack;
         s->second.site = w->second.site;
-        Give(key, nullptr, 0, w->second.task);
+        if (w->second.task) Give(key, nullptr, 0, w->second.task);
+        else GiveToReader(key, w->first);
     }
     waiters.erase(w);
     waiterCount = waiters.size();
@@ -1006,6 +1039,8 @@ void HookSuspended(void* task)
 void HookTaskEnded(void* task)
 {
     LockThread* t = Self();
+    if (!report) return;
+    NeedNothing(reinterpret_cast<uintptr_t>(task));
     if (!t->claimCount.load(std::memory_order_relaxed) && !holderCount.load(std::memory_order_relaxed)) return;
     uintptr_t key = reinterpret_cast<uintptr_t>(task);
     std::lock_guard<std::mutex> hold(lockGraph);
@@ -1108,6 +1143,13 @@ void HookDepends(void* task, void* on)
     if (!report || !task || !on) return;
     HookRunDone(task); // whoever goes on with it can be another thread
     Need(reinterpret_cast<uintptr_t>(task), reinterpret_cast<uintptr_t>(on));
+}
+
+void HookAwaits(void* task, void* on)
+{
+    if (!report || !task || !on) return;
+    HookRunDone(task);
+    Need(reinterpret_cast<uintptr_t>(task), reinterpret_cast<uintptr_t>(on), true);
     if (!waiterCount.load(std::memory_order_relaxed)) return;
     std::lock_guard<std::mutex> hold(lockGraph);
     auto w = waiters.find(reinterpret_cast<uintptr_t>(on));
