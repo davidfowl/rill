@@ -439,9 +439,11 @@ private:
         {
             const LockStep& step = cycle.steps[i];
             line += std::string(i ? "," : "") + "{\"thread\":" + std::to_string(step.thread) + ",\"threadName\":" + Quote(step.threadName);
-            for (bool holds : {true, false})
+            static const char* const names[] = {",\"holds\":", ",\"asks\":", ",\"wanted\":"};
+            for (int which = 0; which < 3; which++)
             {
-                const LockStack& stack = holds ? step.holds : step.asks;
+                bool holds = which == 0;
+                const LockStack& stack = holds ? step.holds : which == 1 ? step.asks : step.wanted;
                 std::vector<Frame> frames;
                 for (int f = 0; f < stack.count; f++)
                 {
@@ -457,11 +459,11 @@ private:
                     frames.push_back(frame);
                 }
                 users |= !frames.empty() && !frames[0].module->framework;
-                line += std::string(holds ? ",\"holds\":" : ",\"asks\":") + Describe(frames);
+                line += names[which] + Describe(frames);
             }
             line += std::string(",\"back\":") + (step.back ? "true" : "false") + ",\"type\":" + Quote(TypeOf(step.type)) +
                     ",\"runs\":" + KindOf(step.holdsKind) + ",\"awaits\":" + KindOf(step.asksKind) + ",\"indirect\":" + (step.indirect ? "true" : "false") +
-                    ",\"semaphore\":" + (step.semaphore ? "true" : "false") + ",\"holdsLock\":" + Describe(step.holdsSite) + ",\"asksLock\":" + Describe(step.asksSite) + "}";
+                    ",\"semaphore\":" + (step.semaphore ? "true" : "false") + ",\"holdsLock\":" + Describe(step.holdsSite) + ",\"asksLock\":" + Describe(step.asksSite) + ",\"wantedLock\":" + Describe(step.wantedSite) + "}";
         }
         line += "]}\n";
         if (!users && !internal) hidden++;

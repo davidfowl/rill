@@ -125,6 +125,8 @@ struct Callee
     Atomic atomic = Atomic::No;
     int io = 0; // what it asks of the OS: see kSends
     bool locks = false;      // takes the lock that is its first argument
+    bool async = false;      // gets a semaphore that way
+    bool suspends = false;   // the async method that calls it
     bool typeObject = false; // Type.GetTypeFromHandle
     const Edge* edge = nullptr; // has no code to change, so its callers are changed
 };
@@ -163,7 +165,11 @@ struct Edge
 // b: like i and k, but the result is in the bool that the last argument points to
 // S/M: about to wait for the semaphore/wait handle in 0, for the milliseconds in 1
 // or for S until cancelled by 2, O/u: made a semaphore with the count in 1/about
-// to release 1 of it, v: made a mutex
+// to release 1 of it, v: made a mutex, !: released it
+// l/g: about to call WaitAsync/the task that is the result says if it got it, +/-:
+// the task that is the result/in 1 waits in line/no longer does, >: the result is
+// the task of a method that suspends, <: the task in 0 has ended,
+// =: the caller gets the result of the task in 0
 // (/): stop and resume following synchronization, x/X: the same for deadlocks,
 // f/m: memory freed/allocated
 const Edge kEdges[] = {
@@ -213,7 +219,7 @@ const Edge kEdges[] = {
     // A wait for a task can never end if it is stuck itself. An async method is
     // a task too, which a thread runs from one await to the next.
     {"System.Threading.Tasks.Task", "ExecuteWithThreadLocal", 2, "[0", "]0"},
-    {"System.Threading.Tasks.Task", "FinishContinuations", 0, "]0", ""},
+    {"System.Threading.Tasks.Task", "FinishContinuations", 0, "<]0", ""},
     {"System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1", "MoveNext", 1, "[0", "]0"},
     {"System.Runtime.CompilerServices.TaskAwaiter", "UnsafeOnCompletedInternal", 3, "D10", ""},
     {"System.Threading.Tasks.Task", "SpinThenBlockingWait", 2, "Y", "y"},
@@ -245,7 +251,14 @@ const Edge kEdges[] = {
     {"System.Threading.SemaphoreSlim", ".ctor", 2, "", "O"},
     {"System.Threading.SemaphoreSlim", "WaitCore", 2, "S", "k", 10},
     {"System.Threading.SemaphoreSlim", "Wait", 2, "S", "k", 0, 9},
-    {"System.Threading.SemaphoreSlim", "Release", 1, "u", ""},
+    {"System.Threading.SemaphoreSlim", "Release", 1, "u", "!"},
+    {"System.Threading.SemaphoreSlim", "WaitAsyncCore", 2, "l", "g", 10},
+    {"System.Threading.SemaphoreSlim", "WaitAsync", 2, "l", "g", 0, 9},
+    {"System.Threading.SemaphoreSlim", "CreateAndAddAsyncWaiter", 0, "", "+"},
+    {"System.Threading.SemaphoreSlim", "RemoveAsyncWaiter", 1, "-", ""},
+    {"System.Runtime.CompilerServices.TaskAwaiter", "ValidateEnd", 2, "=", ""},
+    {"System.Threading.Tasks.Task`1", "get_Result", 0, "", "="},
+    {"System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1", "GetStateMachineBox", 2, "", ">"},
     // One with a name can be released by another program, so those aren't followed.
     {"System.Threading.Semaphore", ".ctor", 2, "", "O"},
     {"System.Threading.Semaphore", "ReleaseCore", 1, "u", ""},
@@ -361,6 +374,7 @@ private:
     mdMethodDef method;
     Method body;
     bool memory, statics, atomics;
+    bool runtimeAsync; // suspends without a call that we could see
     std::vector<Sig> localTypes, argumentTypes;
     std::vector<Sig> addedLocals;
     std::vector<bool> addedInUse;
@@ -528,6 +542,7 @@ private:
             return;
         }
         changed = false;
+        runtimeAsync = implementation & 0x2000; // miAsync
         initializer = !module.framework && name == ".cctor";
         addedLocals.clear();
         addedInUse.clear();
@@ -603,7 +618,7 @@ private:
         if (sig.parameters.size() != static_cast<size_t>(e.parameters)) return false;
         if (!strcmp(e.type, "System.Buffer")) return !sig.generic; // the other counts elements
         if (!strcmp(e.method, "Fill")) return sig.generic == (e.entry[0] == 'F');
-        if (!strcmp(e.type, "System.Threading.SemaphoreSlim") && !strcmp(e.method, "Wait")) return sig.parameters[0] == kInt32;
+        if (!strcmp(e.type, "System.Threading.SemaphoreSlim") && (!strcmp(e.method, "Wait") || !strcmp(e.method, "WaitAsync"))) return sig.parameters[0] == kInt32;
         if (!strcmp(e.method, "Join")) return sig.parameters[0] == kInt32;
         // Overloads with as many parameters: the ones on objects and handles.
         if (!strcmp(e.type, "System.Threading.Monitor"))
@@ -872,7 +887,9 @@ private:
         c.locks = (type == "System.Threading.Monitor" && (name == "Enter" || name == "TryEnter" || name == "Wait")) ||
                   (type == "System.Threading.Lock" && (name == "Enter" || name == "TryEnter" || name == "EnterScope")) ||
                   (type == "System.Threading.ReaderWriterLockSlim" && (name == "EnterWriteLock" || name == "EnterUpgradeableReadLock")) ||
-                  (type == "System.Threading.SemaphoreSlim" && name == "Wait") || (type == "System.Threading.WaitHandle" && name == "WaitOne");
+                  (type == "System.Threading.SemaphoreSlim" && (name == "Wait" || name == "WaitAsync")) || (type == "System.Threading.WaitHandle" && name == "WaitOne");
+        c.async = name == "WaitAsync";
+        c.suspends = (name == "AwaitUnsafeOnCompleted" || name == "AwaitOnCompleted") && StartsWith(type.c_str(), "System.Runtime.CompilerServices.");
         for (const Edge* e : nativeEdges)
             if (name == e->method && type == e->type && c.known && IsEdge(*e, c.sig)) c.edge = e;
         c.typeObject = type == "System.Type" && name == "GetTypeFromHandle";
@@ -1524,7 +1541,8 @@ private:
     {
         if (!atomics && nativeEdges.empty()) return;
         const Callee& c = GetCallee(token);
-        if (c.locks && !module.framework && settings.locks) NameLock(i, c);
+        if (c.locks && !module.framework && settings.locks && !(runtimeAsync && c.async)) NameLock(i, c);
+        if (c.suspends && !module.framework && settings.locks) Call(Start(i).before, sigNothing, reinterpret_cast<void*>(&HookSuspending));
         // Everywhere, as if it were in the method that is called.
         if (c.edge) return AroundCall(i, c);
         if (!atomics) return;
@@ -1647,6 +1665,37 @@ private:
             if (body.code[i].op == CEE_RET) EdgeCode(Start(i).before, edge.exit, sig);
     }
 
+    // For a Task<bool> on the stack: adds whether it is over and its result is true.
+    void Succeeded(Bytes& to)
+    {
+        static const WCHAR task[] = {'S', 'y', 's', 't', 'e', 'm', '.', 'T', 'h', 'r', 'e', 'a', 'd', 'i', 'n', 'g', '.', 'T', 'a', 's', 'k', 's', '.', 'T', 'a', 's', 'k', 0};
+        static const WCHAR generic[] = {'S', 'y', 's', 't', 'e', 'm', '.', 'T', 'h', 'r', 'e', 'a', 'd', 'i', 'n', 'g', '.', 'T', 'a', 's', 'k', 's', '.', 'T', 'a', 's', 'k', '`', '1', 0};
+        static const WCHAR over[] = {'g', 'e', 't', '_', 'I', 's', 'C', 'o', 'm', 'p', 'l', 'e', 't', 'e', 'd', 'S', 'u', 'c', 'c', 'e', 's', 's', 'f', 'u', 'l', 'l', 'y', 0};
+        static const WCHAR result[] = {'g', 'e', 't', '_', 'R', 'e', 's', 'u', 'l', 't', 0};
+        const COR_SIGNATURE overSig[] = {IMAGE_CEE_CS_CALLCONV_HASTHIS, 0, ELEMENT_TYPE_BOOLEAN}, resultSig[] = {IMAGE_CEE_CS_CALLCONV_HASTHIS, 0, ELEMENT_TYPE_VAR, 0};
+        mdTypeDef type = 0, genericType = 0;
+        mdMethodDef isOver = 0;
+        mdMemberRef getResult = 0;
+        mdTypeSpec ofBool = 0;
+        import->FindTypeDefByName(task, mdTokenNil, &type);
+        import->FindTypeDefByName(generic, mdTokenNil, &genericType);
+        import->FindMethod(type, over, overSig, sizeof(overSig), &isOver);
+        Bytes spec;
+        spec.push_back(ELEMENT_TYPE_GENERICINST), spec.push_back(ELEMENT_TYPE_CLASS);
+        AppendCompressed(spec, EncodeTypeToken(genericType));
+        spec.push_back(1), spec.push_back(ELEMENT_TYPE_BOOLEAN);
+        emit->GetTokenFromTypeSpec(spec.data(), spec.size(), &ofBool);
+        emit->DefineMemberRef(ofBool, result, resultSig, sizeof(resultSig), &getResult);
+        if (!isOver || !getResult) return AppendOp(to, CEE_LDC_I4_0);
+        AppendOp(to, CEE_DUP);
+        WithToken(to, CEE_CALL, isOver);
+        AppendOp(to, CEE_BRFALSE_S), to.push_back(8);
+        AppendOp(to, CEE_DUP);
+        WithToken(to, CEE_CALL, getResult);
+        AppendOp(to, CEE_BR_S), to.push_back(1);
+        AppendOp(to, CEE_LDC_I4_0);
+    }
+
     // A CancellationToken is only a reference to its source.
     static void Cancellation(Bytes& to, int argument)
     {
@@ -1708,6 +1757,14 @@ private:
             case 'M': Argument(to, 0), Argument(to, 1), AppendOp(to, CEE_LDNULL); call(sigSemaphore, &HookSemaphoreAsk); break;
             case 'O': Argument(to, 0), Argument(to, 1); call(sigObjectTime, &HookSemaphoreMade); break;
             case 'u': Argument(to, 0), Argument(to, 1); call(sigObjectTime, &HookSemaphoreFree); break;
+            case '!': call(sigNothing, &HookSemaphoreFreed); break;
+            case 'l': Argument(to, 0); call(sigObject, &HookSemaphoreAskAsync); break;
+            case '+': AppendOp(to, CEE_DUP), Argument(to, 0); call(sigTwoObjects, &HookSemaphoreQueued); break;
+            case '-': Argument(to, 0), Argument(to, 1); call(sigTwoObjects, &HookSemaphoreUnqueued); break;
+            case '>': AppendOp(to, CEE_DUP); call(sigObject, &HookSuspended); break;
+            case '=': Argument(to, 0); call(sigObject, &HookTaskRead); break;
+            case '<': Argument(to, 0); call(sigObject, &HookTaskEnded); break;
+            case 'g': AppendOp(to, CEE_DUP); call(sigObject, &HookSemaphoreResult); Succeeded(to); Argument(to, 0); call(sigIfObject, &HookSemaphoreTakenAsync); break;
             case 'v': Argument(to, 0); call(sigObject, &HookMutexMade); break;
             case 'W': Argument(to, 0); call(sigObject, &HookLockWait); break;
             case 'w': Argument(to, 0); call(sigObject, &HookLockWaited); break;

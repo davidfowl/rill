@@ -199,6 +199,19 @@ A thread in `Monitor.Wait` counts as waiting for the lock from the start, before
 
 `SemaphoreSlim.Wait` takes a lock of its own and waits on it. That is nested in the wait for the semaphore, so it isn't followed.
 
+**`WaitAsync`** needs someone else to hold the semaphore than a thread. That is the async method, and its task stands for it. It goes like this:
+
+1. When `WaitAsync` gets the semaphore at once, the method may not have a task yet, since it gets one only when it first suspends. So the thread has it meanwhile (`claim`), with the method's place on the stack.
+2. When a method suspends, its task takes over the claims from its own place on the stack and below (`HookSuspended`). Those below are from methods that it called and that have returned. Those above belong to its callers.
+3. When `WaitAsync` has to wait, it returns a task (`Waiter`). The method that awaits it is noted, and has the semaphore once `Release` picks that waiter.
+4. When a task ends and still has a semaphore, the task that awaits it has it from then on (`PassOn`). If nobody does yet, it's whoever reads the result (`HookTaskRead`).
+
+If one of these can't be told, the semaphore's holder is `unknown`, and there is no report until someone takes it again.
+
+The search for stuck threads then also starts from each suspended method that has a semaphore. Such a method is a step of its own, without a thread. That is how a cycle with no blocked thread is found.
+
+The limit is the lock that guards all this. Programs where many threads await different semaphores all the time wait for it.
+
 A lock call can also end with an exception, for example after `Thread.Interrupt`. The hook at its end doesn't run then, so the profiler's callback for a caught exception (`LockCallFailed`) says that the thread stopped asking.
 
 The runtime's lock methods call each other. Only the outermost call counts, which is recognized by its place on the stack (`Nested`).

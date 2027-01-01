@@ -8,7 +8,8 @@ namespace RaceDetector;
 record Race(string Address, int Pid, Access Current, Access Previous);
 record LockCycle(bool Stuck, int Pid, LockStep[] Steps);
 record LockStep(int Thread, string ThreadName, Frame[] Holds, Frame[] Asks, bool Back, string Type, LockName? HoldsLock, LockName? AsksLock,
-    string Runs = "", string Awaits = "", bool Indirect = false, bool Semaphore = false); // "task" or "thread" in place of a lock
+    string Runs = "", string Awaits = "", bool Indirect = false, bool Semaphore = false,
+    Frame[]? Wanted = null, LockName? WantedLock = null); // where the task it waits for asks for the next lock // "task" or "thread" in place of a lock
 record LockName(string Kind, string Name, bool Element, string Module, int Method, int Offset, int Local);
 record Limit(string Missed);
 record Access(bool Write, int Thread, string ThreadName, string Member, Frame[] Frames, bool Atomic = false);
@@ -103,15 +104,17 @@ sealed partial class Reports
     void Print(LockCycle cycle)
     {
         var text = new StringBuilder("==================\n");
-        text.Append(cycle.Stuck ? "DEADLOCK: these threads are waiting for each other\n"
+        int async = cycle.Steps.Count(s => s.Thread == 0); // async methods that no thread runs
+        string who = async == 0 ? "thread" : async == cycle.Steps.Length ? "async method" : "async method and thread";
+        text.Append(cycle.Stuck ? $"DEADLOCK: these {who}s are waiting for each other\n"
             : "WARNING: POSSIBLE DEADLOCK: threads take the same locks in different orders\n");
-        if (cycle.Steps.Length == 1) text = new("==================\nDEADLOCK: this thread is waiting for itself\n");
+        if (cycle.Steps.Length == 1) text = new($"==================\nDEADLOCK: this {who} is waiting for itself\n");
         var titles = new string[cycle.Steps.Length];
         for (int i = 0; i < titles.Length; i++)
         {
             // This step holds the lock that the one before asks for.
             var asker = cycle.Steps[(i + titles.Length - 1) % titles.Length];
-            titles[i] = GlobalName(cycle.Steps[i].HoldsLock) ?? GlobalName(asker.AsksLock) ?? "";
+            titles[i] = GlobalName(cycle.Steps[i].HoldsLock) ?? GlobalName(asker.AsksLock) ?? GlobalName(asker.WantedLock) ?? "";
             if (cycle.Steps[i].Runs.Length > 0) continue;
             string type = Pretty(cycle.Steps[i].Type);
             // A plain object, a Lock or a Type says nothing more about itself.
@@ -125,7 +128,7 @@ sealed partial class Reports
         {
             var step = cycle.Steps[i];
             string name = step.ThreadName.Length > 0 ? $" ({step.ThreadName})" : "";
-            text.Append($"Thread {step.Thread}{name} ");
+            text.Append(step.Thread == 0 ? "An async method " : $"Thread {step.Thread}{name} ");
             text.Append(step.Runs switch
             {
                 "task" => step.Indirect ? $"runs a task that task {(char)('A' + i)} waits for\n" : $"runs task {(char)('A' + i)}\n",
@@ -137,19 +140,28 @@ sealed partial class Reports
             string next = $"lock {(char)('A' + wanted)}{Here(step.AsksLock, titles[wanted])}";
             if (step.Awaits == "task") next = $"task {(char)('A' + wanted)}";
             if (step.Awaits == "thread") next = $"thread {cycle.Steps[wanted].Thread} to end";
+            int before = text.Length;
             text.Append(step.Back ? $"and calls Monitor.Wait on {next}, which it needs back to go on:\n"
                 : cycle.Stuck ? $"and is waiting for {next}:\n" : $"and then {next}:\n");
-            places.Add(holds + " " + Append(text, step.Asks));
+            string asks = "";
+            if (step.Thread == 0 && step.Asks.Length == 0 && step.Wanted is { Length: > 0 }) text.Length = before;
+            else asks = Append(text, step.Asks);
+            if (step.Wanted is { Length: > 0 })
+            {
+                text.Append($"{(text.Length == before ? "and awaits a task that, itself or through others," : "That task, or one that it needs,")} waits for lock {(char)('A' + wanted)}{Here(step.WantedLock, titles[wanted])}:\n");
+                asks += " " + Append(text, step.Wanted);
+            }
+            places.Add(holds + " " + asks);
             if (i + 1 < cycle.Steps.Length) text.Append('\n');
         }
         if (cycle.Steps.Any(s => s.Semaphore))
-            text.Append("\nThis is right if only the thread that takes the semaphore releases it. No other has so far.\n");
+            text.Append("\nThis is right if only the thread or async method that takes the semaphore releases it. No other has so far.\n");
         text.Append("==================\n");
         string key = string.Join(", ", places.Order());
         // The order of the locks is usually reported just before the threads get stuck.
         bool first = seen.Add(key);
         if (!first && !cycle.Stuck || cycle.Stuck && !seen.Add("stuck " + key)) return;
-        if (IsSuppressed(cycle.Steps.SelectMany(s => s.Holds.Concat(s.Asks)).Select(f => f.Name).Concat(titles))) return;
+        if (IsSuppressed(cycle.Steps.SelectMany(s => s.Holds.Concat(s.Asks).Concat(s.Wanted ?? [])).Select(f => f.Name).Concat(titles))) return;
         if (first) Deadlocks++;
         Stuck |= cycle.Stuck;
         Console.Error.Write(text);
@@ -166,7 +178,7 @@ sealed partial class Reports
     }
 
     // A variable that a lambda or an async method uses is a field of a class the compiler makes.
-    static bool IsVariable(LockName name) => name.Kind == "field" && (name.Name.Contains("+<>c__DisplayClass") || Hoisted().IsMatch(name.Name));
+    static bool IsVariable(LockName name) => name.Kind == "field" && (name.Name.Contains("+<>c__DisplayClass") || StateMachine().IsMatch(name.Name) || Hoisted().IsMatch(name.Name));
 
     // What it's called at one place, if that adds something.
     string Here(LockName? name, string title)
@@ -199,10 +211,15 @@ sealed partial class Reports
     // Returns the first place that isn't in the framework.
     string Append(StringBuilder text, Frame[] frames)
     {
-        string where = "";
+        string where = "", last = "";
+        bool started = false;
         foreach (var frame in frames)
         {
             string? line = symbols.Line(frame);
+            // How an async method starts says nothing, and after that comes its name once more.
+            bool start = frame.Framework && StartsAsync().IsMatch(frame.Name);
+            if (start || (started && line is null && Pretty(frame.Name) == last)) { started = start; continue; }
+            last = Pretty(frame.Name);
             text.Append($"  {Pretty(frame.Name)}{(line is null ? "" : $"\n      {line}")}\n");
             if (where.Length == 0 && !frame.Framework) where = line ?? $"{frame.Name}+{frame.Offset}";
         }
@@ -223,6 +240,7 @@ sealed partial class Reports
 
     [GeneratedRegex(@"\+<>c(__DisplayClass[0-9_]+)?(`\d+)?")] private static partial Regex Closure();
     [GeneratedRegex(@"\+<((?:<[^>]+>)?[^<>]+)>d(__[0-9]+)?(`\d+)?(\.MoveNext)?")] private static partial Regex StateMachine();
+    [GeneratedRegex(@"^System\.Runtime\.CompilerServices\.Async\w*Builder\w*(`\d+)?\.Start$")] private static partial Regex StartsAsync();
     [GeneratedRegex(@"<([^>]+)>b__[0-9_]+")] private static partial Regex Lambda();
     [GeneratedRegex(@"<([^>]+)>g__([^|]+)\|[0-9_]+")] private static partial Regex LocalFunction();
     [GeneratedRegex(@"<([^>]+)>5__[0-9]+")] private static partial Regex Hoisted();
