@@ -191,9 +191,13 @@ This matters. With a pause added in the middle of each look, `clean-order-conten
 - **All of a task's needs have to end first**, so one that never does is enough. For `WhenAny` that isn't true, so it isn't noted.
 - **Old notes do no harm.** They are only ever overwritten, but a task that has ended isn't run by any thread, so nothing comes of them. `FinishContinuations` is where a task stops being run. The thread can go on to other work inside the same call, and that no longer holds anyone up.
 
-They aren't in the graph of orders, because each task is a new object. That graph would grow with every task that takes a lock.
+Tasks aren't in the graph of orders, because each one is a new object. That graph would grow with every task that takes a lock.
 
 A thread in `Monitor.Wait` counts as waiting for the lock from the start, before anyone wakes it. That is right for a cycle: only a thread that has the lock can wake it, and that one is stuck.
+
+**Semaphores** are the one kind of lock here that has no owner. `semaphores` holds those that start with a count of 1, and two facts about each: whether the thread that took it has released it (`returned`), and whether anyone else has (`shared`). A shared one is never a lock again. An order of locks needs `returned` as well, so a cycle that closes before that is looked at again on the first release. The list also has every `Mutex`, which does have an owner and so needs neither. That is how a wait on any other handle, such as an event, is told apart and ignored.
+
+`SemaphoreSlim.Wait` takes a lock of its own and waits on it. That is nested in the wait for the semaphore, so it isn't followed.
 
 A lock call can also end with an exception, for example after `Thread.Interrupt`. The hook at its end doesn't run then, so the profiler's callback for a caught exception (`LockCallFailed`) says that the thread stopped asking.
 

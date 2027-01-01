@@ -58,7 +58,7 @@ and then lock A:
 
 If threads really are waiting for each other, it says `DEADLOCK` within about a second. The program stays stuck, as it would without the tool. `--stop-on-deadlock` ends it, which is useful in CI.
 
-It follows `lock`, `Monitor`, `Lock` and synchronized methods, the write and upgradeable read locks of `ReaderWriterLockSlim`, and cycles of up to five threads. It says nothing when a lock that both threads hold keeps them apart, when one side gives up after a while, as `TryEnter` can, or when a single thread uses both orders.
+It follows `lock`, `Monitor`, `Lock` and synchronized methods, the write and upgradeable read locks of `ReaderWriterLockSlim`, `Mutex`, [semaphores](#semaphores) that work as a lock, and cycles of up to five threads. It says nothing when a lock that both threads hold keeps them apart, when one side gives up after a while, as `TryEnter` can, or when a single thread uses both orders.
 
 `Monitor.Wait` is easy to overlook. It lets go of its own lock only, keeps the others, and needs its own back before it returns. The report says so when that is one of the two steps.
 
@@ -70,12 +70,28 @@ lock (gate) Load().Wait();   // and Load has a lock (gate) after an await
 
 The tool reports it as a `DEADLOCK`, with both stacks. It follows `.Result`, `.Wait()`, `GetAwaiter().GetResult()`, `Task.WaitAll` and `Thread.Join`. The task that needs the lock can be far from the one you wait for: it goes through `await`, `Task.WhenAll`, `ContinueWith` and the task that `Task.Run` returns for an async method. A task that waits for itself is found as well.
 
-The tradeoffs:
+The tradeoffs of following tasks and threads:
 - **It has to happen.** For locks, a dangerous order is enough for a warning. For tasks and threads there is no such warning yet, so a run where the timing is lucky says nothing.
 - **A wait that can end is never reported.** That is one with a time limit or a `CancellationToken`, or for `Task.WhenAny`.
 - **It remembers about 4,000 links between tasks.** In a program that awaits a great deal at once, it can forget the one that matters and miss the deadlock.
 
-**These can deadlock without a report:** semaphores, events, the read locks of `ReaderWriterLockSlim`, a `TaskCompletionSource` that nobody completes, a thread pool with no free threads, and a UI thread that blocks on a task which needs that thread to go on.
+### Semaphores
+
+A `SemaphoreSlim` or `Semaphore` that starts with a count of 1 is often used as a lock, so it's followed like one. Taking it again on the same thread is a deadlock too, since unlike a lock it doesn't let its owner in twice.
+
+A semaphore doesn't know who has it, though, and any thread may release it. So the tool watches how it's used:
+- **Once another thread than the one that took it releases it, it is no longer a lock**, and the tool ignores it from then on. That is how threads take turns or hand work over, and it's fine.
+- **A warning about an order waits for proof**: the thread that took the semaphore has to have released it at least once. So does a report of a thread that waits for itself.
+- **Two or more threads that are stuck are reported at once.** If another thread was about to release the semaphore for the first time, that report is wrong. It ends with a line that says so.
+
+The tradeoff is that some real deadlocks are missed:
+- **Ones with `WaitAsync`.** An async method can go on with another thread after an `await`, and the tool doesn't follow who has the semaphore then. A semaphore that `WaitAsync` took is ignored from its next release on.
+- **Ones with a count above 1, or a `Semaphore` with a name**, which another program could release.
+- **Ones where a thread takes it through `WaitHandle.WaitAny` or `WaitAll`.** The same goes for a `Mutex`.
+
+### What it doesn't see
+
+**These can deadlock without a report:** semaphores in the cases above, events, the read locks of `ReaderWriterLockSlim`, a `TaskCompletionSource` that nobody completes, a thread pool with no free threads, and a UI thread that blocks on a task which needs that thread to go on.
 
 **A report may be impossible in practice.** Two orders that something else keeps apart, such as a startup phase that has ended, are still reported. Hide one with `--suppress`.
 
@@ -207,11 +223,11 @@ docker run --rm -v "$PWD:/rill" almalinux:8 sh /rill/tools/race/tests/container.
 
 ## Tests
 
-`tests/run.sh` runs 106 small programs, each three times. The 24 racy ones and the 33 that deadlock or could must be reported and the 49 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. `tests/versions.sh` runs them and the random programs below on .NET 8, 9 and 10. To add a case, add a method to [Cases](tests/Cases/Program.cs).
+`tests/run.sh` runs 121 small programs, each three times. The 24 racy ones and the 42 that deadlock or could must be reported and the 55 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. `tests/versions.sh` runs them and the random programs below on .NET 8, 9 and 10. To add a case, add a method to [Cases](tests/Cases/Program.cs).
 
 `tests/fuzz.sh` tests the deadlock half with [random programs](tests/Fuzz/Program.cs). They take and leave locks in every way there is, with collections and exceptions in between, and write down what each thread did. A slow and simple search then says whether that could deadlock, and the detector must say the same. CI runs 80 of them on each platform. The same number always makes the same program, though threads that run at the same time can still take turns differently.
 
-When this was new, it disagreed with the detector about half of the programs that could deadlock. The detector took a `TryEnter` without a limit for one that gives up, and didn't know that `Monitor.Wait` takes its lock again. The cases written for those also showed that a thread whose `Enter` was ended by `Thread.Interrupt` still counted as waiting, which could report a deadlock that wasn't there. All three are fixed. A longer run on a busy machine found one more: on .NET 8 and 9, the detector didn't notice a lock that was taken with `Monitor.TryEnter(object, ref bool)`.
+When this was new, it disagreed with the detector about half of the programs that could deadlock. The detector took a `TryEnter` without a limit for one that gives up, and didn't know that `Monitor.Wait` takes its lock again. The cases written for those also showed that a thread whose `Enter` was ended by `Thread.Interrupt` still counted as waiting, which could report a deadlock that wasn't there. All three are fixed. A longer run on a busy machine found one more: on .NET 8 and 9, the detector didn't notice a lock that was taken with `Monitor.TryEnter(object, ref bool)`. Adding semaphores and mutexes to the programs found two more mistakes in the code for those before it was merged.
 
 Making the detector admit its limits found two more. A `ConcurrentDictionary` takes all of its locks each time it grows, up to 1,024, and a dozen large ones used up the room for everyone else's. And each `Task.Wait` that really waited left behind a lock that the thread seemed to hold forever, which hid deadlocks and could make one up. `run.sh` now checks that no lock is left over at the end.
 

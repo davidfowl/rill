@@ -161,6 +161,9 @@ struct Edge
 // in 1 or until cancelled by 2, V: this is one of them, G: about to have the
 // promise in 0 wait for tasks, y: no longer waits
 // b: like i and k, but the result is in the bool that the last argument points to
+// S/M: about to wait for the semaphore/wait handle in 0, for the milliseconds in 1
+// or for S until cancelled by 2, O/u: made a semaphore with the count in 1/about
+// to release 1 of it, v: made a mutex
 // (/): stop and resume following synchronization, x/X: the same for deadlocks,
 // f/m: memory freed/allocated
 const Edge kEdges[] = {
@@ -238,6 +241,22 @@ const Edge kEdges[] = {
     // can both have a read lock, so waiting for those needs another kind of graph.
     {"System.Threading.ReaderWriterLockSlim", "EnterWriteLock", 0, "L", "K"},
     {"System.Threading.ReaderWriterLockSlim", "EnterUpgradeableReadLock", 0, "L", "K"},
+    {"System.Threading.SemaphoreSlim", ".ctor", 1, "", "O"},
+    {"System.Threading.SemaphoreSlim", ".ctor", 2, "", "O"},
+    {"System.Threading.SemaphoreSlim", "WaitCore", 2, "S", "k", 10},
+    {"System.Threading.SemaphoreSlim", "Wait", 2, "S", "k", 0, 9},
+    {"System.Threading.SemaphoreSlim", "Release", 1, "u", ""},
+    // One with a name can be released by another program, so those aren't followed.
+    {"System.Threading.Semaphore", ".ctor", 2, "", "O"},
+    {"System.Threading.Semaphore", "ReleaseCore", 1, "u", ""},
+    {"System.Threading.Mutex", ".ctor", 0, "", "v"},
+    {"System.Threading.Mutex", ".ctor", 1, "", "v"},
+    {"System.Threading.Mutex", ".ctor", 2, "", "v"},
+    {"System.Threading.Mutex", ".ctor", 3, "", "v"},
+    {"System.Threading.Mutex", ".ctor", 4, "", "v", 10},
+    {"System.Threading.Mutex", "ReleaseMutex", 0, "U", ""},
+    {"System.Threading.WaitHandle", "WaitOneNoCheck", 4, "M", "k", 9},
+    {"System.Threading.WaitHandle", "WaitOneNoCheck", 1, "M", "k", 0, 8},
     {"System.Threading.WaitSubsystem", "SetEvent", 1, "R0", "", 11, 99, true},
     {"System.Threading.WaitSubsystem", "ReleaseSemaphore", 2, "R0", "", 11, 99, true},
     {"System.Threading.WaitSubsystem", "ReleaseMutex", 1, "R0", "", 11, 99, true},
@@ -355,7 +374,7 @@ private:
     std::unordered_set<uint32_t> valueTypes, classTypes;
     bool typesScanned = false;
 
-    mdSignature sigAddressSite, sigAddressSiteSize, sigAddress, sigObject, sigSite, sigObjectTime, sigIfObject, sigTwoObjects, sigThreeObjects, sigIfAddress, sigWaitedMany, sigNothing, sigCopy, sigFill;
+    mdSignature sigAddressSite, sigAddressSiteSize, sigAddress, sigObject, sigSite, sigObjectTime, sigSemaphore, sigIfObject, sigTwoObjects, sigThreeObjects, sigIfAddress, sigWaitedMany, sigNothing, sigCopy, sigFill;
 
     mdSignature Signature(std::initializer_list<uint8_t> parameters)
     {
@@ -382,6 +401,7 @@ private:
         sigObjectTime = Signature({ELEMENT_TYPE_OBJECT, ELEMENT_TYPE_I4});
         sigTwoObjects = Signature({ELEMENT_TYPE_OBJECT, ELEMENT_TYPE_OBJECT});
         sigThreeObjects = Signature({ELEMENT_TYPE_OBJECT, ELEMENT_TYPE_OBJECT, ELEMENT_TYPE_OBJECT});
+        sigSemaphore = Signature({ELEMENT_TYPE_OBJECT, ELEMENT_TYPE_I4, ELEMENT_TYPE_OBJECT});
         sigIfObject = Signature({ELEMENT_TYPE_I4, ELEMENT_TYPE_OBJECT});
         sigIfAddress = Signature({ELEMENT_TYPE_I4, ELEMENT_TYPE_I});
         sigWaitedMany = Signature({ELEMENT_TYPE_I4, ELEMENT_TYPE_I, ELEMENT_TYPE_I4});
@@ -583,6 +603,7 @@ private:
         if (sig.parameters.size() != static_cast<size_t>(e.parameters)) return false;
         if (!strcmp(e.type, "System.Buffer")) return !sig.generic; // the other counts elements
         if (!strcmp(e.method, "Fill")) return sig.generic == (e.entry[0] == 'F');
+        if (!strcmp(e.type, "System.Threading.SemaphoreSlim") && !strcmp(e.method, "Wait")) return sig.parameters[0] == kInt32;
         if (!strcmp(e.method, "Join")) return sig.parameters[0] == kInt32;
         // Overloads with as many parameters: the ones on objects and handles.
         if (!strcmp(e.type, "System.Threading.Monitor"))
@@ -850,7 +871,8 @@ private:
         std::string type = TypeName(import, c.owner), name = Narrow(wide);
         c.locks = (type == "System.Threading.Monitor" && (name == "Enter" || name == "TryEnter" || name == "Wait")) ||
                   (type == "System.Threading.Lock" && (name == "Enter" || name == "TryEnter" || name == "EnterScope")) ||
-                  (type == "System.Threading.ReaderWriterLockSlim" && (name == "EnterWriteLock" || name == "EnterUpgradeableReadLock"));
+                  (type == "System.Threading.ReaderWriterLockSlim" && (name == "EnterWriteLock" || name == "EnterUpgradeableReadLock")) ||
+                  (type == "System.Threading.SemaphoreSlim" && name == "Wait") || (type == "System.Threading.WaitHandle" && name == "WaitOne");
         for (const Edge* e : nativeEdges)
             if (name == e->method && type == e->type && c.known && IsEdge(*e, c.sig)) c.edge = e;
         c.typeObject = type == "System.Type" && name == "GetTypeFromHandle";
@@ -1677,6 +1699,16 @@ private:
                 }
                 break;
             case 'U': Argument(to, 0); call(sigObject, &HookLockFree); break;
+            case 'S':
+                Argument(to, 0), Argument(to, 1);
+                AppendOp(to, CEE_CONV_I4);
+                Cancellation(to, 2);
+                call(sigSemaphore, &HookSemaphoreAsk);
+                break;
+            case 'M': Argument(to, 0), Argument(to, 1), AppendOp(to, CEE_LDNULL); call(sigSemaphore, &HookSemaphoreAsk); break;
+            case 'O': Argument(to, 0), Argument(to, 1); call(sigObjectTime, &HookSemaphoreMade); break;
+            case 'u': Argument(to, 0), Argument(to, 1); call(sigObjectTime, &HookSemaphoreFree); break;
+            case 'v': Argument(to, 0); call(sigObject, &HookMutexMade); break;
             case 'W': Argument(to, 0); call(sigObject, &HookLockWait); break;
             case 'w': Argument(to, 0); call(sigObject, &HookLockWaited); break;
             case '[': Argument(to, *++what - '0'); call(sigObject, &HookRun); break;

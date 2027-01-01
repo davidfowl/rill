@@ -5,7 +5,7 @@
 //
 // FUZZ_WITHOUT turns kinds of locking off, to see which one a difference comes from: any of
 // "forever" (TryEnter without a limit), "wait" (Monitor.Wait), "try", "modern" (Lock),
-// "collect", "throw", "interrupt" and "hash".
+// "semaphore" (both kinds), "mutex", "collect", "throw", "interrupt" and "hash".
 //
 // The last line says what the detector should have reported: "clean", "possible" or "stuck".
 // It comes from a record of what each thread did, by a search that is written to be obvious
@@ -22,7 +22,9 @@ _ = new byte[random.Next(5000)];
 var locks = new Gate[lockCount];
 for (int i = 0; i < lockCount; i++)
 {
-    locks[i] = new Gate(i, random.Next(3) == 0 && Gate.Has("modern"));
+    var kind = random.Next(8) switch { 0 or 1 => Kind.Modern, 2 => Kind.Slim, 3 => Kind.Semaphore, 4 => Kind.Mutex, _ => Kind.Monitor };
+    bool has = kind switch { Kind.Modern => Gate.Has("modern"), Kind.Slim or Kind.Semaphore => Gate.Has("semaphore"), _ => Gate.Has("mutex") };
+    locks[i] = new Gate(i, has ? kind : Kind.Monitor);
     if (random.Next(4) == 0 && Gate.Has("hash")) locks[i].GetHashCodes(); // stored where the lock's state would go
     if (random.Next(3) == 0) _ = new byte[random.Next(3000)]; // garbage between them, so that they move
 }
@@ -94,20 +96,39 @@ static class Oracle
     }
 }
 
-/// <summary>One lock, of either kind, and the many ways to take it.</summary>
-sealed class Gate(int id, bool modern)
+enum Kind { Monitor, Modern, Slim, Semaphore, Mutex }
+
+/// <summary>One lock, of any kind, and the many ways to take it.</summary>
+sealed class Gate(int id, Kind kind)
 {
     static readonly string without = Environment.GetEnvironmentVariable("FUZZ_WITHOUT") ?? "";
     public static bool Has(string what) => !without.Contains(what);
     readonly object monitor = new();
     readonly Lock modernLock = new();
+    readonly SemaphoreSlim slim = new(1);
+    readonly WaitHandle handle = kind == Kind.Mutex ? new Mutex() : new Semaphore(1, 1);
+    readonly bool modern = kind == Kind.Modern;
     public int Id => id;
-    public bool CanWait => !modern;
+    public bool CanWait => kind == Kind.Monitor;
+    public bool Again => kind is not (Kind.Slim or Kind.Semaphore); // a thread can take it twice
     public void GetHashCodes() => _ = monitor.GetHashCode() + modernLock.GetHashCode();
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public void Enter(int how)
     {
+        if (kind == Kind.Slim)
+        {
+            if (how % 3 == 0) slim.Wait();
+            else if (how % 3 == 1) slim.Wait(Timeout.Infinite);
+            else slim.Wait(Timeout.InfiniteTimeSpan, default);
+            return;
+        }
+        if (kind is Kind.Semaphore or Kind.Mutex)
+        {
+            if (how % 2 == 0) handle.WaitOne();
+            else handle.WaitOne(Timeout.InfiniteTimeSpan);
+            return;
+        }
         if (modern)
         {
             if (how % 2 == 0) modernLock.Enter();
@@ -127,6 +148,8 @@ sealed class Gate(int id, bool modern)
     [MethodImpl(MethodImplOptions.NoInlining)]
     public bool Try(int how)
     {
+        if (kind == Kind.Slim) return how % 2 == 0 ? slim.Wait(0) : slim.Wait(1);
+        if (kind is Kind.Semaphore or Kind.Mutex) return handle.WaitOne(how % 2);
         if (modern) return how % 3 == 0 ? modernLock.TryEnter(1) : how % 3 == 1 ? modernLock.TryEnter(TimeSpan.Zero) : modernLock.TryEnter();
         bool taken = false;
         switch (how % 4)
@@ -138,7 +161,17 @@ sealed class Gate(int id, bool modern)
         }
     }
 
-    public void Exit() { if (modern) modernLock.Exit(); else Monitor.Exit(monitor); }
+    public void Exit()
+    {
+        switch (kind)
+        {
+            case Kind.Monitor: Monitor.Exit(monitor); break;
+            case Kind.Modern: modernLock.Exit(); break;
+            case Kind.Slim: slim.Release(); break;
+            case Kind.Mutex: ((Mutex)handle).ReleaseMutex(); break;
+            default: ((Semaphore)handle).Release(); break;
+        }
+    }
     [MethodImpl(MethodImplOptions.NoInlining)] public void Wait() => Monitor.Wait(monitor, 1);
     public void Pulse() => Monitor.PulseAll(monitor);
 }
@@ -191,6 +224,7 @@ sealed class Actor(Gate[] gates, Random random, double mistakes, bool guarded, b
 
     void Take(int id)
     {
+        if (held.Contains(id) && !gates[id].Again) return;
         Asks(id);
         gates[id].Enter(random.Next(100));
         held.Add(id);
