@@ -37,6 +37,7 @@ struct LockStep
     // It can also hold up a task by running it, or a thread by being it, and
     // wait for one of those.
     enum Kind { Lock, Task, Thread } holdsKind, asksKind;
+    bool semaphore; // what it holds is one, which another thread could let go of
     bool indirect; // the task it runs isn't the one waited for, but that one needs it
 };
 
@@ -75,6 +76,11 @@ extern "C"
     void HookLockTaken(void* lock); // got it
     void HookLockTakenIf(int32_t taken, void* lock);
     void HookLockFree(void* lock);
+    // Semaphores that one thread at a time can have, and mutexes. Others are ignored.
+    void HookSemaphoreMade(void* semaphore, int32_t count);
+    void HookMutexMade(void* mutex);
+    void HookSemaphoreAsk(void* semaphore, int32_t milliseconds, void* cancellation);
+    void HookSemaphoreFree(void* semaphore, int32_t count);
     void HookLockWait(void* lock);  // Monitor.Wait lets go of it for a while
     void HookLockWaited(void* lock);
     void HookRun(void* task);       // this thread runs a task, or is a thread

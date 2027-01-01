@@ -8,7 +8,7 @@ namespace RaceDetector;
 record Race(string Address, int Pid, Access Current, Access Previous);
 record LockCycle(bool Stuck, int Pid, LockStep[] Steps);
 record LockStep(int Thread, string ThreadName, Frame[] Holds, Frame[] Asks, bool Back, string Type, LockName? HoldsLock, LockName? AsksLock,
-    string Runs = "", string Awaits = "", bool Indirect = false); // "task" or "thread" in place of a lock
+    string Runs = "", string Awaits = "", bool Indirect = false, bool Semaphore = false); // "task" or "thread" in place of a lock
 record LockName(string Kind, string Name, bool Element, string Module, int Method, int Offset, int Local);
 record Limit(string Missed);
 record Access(bool Write, int Thread, string ThreadName, string Member, Frame[] Frames, bool Atomic = false);
@@ -142,6 +142,8 @@ sealed partial class Reports
             places.Add(holds + " " + Append(text, step.Asks));
             if (i + 1 < cycle.Steps.Length) text.Append('\n');
         }
+        if (cycle.Steps.Any(s => s.Semaphore))
+            text.Append("\nThis is right if only the thread that takes the semaphore releases it. No other has so far.\n");
         text.Append("==================\n");
         string key = string.Join(", ", places.Order());
         // The order of the locks is usually reported just before the threads get stuck.

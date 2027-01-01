@@ -449,7 +449,8 @@ private:
                     if (!Resolve(stack.frames[f], frame)) continue;
                     // The methods of the lock itself say nothing.
                     if (frames.empty() && (frame.name.rfind("System.Threading.Monitor.", 0) == 0 || frame.name.rfind("System.Threading.Lock", 0) == 0 ||
-                                           frame.name.rfind("System.Threading.ReaderWriterLockSlim.", 0) == 0)) continue;
+                                           frame.name.rfind("System.Threading.ReaderWriterLockSlim.", 0) == 0 || frame.name.rfind("System.Threading.Semaphore", 0) == 0 ||
+                                           frame.name.rfind("System.Threading.WaitHandle.", 0) == 0)) continue;
                     if (frames.empty() && !holds && step.asksKind != LockStep::Lock &&
                         (frame.name.rfind("System.Threading.Tasks.Task", 0) == 0 || frame.name.rfind("System.Threading.Thread.", 0) == 0 ||
                          frame.name.rfind("System.Runtime.CompilerServices.", 0) == 0)) continue;
@@ -460,7 +461,7 @@ private:
             }
             line += std::string(",\"back\":") + (step.back ? "true" : "false") + ",\"type\":" + Quote(TypeOf(step.type)) +
                     ",\"runs\":" + KindOf(step.holdsKind) + ",\"awaits\":" + KindOf(step.asksKind) + ",\"indirect\":" + (step.indirect ? "true" : "false") +
-                    ",\"holdsLock\":" + Describe(step.holdsSite) + ",\"asksLock\":" + Describe(step.asksSite) + "}";
+                    ",\"semaphore\":" + (step.semaphore ? "true" : "false") + ",\"holdsLock\":" + Describe(step.holdsSite) + ",\"asksLock\":" + Describe(step.asksSite) + "}";
         }
         line += "]}\n";
         if (!users && !internal) hidden++;

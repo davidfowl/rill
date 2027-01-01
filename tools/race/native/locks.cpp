@@ -19,6 +19,7 @@ constexpr int kMaxRuns = 64;   // tasks that run inside each other on one thread
 constexpr int kMaxWaits = 64;  // tasks that one thread waits for at once
 constexpr uintptr_t kNoLock = 1; // pending, when it's for a task or thread
 constexpr uintptr_t kThisThread = 1;
+constexpr uintptr_t kHookFrame = 512; // at most, in bytes
 
 void (*report)(LockCycle&&);
 
@@ -45,6 +46,7 @@ struct LockThread
     uint32_t pendingStack;
     const LockSite *nextSite, *pendingSite;
     bool ignoring;
+    bool again; // pending is a semaphore that it took before, so someone else has to release it first
 
     std::atomic<uintptr_t> waiting; // for this lock, while it holds up others
     std::atomic<int> runCount;      // the tasks it runs and the thread it is
@@ -55,6 +57,15 @@ struct LockThread
     uintptr_t gathering;            // what waits for tasks: a task, or kThisThread
     std::atomic<uint64_t> turn;     // changes whenever waiting does
     uint64_t known[256];            // hashes of orders that are in the graph
+};
+
+// A semaphore doesn't know who has it, and any thread may release it. It works
+// as a lock only if one thread can have it, and that one is who releases it.
+struct Semaphore
+{
+    bool mutex;
+    bool returned; // the thread that took it has released it
+    bool shared;   // another one has, or for more than one: not a lock
 };
 
 struct Node;
@@ -78,6 +89,7 @@ struct Node
 std::mutex lockGraph;
 std::vector<LockThread*> threads, unused;
 std::unordered_map<uintptr_t, Node*> nodes;
+std::unordered_map<uintptr_t, Semaphore> semaphores;
 std::unordered_set<uint64_t> reported;
 std::vector<std::pair<LockThread*, uint64_t>> suspects;
 size_t edges;
@@ -199,11 +211,54 @@ bool Close(std::vector<const Edge*>& path, const Node* first)
     return false;
 }
 
+const Semaphore* FindSemaphore(uintptr_t lock)
+{
+    auto s = semaphores.find(lock);
+    return s == semaphores.end() ? nullptr : &s->second;
+}
+
+bool CountsOnly(uintptr_t lock)
+{
+    const Semaphore* s = FindSemaphore(lock);
+    return s && !s->mutex;
+}
+
+// For an order of locks that only could go wrong, the semaphores in it have to
+// be known to work as locks.
+bool AllLocks(const std::vector<const Edge*>& path)
+{
+    for (const Edge* e : path)
+    {
+        const Semaphore* s = FindSemaphore(e->to->lock);
+        if (s && !s->mutex && (s->shared || !s->returned)) return false;
+    }
+    return true;
+}
+
 bool IsAway(const LockThread* t, uintptr_t lock)
 {
     for (int i = 0; i < t->count; i++)
         if (t->held[i].lock == lock && t->held[i].away) return true;
     return false;
+}
+
+void ReportCircle(const Node* from, const Edge& edge)
+{
+    std::vector<const Edge*> path{&edge};
+    if (!Close(path, from) || !AllLocks(path)) return;
+    uint64_t key = 0;
+    for (const Edge* e : path) key += Mix(Mix(1, e->holds), e->asks);
+    if (!reported.insert(key).second) return;
+    LockCycle cycle{false, {}};
+    for (size_t s = 0; s < path.size(); s++)
+    {
+        const Edge* e = path[s];
+        const Node* holding = path[(s + path.size() - 1) % path.size()]->to;
+        LockStep step = Describe(e->thread, e->holds, e->asks, e->back, e->holdsSite, e->asksSite, holding->type);
+        step.semaphore = CountsOnly(holding->lock);
+        cycle.steps.push_back(step);
+    }
+    report(std::move(cycle));
 }
 
 void Remember(LockThread* t, uintptr_t lock, uint32_t stack)
@@ -220,6 +275,7 @@ void Remember(LockThread* t, uintptr_t lock, uint32_t stack)
     {
         if (t->held[i].away) continue;
         Node* from = held[at++];
+        if (from == to) continue; // a semaphore that this thread already has
         uint32_t holds = t->held[i].stack;
         const LockSite* site = t->held[i].site;
         bool have = false;
@@ -227,20 +283,7 @@ void Remember(LockThread* t, uintptr_t lock, uint32_t stack)
         if (have) continue;
         from->out.push_back({to, t->serial, t->id, holds, stack, site, t->pendingSite, IsAway(t, lock), held});
         edges++;
-        Edge added = from->out.back(); // the vector may not grow below, but be safe
-        std::vector<const Edge*> path{&added};
-        if (!Close(path, from)) continue;
-        uint64_t key = 0;
-        for (const Edge* e : path) key += Mix(Mix(1, e->holds), e->asks);
-        if (!reported.insert(key).second) continue;
-        LockCycle cycle{false, {}};
-        for (size_t s = 0; s < path.size(); s++)
-        {
-            const Edge* e = path[s];
-            const Node* holding = path[(s + path.size() - 1) % path.size()]->to;
-            cycle.steps.push_back(Describe(e->thread, e->holds, e->asks, e->back, e->holdsSite, e->asksSite, holding->type));
-        }
-        report(std::move(cycle));
+        ReportCircle(from, from->out.back());
     }
 }
 
@@ -258,6 +301,7 @@ bool Begin(LockThread* t, void* lock, void* frame)
     t->nextSite = nullptr;
     if (!report || !lock || t->ignoring || Nested(t, frame)) return false;
     t->pendingSite = site;
+    t->again = false;
     t->pending = reinterpret_cast<uintptr_t>(lock);
     t->pendingFrame = reinterpret_cast<uintptr_t>(frame);
     t->pendingStack = SaveStack(frame);
@@ -289,13 +333,18 @@ void WaitHolding(LockThread* t)
     t->waiting.store(t->pending);
 }
 
+bool Has(const LockThread* t, uintptr_t lock)
+{
+    int count = t->count.load(std::memory_order_relaxed);
+    for (int i = 0; i < count; i++)
+        if (t->held[i].lock.load(std::memory_order_relaxed) == lock) return true;
+    return false;
+}
+
 void AskFor(LockThread* t, void* lock, void* frame)
 {
     if (!Begin(t, lock, frame)) return;
-    int count = t->count.load(std::memory_order_relaxed);
-    for (int i = 0; i < count; i++)
-        if (t->held[i].lock.load(std::memory_order_relaxed) == t->pending) return; // it has it already
-    WaitHolding(t);
+    if (!Has(t, t->pending)) WaitHolding(t);
 }
 
 void StopWaiting(LockThread* t)
@@ -360,9 +409,14 @@ std::vector<Blocker> FindBlockers(const LockThread* t)
 {
     std::vector<Blocker> found;
     if (uintptr_t lock = t->waiting)
-        for (LockThread* u : threads)
-            for (int i = 0; u != t && i < u->count; i++)
-                if (u->held[i].lock == lock && !u->held[i].away) return {{u, LockStep::Lock, lock, false}};
+    {
+        const Semaphore* s = FindSemaphore(lock);
+        bool counts = CountsOnly(lock); // so that its own thread waits for it as well
+        if (!s || !s->shared)
+            for (LockThread* u : threads)
+                for (int i = 0; (u != t || counts) && i < u->count; i++)
+                    if (u->held[i].lock == lock && !u->held[i].away) return {{u, LockStep::Lock, lock, false}};
+    }
     std::unordered_set<uintptr_t> seen;
     for (int i = 0; i < t->waitCount; i++) FindRunners(t->waits[i], t->joining ? LockStep::Thread : LockStep::Task, false, seen, found);
     return found;
@@ -419,6 +473,7 @@ struct Search
             step.holdsKind = c.kind;
             step.asksKind = circle[(i + 1) % circle.size()].kind;
             step.indirect = c.indirect;
+            step.semaphore = CountsOnly(c.lock);
             cycle.steps.push_back(step);
         }
         report(std::move(cycle));
@@ -450,6 +505,7 @@ std::vector<uintptr_t> LockAddresses()
     std::lock_guard<std::mutex> hold(lockGraph);
     std::unordered_set<uintptr_t> all;
     for (auto& [lock, node] : nodes) all.insert(lock);
+    for (auto& [lock, semaphore] : semaphores) all.insert(lock);
     for (LockThread* t : threads)
     {
         for (int i = 0; i < t->count; i++) all.insert(t->held[i].lock);
@@ -506,6 +562,11 @@ void MoveLocks(const std::vector<uintptr_t>& from, const std::vector<uintptr_t>&
         }
     for (auto& p : pairs) Need(p.first, p.second);
 
+    std::unordered_map<uintptr_t, Semaphore> alive;
+    for (auto& [lock, semaphore] : semaphores)
+        if (uintptr_t to = now(lock)) alive[to] = semaphore;
+    semaphores.swap(alive);
+
     std::unordered_map<uintptr_t, Node*> kept;
     std::unordered_set<Node*> dead;
     for (auto& [lock, node] : nodes)
@@ -555,6 +616,7 @@ void HookLockTaken(void* lock)
     if (!key || t->pending != key) return;
     t->pending = 0;
     StopWaiting(t);
+    if (t->again) HookLockFree(lock);
     int count = t->count.load(std::memory_order_relaxed);
     if (count == kMaxHeld) return Hit(kLocksHeld);
     t->held[count].lock.store(key, std::memory_order_relaxed);
@@ -589,6 +651,71 @@ void HookLockFree(void* lock)
         t->held[at].type.store(t->held[at + 1].type.load(std::memory_order_relaxed), std::memory_order_relaxed);
     }
     t->count.store(count - 1, std::memory_order_release);
+}
+
+void HookSemaphoreMade(void* semaphore, int32_t count)
+{
+    if (!report || count != 1) return;
+    std::lock_guard<std::mutex> hold(lockGraph);
+    semaphores[reinterpret_cast<uintptr_t>(semaphore)] = {};
+}
+
+void HookMutexMade(void* mutex)
+{
+    if (!report) return;
+    std::lock_guard<std::mutex> hold(lockGraph);
+    semaphores[reinterpret_cast<uintptr_t>(mutex)] = {true};
+}
+
+WALKED void HookSemaphoreAsk(void* semaphore, int32_t milliseconds, void* cancellation)
+{
+    LockThread* t = Self();
+    uintptr_t key = reinterpret_cast<uintptr_t>(semaphore);
+    Semaphore s;
+    {
+        std::lock_guard<std::mutex> hold(lockGraph);
+        const Semaphore* found = FindSemaphore(key);
+        s = found ? *found : Semaphore{false, false, true};
+    }
+    bool had = Has(t, key), forever = milliseconds == -1 && !cancellation;
+    if (s.shared)
+    {
+        t->nextSite = nullptr;
+        if (had) HookLockFree(semaphore); // someone else released it
+    }
+    else if (Begin(t, semaphore, FRAME))
+    {
+        // Before .NET 10, the locks inside Wait are followed from Wait itself, whose
+        // place on the stack is the same. They are nested all the same. On Arm64 the
+        // place also depends on the size of the hook's own frame.
+        t->pendingFrame += kHookFrame;
+        t->again = had && !s.mutex;
+        // Having one already is no proof that it waits for itself, unless
+        // it's known that nobody else releases it.
+        if (forever && (!had || (!s.mutex && s.returned))) WaitHolding(t);
+    }
+}
+
+void HookSemaphoreFree(void* semaphore, int32_t count)
+{
+    LockThread* t = Self();
+    uintptr_t key = reinterpret_cast<uintptr_t>(semaphore);
+    bool had = Has(t, key);
+    {
+        std::lock_guard<std::mutex> hold(lockGraph);
+        auto s = semaphores.find(key);
+        if (s == semaphores.end()) return;
+        if (!had || count != 1) s->second.shared = true;
+        else if (!s->second.returned)
+        {
+            // Now it is known to work as a lock, which earlier orders waited for.
+            s->second.returned = true;
+            auto node = nodes.find(key);
+            if (node != nodes.end())
+                for (const Edge& e : node->second->out) ReportCircle(node->second, e);
+        }
+    }
+    HookLockFree(semaphore);
 }
 
 WALKED void HookLockWait(void* lock)

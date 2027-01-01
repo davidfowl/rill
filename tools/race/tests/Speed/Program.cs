@@ -13,6 +13,7 @@ var large = new long[1 << 20];
 var dictionary = new Dictionary<int, int>();
 var gate = new object();
 var semaphore = new SemaphoreSlim(1);
+var own = Enumerable.Range(0, 4).Select(_ => new SemaphoreSlim(1)).ToArray();
 int shared = 0;
 
 Measure("Add to a field", 1_000_000, () => { for (int i = 0; i < 1_000_000; i++) node.Count++; });
@@ -23,6 +24,8 @@ Measure("Make objects", 1_000_000, () => { for (int i = 0; i < 1_000_000; i++) n
 Measure("Call a method that adds to a field", 300_000, () => { for (int i = 0; i < 30_000; i++) Deep(node, 10); });
 Measure("Take a lock", 200_000, () => { for (int i = 0; i < 200_000; i++) lock (gate) shared++; });
 Measure("Take a lock that four threads want", 400_000, () => Parallel.For(0, 4, _ => { for (int i = 0; i < 100_000; i++) lock (gate) shared++; }));
+Measure("Take a semaphore", 100_000, () => { for (int i = 0; i < 100_000; i++) { own[0].Wait(); shared++; own[0].Release(); } });
+Measure("Take four semaphores on four threads", 400_000, () => Parallel.For(0, 4, n => { for (int i = 0; i < 100_000; i++) { own[n].Wait(); own[n].Release(); } }));
 Measure("Interlocked.Increment", 500_000, () => { for (int i = 0; i < 500_000; i++) Interlocked.Increment(ref node.Atomic); });
 Measure("Await a free semaphore", 50_000, () => Semaphore().Wait());
 Measure("Await Task.Run", 20_000, () => Tasks().Wait());
