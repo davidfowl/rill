@@ -81,6 +81,7 @@ struct Semaphore
     bool unknown;       // we can't tell
     LockThread* claim;  // a method that this thread runs, and that hasn't suspended
     uintptr_t holder;   // the task of an async method
+    uintptr_t picked;   // the waiter that the last Release gave it to
     bool ended;         // which is over, so whoever reads its result has it
     uint32_t stack;     // where
     const LockSite* site;
@@ -757,6 +758,7 @@ void MoveLocks(const std::vector<uintptr_t>& from, const std::vector<uintptr_t>&
         if (uintptr_t to = now(lock))
         {
             alive[to] = semaphore;
+            alive[to].picked = now(semaphore.picked);
             // A method that is gone, and never released it, doesn't have it.
             if (semaphore.holder && !(alive[to].holder = now(semaphore.holder))) alive[to].unknown = true, alive[to].ended = false;
         }
@@ -936,6 +938,7 @@ void HookSemaphoreFree(void* semaphore, int32_t count)
         }
         if (s->second.claim || s->second.holder) Give(key, nullptr, 0, 0);
         s->second.unknown = false;
+        s->second.picked = 0;
     }
     t->releasing = key;
     HookLockFree(semaphore);
@@ -994,9 +997,11 @@ void HookSemaphoreResult(void* task)
         w->second.task = key;
         return;
     }
-    // It has got the semaphore in the meantime.
-    auto h = holders.find(t->queued);
-    if (h != holders.end()) GiveToReader(h->second, key);
+    // It has got the semaphore in the meantime. The task around it may even be
+    // over, and what ran on the way isn't all known. But nobody else can have it,
+    // since the caller doesn't have the task yet.
+    for (auto& s : semaphores)
+        if (s.second.picked == t->queued) return GiveToReader(s.first, key);
 }
 
 // It was its turn, or it gave up.
@@ -1011,6 +1016,7 @@ void HookSemaphoreUnqueued(void* semaphore, void* waiter)
     auto s = semaphores.find(key);
     if (t->releasing == key && s != semaphores.end())
     {
+        s->second.picked = w->first;
         s->second.stack = w->second.stack;
         s->second.site = w->second.site;
         if (w->second.task) Give(key, nullptr, 0, w->second.task);
