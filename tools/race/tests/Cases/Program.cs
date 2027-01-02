@@ -907,12 +907,13 @@ static class Racy
     public static void AfterUnlock()
     {
         // The other thread's write comes last on nearly every run, so a test
-        // would pass. There is still nothing that orders the two.
+        // would pass. There is still nothing that orders the two. If the first thread were
+        // later than that, the lock would, and there would be no race in that run.
         var box = new Box();
         object gate = new();
         Run.Together(
             () => { lock (gate) box.Value = 1; box.Value = 2; },
-            () => { Thread.Sleep(50); lock (gate) box.Value = 3; });
+            () => { Thread.Sleep(500); lock (gate) box.Value = 3; });
     }
 
     public static unsafe void Pointer()
