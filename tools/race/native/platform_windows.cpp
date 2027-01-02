@@ -80,7 +80,7 @@ void StackLimits(uintptr_t* low, uintptr_t* high)
     *high = end;
 }
 
-void NameOfThread(int id, char (&name)[16])
+void NameOfThread(int id, std::array<char, 16>& name)
 {
     // Not in every version that .NET supports, or in every import library.
     using Function = HRESULT(WINAPI*)(HANDLE, PWSTR*);
@@ -95,10 +95,10 @@ void NameOfThread(int id, char (&name)[16])
         std::string full = Utf8(text);
         if (!full.empty())
         {
-            size_t size = full.size() < sizeof(name) - 1 ? full.size() : sizeof(name) - 1;
+            size_t size = full.size() < name.size() - 1 ? full.size() : name.size() - 1;
             // Not in the middle of a character.
             while (size > 0 && size < full.size() && (full[size] & 0xC0) == 0x80) size--;
-            memcpy(name, full.data(), size);
+            memcpy(name.data(), full.data(), size);
             name[size] = 0;
         }
         LocalFree(text);

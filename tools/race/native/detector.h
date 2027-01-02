@@ -1,17 +1,20 @@
 // The part that knows about threads, clocks and memory, and nothing about .NET.
 #pragma once
-#include <cstdint>
+#include <array>
 #include <cstddef>
+#include <cstdint>
+#include <span>
 
 namespace race
 {
+struct ModuleInfo;
 constexpr int kMaxFrames = 12;
 
 // One place in a method's IL that reads or writes memory. Its address is
 // compiled into the instrumented method, so sites are never freed.
 struct Site
 {
-    uintptr_t module;     // ModuleID
+    const ModuleInfo* module;
     uint32_t method;      // methodDef token
     uint32_t offset;      // offset in the original IL
     uint32_t member;      // field or type token, or 0
@@ -24,11 +27,9 @@ struct Site
 // One side of a race, as handed to the reporter.
 struct Access
 {
-    const Site* site;
-    uintptr_t frames[kMaxFrames]; // return addresses, innermost first
-    int frameCount;
-    int thread; // OS thread id
-    char threadName[16];
+    uint32_t stack; // which has the site too
+    int thread;     // OS thread id
+    std::array<char, 16> threadName;
     bool write;
 };
 
@@ -57,15 +58,19 @@ struct Counters
 Counters GetCounters();
 
 // Room that ran out, after which something may be missed. Each is a bit.
-enum Limit : uint32_t { kStacksFull = 1, kLocksHeld = 2, kLockOrders = 4, kReportsWaiting = 8 };
+enum Limit : uint32_t { kStacksFull = 1, kLocksHeld = 2, kLockOrders = 4, kReportsWaiting = 8, kLockCycles = 16, kThreads = 32 };
 void Hit(Limit limit);
 uint32_t LimitsHit();
 
-// For locks.cpp. A hook's own frame, and what comes back is 0 if there is no
-// room. The frames are return addresses, innermost first.
+// Gives this thread's stack a number, from a hook's own frame, or 0 if there is
+// no room. A number stays good, and 0 has no frames.
 uint32_t SaveStack(void* frame);
-int StackFrames(uint32_t stack, uintptr_t* frames);
+std::span<const uintptr_t> StackFrames(uint32_t stack); // return addresses, innermost first
+const Site* StackSite(uint32_t stack);                  // of the access, if it was saved for one
 int ThreadId();
+uint64_t GarbageCollections();
+// No thread may think that its last stack was this one.
+void ForgetStack(uint64_t hash);
 
 // The functions that instrumented code calls. A GC can't start during a call:
 // they're called like a managed method, without leaving cooperative mode.

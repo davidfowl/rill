@@ -345,7 +345,7 @@ class Rewriter
 {
 public:
     Rewriter(ICorProfilerInfo10* profiler, ModuleInfo& module, const Settings& settings, Totals& totals)
-        : profiler(profiler), module(module), import(module.import), emit(module.emit), settings(settings), totals(totals)
+        : profiler(profiler), module(module), import(module.import.Get()), emit(module.emit.Get()), settings(settings), totals(totals)
     {
     }
 
@@ -701,7 +701,7 @@ private:
     void Access(Bytes& to, size_t i, const Sig& type, mdToken typeToken, mdToken member, bool write)
     {
         int size = SizeOf(type);
-        Site* site = new Site{module.id, method, body.code[i].offset, member, static_cast<uint16_t>(size), write, false, IsReference(type)};
+        Site* site = &module.sites.emplace_back(Site{&module, method, body.code[i].offset, member, static_cast<uint16_t>(size), write, false, IsReference(type)});
         totals.sites++;
         Constant(to, site);
         if (size)
@@ -1039,7 +1039,7 @@ private:
     // meet.
     struct Origin
     {
-        LockSite::Kind kind = LockSite::Unknown;
+        LockSite::Kind kind = LockSite::Kind::Unknown;
         uint32_t token = 0;
         bool element = false;
     };
@@ -1069,15 +1069,15 @@ private:
         uint32_t token = static_cast<uint32_t>(code.operand);
         Origin top = origins.empty() ? Origin() : origins.back();
         auto below = [&](size_t n) { return origins.size() > n ? origins[origins.size() - 1 - n] : Origin(); };
-        auto argument = [&](uint32_t n) { return n == 0 && hasThis ? Origin{LockSite::This} : Origin{LockSite::Parameter, n + !hasThis}; };
+        auto argument = [&](uint32_t n) { return n == 0 && hasThis ? Origin{LockSite::Kind::This} : Origin{LockSite::Kind::Parameter, n + !hasThis}; };
         auto local = [&](uint32_t n)
         {
-            return n < localOrigins.size() && localOrigins[n].kind != LockSite::Unknown ? localOrigins[n] : Origin{LockSite::Local, n};
+            return n < localOrigins.size() && localOrigins[n].kind != LockSite::Kind::Unknown ? localOrigins[n] : Origin{LockSite::Kind::Local, n};
         };
         auto element = [](Origin o)
         {
             if (o.element) return Origin();
-            o.element = o.kind != LockSite::Unknown;
+            o.element = o.kind != LockSite::Kind::Unknown;
             return o;
         };
         switch (code.op)
@@ -1086,8 +1086,8 @@ private:
         case CEE_LDARG_S: case CEE_LDARG: return argument(token);
         case CEE_LDLOC_0: case CEE_LDLOC_1: case CEE_LDLOC_2: case CEE_LDLOC_3: return local(code.op - CEE_LDLOC_0);
         case CEE_LDLOC_S: case CEE_LDLOC: return local(token);
-        case CEE_LDFLD: case CEE_LDSFLD: return {LockSite::Field, token};
-        case CEE_LDTOKEN: return TypeFromToken(token) == mdtTypeDef || TypeFromToken(token) == mdtTypeRef ? Origin{LockSite::Type, token} : Origin();
+        case CEE_LDFLD: case CEE_LDSFLD: return {LockSite::Kind::Field, token};
+        case CEE_LDTOKEN: return TypeFromToken(token) == mdtTypeDef || TypeFromToken(token) == mdtTypeRef ? Origin{LockSite::Kind::Type, token} : Origin();
         case CEE_LDELEM_REF: case CEE_LDELEM: return element(below(1));
         case CEE_DUP: case CEE_CASTCLASS: return top;
         case CEE_CALL: case CEE_CALLVIRT:
@@ -1095,7 +1095,7 @@ private:
             const Callee& c = GetCallee(token);
             if (c.typeObject) return top;
             if (!c.known || c.sig.parameters.size() > 0 || TypeFromToken(token) == mdtMethodSpec) return {};
-            return {LockSite::Result, token};
+            return {LockSite::Kind::Result, token};
         }
         }
         return {};
@@ -1291,7 +1291,7 @@ private:
                 if (copy) Local(to, CEE_LDLOC, second);
                 Local(to, CEE_LDLOC, size);
                 AppendOp(to, CEE_CONV_U);
-                Constant(to, new Site{module.id, method, code.offset, 0, 0, true});
+                Constant(to, &module.sites.emplace_back(Site{&module, method, code.offset, 0, 0, true}));
                 Call(to, copy ? sigCopy : sigFill, copy ? reinterpret_cast<void*>(&HookCopy) : reinterpret_cast<void*>(&HookFill));
                 Local(to, CEE_LDLOC, second);
                 Local(to, CEE_LDLOC, size);
@@ -1563,7 +1563,7 @@ private:
         if (c.atomic == Atomic::Exchange && memory && c.known && IsNumber(c.sig.parameters[0]))
         {
             AppendOp(to, CEE_DUP);
-            Site* site = new Site{module.id, method, body.code[i].offset, 0, static_cast<uint16_t>(SizeOf(c.sig.parameters[0].substr(1))), false, true};
+            Site* site = &module.sites.emplace_back(Site{&module, method, body.code[i].offset, 0, static_cast<uint16_t>(SizeOf(c.sig.parameters[0].substr(1))), false, true});
             totals.sites++;
             Constant(to, site);
             Call(to, sigAddressSite, reinterpret_cast<void*>(&HookRead));
@@ -1604,13 +1604,10 @@ private:
     // then, and not the order with a lock on typeof.
     void Synchronized(mdTypeDef type, const MethodSig& sig, bool isStatic)
     {
-        static std::map<std::pair<ModuleID, mdTypeDef>, char*> keys;
         auto code = [&](Bytes& to, bool enter)
         {
             if (!isStatic) return EdgeCode(to, enter ? "La0K" : "Ur0", sig);
-            char*& key = keys[{module.id, type}];
-            if (!key) key = new char;
-            Constant(to, key);
+            Constant(to, &module.typeLocks[type]);
             Call(to, sigAddress, enter ? reinterpret_cast<void*>(&HookAcquire) : reinterpret_cast<void*>(&HookRelease));
         };
         int end = static_cast<int>(body.code.size()) - 1;
@@ -1650,7 +1647,7 @@ private:
         size_t depth = c.sig.parameters.size() - !c.sig.HasThis(); // of the lock on the stack
         if (!c.known || depth >= origins.size()) return;
         const Origin& from = origins[origins.size() - 1 - depth];
-        const LockSite* site = new LockSite{module.id, method, body.code[i].offset, from.kind, from.token, from.element};
+        const LockSite* site = &module.lockSites.emplace_back(LockSite{&module, method, body.code[i].offset, from.kind, from.token, from.element});
         Bytes& to = Start(i).before;
         Constant(to, site);
         Call(to, sigSite, reinterpret_cast<void*>(&HookLockSite));
@@ -1790,7 +1787,7 @@ private:
             case 'c':
                 Argument(to, 0), Argument(to, 1), Argument(to, 2);
                 AppendOp(to, CEE_CONV_U);
-                Constant(to, new Site{module.id, method, 0, 0, 0, true});
+                Constant(to, &module.sites.emplace_back(Site{&module, method, 0, 0, 0, true}));
                 call(sigCopy, &HookCopy);
                 break;
             case 'z': case 'Z': case 'F': case 'B':
@@ -1802,7 +1799,7 @@ private:
                     WithToken(to, CEE_SIZEOF, TokenOf(Sig{ELEMENT_TYPE_MVAR, 0}));
                     AppendOp(to, CEE_CONV_U), AppendOp(to, CEE_MUL);
                 }
-                Constant(to, new Site{module.id, method, 0, 0, 0, true});
+                Constant(to, &module.sites.emplace_back(Site{&module, method, 0, 0, 0, true}));
                 call(sigFill, &HookFill);
                 break;
             }
@@ -1817,7 +1814,7 @@ bool Matches(const std::vector<std::string>& patterns, const std::string& name)
 }
 }
 
-ModuleInfo* InstrumentModule(ICorProfilerInfo10* profiler, ModuleID id, const Settings& settings, Totals& totals)
+std::unique_ptr<ModuleInfo> InstrumentModule(ICorProfilerInfo10* profiler, ModuleID id, const Settings& settings, Totals& totals)
 {
     static std::string frameworkDirectory;
     WCHAR wide[4096];
@@ -1828,13 +1825,14 @@ ModuleInfo* InstrumentModule(ICorProfilerInfo10* profiler, ModuleID id, const Se
     if (FAILED(profiler->GetModuleInfo2(id, nullptr, 4096, &length, wide, &assembly, &flags))) return nullptr;
     if (flags & (COR_PRF_MODULE_DYNAMIC | COR_PRF_MODULE_RESOURCE)) return nullptr;
 
-    ModuleInfo* module = new ModuleInfo{id};
+    auto module = std::make_unique<ModuleInfo>();
+    module->id = id;
     module->path = Narrow(wide);
     WCHAR name[1024];
     name[0] = 0;
     if (SUCCEEDED(profiler->GetAssemblyInfo(assembly, 1024, &length, name, nullptr, nullptr))) module->name = Narrow(name);
-    if (FAILED(profiler->GetModuleMetaData(id, ofRead | ofWrite, IID_IMetaDataImport2, reinterpret_cast<IUnknown**>(&module->import))) ||
-        FAILED(module->import->QueryInterface(IID_IMetaDataEmit, reinterpret_cast<void**>(&module->emit))))
+    if (FAILED(profiler->GetModuleMetaData(id, ofRead | ofWrite, IID_IMetaDataImport2, module->import.Receive<IUnknown>())) ||
+        FAILED(module->emit.QueryFrom(module->import.Get(), IID_IMetaDataEmit)))
     {
         totals.failed++;
         return nullptr;

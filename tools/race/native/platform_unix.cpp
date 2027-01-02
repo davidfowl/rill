@@ -1,8 +1,8 @@
 #ifndef _WIN32
 #include "platform.h"
 
+#include <algorithm>
 #include <cstdlib>
-#include <cstring>
 
 #include <pthread.h>
 #include <sched.h>
@@ -61,13 +61,13 @@ void StackLimits(uintptr_t* low, uintptr_t* high)
     *high = *low + size;
 }
 
-void NameOfThread(int id, char (&name)[16])
+void NameOfThread(int id, std::array<char, 16>& name)
 {
     char path[64];
     snprintf(path, sizeof(path), "/proc/self/task/%d/comm", id);
     if (FILE* f = fopen(path, "r"))
     {
-        if (fgets(name, sizeof(name), f)) name[strcspn(name, "\n")] = 0;
+        if (fgets(name.data(), name.size(), f)) std::replace(name.begin(), name.end(), '\n', '\0');
         fclose(f);
     }
 }
@@ -85,7 +85,7 @@ void StackLimits(uintptr_t* low, uintptr_t* high)
     *low = *high - pthread_get_stacksize_np(pthread_self());
 }
 
-void NameOfThread(int, char (&)[16]) {}
+void NameOfThread(int, std::array<char, 16>&) {}
 #endif
 }
 #endif

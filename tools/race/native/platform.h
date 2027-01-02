@@ -1,15 +1,17 @@
 // What differs between operating systems.
 #pragma once
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <span>
 #include <string>
 #ifdef _WIN32
 #include <intrin.h>
 #endif
 
 #if defined(_WIN32) && defined(__x86_64__)
-#define RACE_UNWIND 1 // see Unwind in detector.cpp
+#define RACE_UNWIND 1 // see StackWalker
 #endif
 
 #define LIKELY(x) __builtin_expect(!!(x), 1)
@@ -27,10 +29,24 @@
 #endif
 #define WALKED __attribute__((disable_tail_calls))
 
+// The place of the method that called the hook, which is the same for every
+// call from there.
+#if defined(__aarch64__) || defined(_M_ARM64)
+#define CALLER reinterpret_cast<uintptr_t>(*reinterpret_cast<void**>(FRAME))
+#else
+#define CALLER reinterpret_cast<uintptr_t>(FRAME)
+#endif
+
 namespace race
 {
 // Zeroed memory that costs nothing until it's touched, and is never freed.
 void* Reserve(size_t bytes);
+
+// The same for a table. All zeroes has to be a good value of T.
+template <class T> std::span<T> ReserveArray(size_t count) { return {static_cast<T*>(Reserve(count * sizeof(T))), count}; }
+
+// What is in memory that isn't the detector's: the program's stack and objects.
+inline uintptr_t LoadWord(uintptr_t address) { return *reinterpret_cast<const uintptr_t*>(address); }
 
 void YieldThread();
 void SleepFor(uint32_t nanoseconds);
@@ -39,7 +55,7 @@ int CurrentProcessId();
 void StackLimits(uintptr_t* low, uintptr_t* high);
 
 // Left as it is if the thread has no name, or has ended.
-void NameOfThread(int id, char (&name)[16]);
+void NameOfThread(int id, std::array<char, 16>& name);
 
 // The path is UTF-8. Another process can read the file while it's open.
 FILE* CreateLog(const std::string& path);

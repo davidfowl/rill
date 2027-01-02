@@ -80,11 +80,21 @@ expect stuck-join 'to end:'
 expect deadlock-limit-held 'may be missed: a thread held more than 32 locks'
 expect deadlock-limit-orders 'may be missed: there were more than 262,144 orders'
 expect racy-limit-stacks 'may be missed: there were too many different stacks'
-[ "$(cat "$out"/*.1 | grep -c 'may be missed')" = 3 ] || { echo "FAILED: a limit that wasn't hit"; grep 'may be missed' "$out"/*.1; exit 1; }
+expect clean-many-threads 'may be missed: more than 2,048 threads ran at once'
+[ "$(cat "$out"/*.1 | grep -c 'may be missed')" = 4 ] || { echo "FAILED: a limit that wasn't hit"; grep 'may be missed' "$out"/*.1; exit 1; }
 
 # Every lock that the framework took was seen to be let go of. One that wasn't hides deadlocks and makes them up.
 for name in clean-tasks clean-concurrent deadlock-after-waits; do
     $race --verbose $cases/Cases.dll $name 2>&1 | grep 'still held' && { echo "FAILED: $name leaves locks behind"; exit 1; }
+done
+
+# What was unloaded before the report still has its names.
+expect racy-unloaded 'Box.Value by thread'
+expect racy-unloaded 'Extremes.RaceInCopy'
+expect deadlock-unloaded 'Extremes.OrderInCopy'
+# Settings that make no sense are as if they weren't there.
+for value in -1 0 x 99999999999999999999; do
+    RACE_SHADOW_MB=$value RACE_DELAY=$value limit $race $cases/Cases.dll clean-lock >/dev/null 2>&1 || { echo "FAILED: RACE_SHADOW_MB=$value"; exit 1; }
 done
 
 # Hiding a race that is known, and a program that fails by itself.

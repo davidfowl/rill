@@ -2,6 +2,7 @@
 // threads that are waiting for each other right now.
 #pragma once
 #include "detector.h"
+
 #include <vector>
 
 namespace race
@@ -10,8 +11,8 @@ namespace race
 // is compiled into the method, like that of a Site.
 struct LockSite
 {
-    enum Kind { Unknown, This, Parameter, Local, Field, Type, Result };
-    uintptr_t module; // ModuleID
+    enum class Kind { Unknown, This, Parameter, Local, Field, Type, Result };
+    const ModuleInfo* module;
     uint32_t method;  // methodDef token
     uint32_t offset;  // in the original IL
     Kind kind;
@@ -19,33 +20,29 @@ struct LockSite
     bool element;     // the lock is in an array or list that came from there
 };
 
-struct LockStack
-{
-    uintptr_t frames[kMaxFrames];
-    int count;
-};
-
 // One thread of a cycle: it holds one lock and asks for the next one's.
 struct LockStep
 {
-    int thread; // 0 for an async method that no thread runs right now
-    char threadName[16];
-    LockStack holds, asks;
-    LockStack wanted;            // where the task that it waits for asks for the next lock
-    const LockSite* wantedSite;  // the same
-    const LockSite *holdsSite, *asksSite; // null if it's not the program that took it
-    uintptr_t type;                       // ClassID of the lock it holds, or 0
-    bool back; // it let go of that one in Monitor.Wait, and needs it again
     // It can also hold up a task by running it, or a thread by being it, and
     // wait for one of those.
-    enum Kind { Lock, Task, Thread } holdsKind, asksKind;
-    bool semaphore; // what it holds is one, which another thread could let go of
-    bool indirect; // the task it runs isn't the one waited for, but that one needs it
+    enum class Kind { Lock, Task, Thread };
+
+    int thread = 0; // for an async method that no thread runs right now
+    std::array<char, 16> threadName{};
+    // Stacks, or 0. The last is where the task that it waits for asks for the next lock.
+    uint32_t holds = 0, asks = 0, wanted = 0;
+    // The same, or null if it's not the program that took it.
+    const LockSite *holdsSite = nullptr, *asksSite = nullptr, *wantedSite = nullptr;
+    uintptr_t type = 0; // ClassID of the lock it holds
+    bool back = false;  // it let go of that one in Monitor.Wait, and needs it again
+    Kind holdsKind = Kind::Lock, asksKind = Kind::Lock;
+    bool semaphore = false; // what it holds is one, which another thread could let go of
+    bool indirect = false;  // the task it runs isn't the one waited for, but that one needs it
 };
 
 struct LockCycle
 {
-    bool stuck; // happening now, not only possible
+    bool stuck = false; // happening now, not only possible
     std::vector<LockStep> steps;
 };
 
@@ -58,7 +55,7 @@ void FindStuckThreads();
 // A GC moves locks and frees them. Ask for the addresses before, and give the
 // new ones after, 0 for a lock that is gone.
 std::vector<uintptr_t> LockAddresses();
-void MoveLocks(const std::vector<uintptr_t>& from, const std::vector<uintptr_t>& to);
+void MoveLocks(std::span<const uintptr_t> from, std::span<const uintptr_t> to);
 
 // The stacks that took locks which nobody let go of. For --verbose: one in the
 // framework means that kEdges misses a way to do that.

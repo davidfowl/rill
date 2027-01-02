@@ -139,6 +139,11 @@ var cases = new Dictionary<string, Action>
     ["clean-order-again"] = CleanOrder.Again,
     ["clean-order-wait"] = CleanOrder.Wait,
     ["clean-order-gc"] = CleanOrder.Collections,
+    ["clean-exit-while-busy"] = Extremes.ExitWhileBusy,
+    ["clean-many-orders"] = Extremes.ManyOrders,
+    ["clean-many-threads"] = Extremes.ManyThreads,
+    ["racy-unloaded"] = Extremes.RacesInUnloaded,
+    ["deadlock-unloaded"] = Extremes.OrderInUnloaded,
 };
 
 if (args.Length == 0)
