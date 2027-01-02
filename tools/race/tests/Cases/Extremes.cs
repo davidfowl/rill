@@ -41,10 +41,11 @@ static class Extremes
     public static void ManyThreads()
     {
         using var go = new ManualResetEventSlim();
-        var all = Enumerable.Range(0, 2100).Select(_ => new Thread(() => go.Wait(), 128 * 1024)).ToArray();
-        int started = 0;
+        int started = 0, here = 0;
+        var all = Enumerable.Range(0, 2100).Select(_ => new Thread(() => { Interlocked.Increment(ref here); go.Wait(); }, 128 * 1024)).ToArray();
         try { foreach (var t in all) { t.Start(); started++; } }
         catch (OutOfMemoryException) { }
+        while (Volatile.Read(ref here) < started) Thread.Sleep(1);
         go.Set();
         foreach (var t in all.Take(started)) t.Join();
         // Not before they end, as the console may need a thread.

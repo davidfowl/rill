@@ -45,8 +45,10 @@ export -f check
 
 names=$(dotnet $cases/Cases.dll | tr -d '\r')
 processors=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc)
-for round in $(seq "$times"); do for name in $names; do echo "$name $round"; done; done |
+for round in $(seq "$times"); do for name in $names; do echo "$name $round"; done; done | grep -v '^clean-many-threads ' |
     xargs -P "$((processors / 2 + 1))" -n 2 bash -c 'check "$@"' _ || exit 1
+# By itself, as some systems have a limit on the threads of all programs together.
+for round in $(seq "$times"); do check clean-many-threads "$round"; done
 
 # Both sides of a race show the whole stack.
 for frame in InnerFrame MiddleFrame OuterFrame Together StartCallback; do
