@@ -50,7 +50,7 @@ esac
 # Static objects are never destroyed: the program's other threads still call the hooks
 # while it ends. The standard library checks indexes, and ends the program if one is wrong.
 flags="$target -std=c++20 -O2 -fno-omit-frame-pointer -fno-exceptions -fno-rtti -fms-extensions -fno-c++-static-destructors
-    -D_GLIBCXX_ASSERTIONS -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST -D_LIBCPP_ENABLE_ASSERTIONS=1 -D_MSVC_STL_HARDENING=1
+    -D_GLIBCXX_ASSERTIONS -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST -D_MSVC_STL_HARDENING=1
     -Wall -Wextra -Wshadow -Wthread-safety -Werror=thread-safety -Wno-unused-parameter -Wno-missing-field-initializers
     -Wno-null-arithmetic -Wno-unknown-pragmas -Wno-unused-function
     -DSOS_INCLUDE -DHOST_64BIT -DTARGET_64BIT $arch $os -isystem $runtime/inc -isystem $source/src/native"
