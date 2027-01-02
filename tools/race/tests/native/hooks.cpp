@@ -8,6 +8,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <ctime>
+#include <latch>
 #include <memory>
 #include <random>
 #include <set>
@@ -146,6 +148,9 @@ void GCInsideWaitAsync()
     CHECK(stuck == 1);
 }
 
+// That this test has worked for, as other programs may keep the processors busy.
+double Seconds() { return static_cast<double>(std::clock()) / CLOCKS_PER_SEC; }
+
 // Two locks at a time of many, always the lower one first, as with accounts
 // that have numbers.
 void ManyOrders()
@@ -153,7 +158,6 @@ void ManyOrders()
     Start();
     std::vector<Object> locks(400);
     std::vector<std::thread> threads;
-    auto began = std::chrono::steady_clock::now();
     auto both = [&](size_t a, size_t b)
     {
         for (size_t i : {a, b}) HookLockAsk(&locks[i]), HookLockTaken(&locks[i]);
@@ -175,7 +179,7 @@ void ManyOrders()
     CHECK(possible > 0);
     // And it stays quick after that.
     OnThread([&] { for (size_t i = 0; i < 399; i++) both(i, 399), both(0, i + 1); });
-    CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(20));
+    CHECK(Seconds() < 20);
 }
 
 // One lock that stays, and a new one inside it each time.
@@ -184,7 +188,6 @@ void NewLockInside()
     Start();
     Object outer;
     std::vector<Object> inner(210000 / kLess);
-    auto began = std::chrono::steady_clock::now();
     for (Object& o : inner)
     {
         HookLockAsk(&outer), HookLockTaken(&outer);
@@ -200,7 +203,7 @@ void NewLockInside()
         HookLockFree(&last), HookLockFree(&inner[i]);
     }
     CHECK(possible == 0);
-    CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(10));
+    CHECK(Seconds() < 10);
 }
 
 // Random orders, compared with a slow search that is easy to get right.
@@ -350,15 +353,15 @@ void ReferenceFromEndedThread()
 void ManyThreads()
 {
     Start();
-    std::atomic<int> started{0};
+    constexpr int kThreads = 2100;
+    std::latch allHere(kThreads);
     std::vector<std::thread> threads;
     Object object;
-    for (int i = 0; i < 2100; i++)
+    for (int i = 0; i < kThreads; i++)
         threads.emplace_back([&]
         {
             HookAcquireRelease(&object);
-            started++;
-            while (started < 2100) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            allHere.arrive_and_wait();
         });
     for (std::thread& t : threads) t.join();
 }
