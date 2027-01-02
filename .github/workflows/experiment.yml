@@ -1,0 +1,29 @@
+name: experiment
+on: { push: { branches: [claude/dazzling-fermi-m3vcye], paths: ['.github/workflows/experiment.yml'] } }
+permissions: { contents: read }
+jobs:
+  stacks:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 11.0.x }
+      - run: |
+          cd tools/race && ./build.sh >/dev/null
+          dotnet build tests/Small -c Release -o obj/small --nologo -v q
+          try() { # name, then command
+            local name=$1 ok=0; shift
+            for i in $(seq 25); do "$@" >obj/o 2>&1; grep -q ^done obj/o && ok=$((ok+1)) || cp obj/o "obj/bad.$name"; done
+            echo "$name: $ok of 25, last: $(tail -1 obj/o | cut -c1-80)"
+            [ -f "obj/bad.$name" ] && head -5 "obj/bad.$name"
+            return 0
+          }
+          p=obj/small/Small.dll
+          for shape in "128 2100" "512 2100" "128 1500" "48 200" "128 200"; do
+            try "plain $shape" dotnet $p $shape
+            DOTNET_ReadyToRun=0 try "compiled $shape" dotnet $p $shape
+            try "race $shape" dotnet bin/race.dll $p $shape
+            try "race delay $shape" dotnet bin/race.dll --delay=100 $p $shape
+          done
