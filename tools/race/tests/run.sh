@@ -47,7 +47,8 @@ names=$(dotnet $cases/Cases.dll | tr -d '\r')
 processors=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc)
 for round in $(seq "$times"); do for name in $names; do echo "$name $round"; done; done | grep -v '^clean-many-threads ' |
     xargs -P "$((processors / 2 + 1))" -n 2 bash -c 'check "$@"' _ || exit 1
-# By itself, as some systems have a limit on the threads of all programs together.
+# By itself, as macOS has a limit on the threads of all programs together. There,
+# .NET ends with a stack overflow, without the detector too.
 for round in $(seq "$times"); do check clean-many-threads "$round"; done
 
 # Both sides of a race show the whole stack.
@@ -83,7 +84,7 @@ expect deadlock-limit-held 'may be missed: a thread held more than 32 locks'
 expect deadlock-limit-orders 'may be missed: there were more than 262,144 orders'
 expect racy-limit-stacks 'may be missed: there were too many different stacks'
 missed=4
-if grep -q 'threads, as this system allows no more' "$out/clean-many-threads.1"; then missed=3 # macOS
+if grep -q 'threads, as this system allows no more' "$out/clean-many-threads.1.output"; then missed=3 # macOS
 else expect clean-many-threads 'may be missed: more than 2,048 threads ran at once'; fi
 [ "$(cat "$out"/*.1 | grep -c 'may be missed')" = $missed ] || { echo "FAILED: a limit that wasn't hit"; grep 'may be missed' "$out"/*.1; exit 1; }
 
