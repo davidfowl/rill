@@ -4,6 +4,19 @@ namespace race
 {
 namespace
 {
+// From "Pop1+PopRef" and the like.
+consteval uint8_t CountPops(std::string_view pops)
+{
+    uint8_t count = 0;
+    for (size_t at = pops.find("Pop"); at != pops.npos; at = pops.find("Pop", at + 3)) count += pops.substr(at + 3, 1) != "0";
+    return count;
+}
+consteval Push KindOfPush(std::string_view push)
+{
+    return push == "Push0" ? Push::Nothing : push == "PushI" ? Push::Int : push == "PushRef" ? Push::Object : push == "PushI8" ? Push::Int64
+           : push == "PushR4" ? Push::Single : push == "PushR8" ? Push::Double : Push::Unknown;
+}
+
 #define InlineNone Operand::None
 #define ShortInlineVar Operand::I1
 #define InlineVar Operand::I2
@@ -30,11 +43,11 @@ namespace
 #define COND_BRANCH Flow::CondBranch
 #define THROW Flow::Throw
 #define META Flow::Meta
-const OpInfo infos[] = {
-#define OPDEF(c, s, pop, push, args, type, l, s1, s2, flow) {#pop, #push, args, flow},
+constexpr auto infos = std::to_array<OpInfo>({
+#define OPDEF(c, s, pop, push, args, type, l, s1, s2, flow) {CountPops(#pop), KindOfPush(#push), args, flow},
 #include "opcode.def"
 #undef OPDEF
-};
+});
 #undef NEXT
 #undef BREAK
 #undef CALL
@@ -43,14 +56,11 @@ const OpInfo infos[] = {
 #undef COND_BRANCH
 #undef THROW
 #undef META
+static_assert(infos.size() == kOpCount);
 
-template <class T> T Load(const uint8_t* at)
-{
-    T value;
-    memcpy(&value, at, sizeof(T));
-    return value;
-}
-
+constexpr uint16_t kFatHeader = 12, kSections = 8, kInitLocals = 0x10;
+constexpr uint8_t kClauses = 1, kFatSection = 0x40, kMoreSections = 0x80;
+constexpr uint32_t kFilter = 1;
 
 uint16_t LongForm(uint16_t op)
 {
@@ -74,9 +84,14 @@ int OperandSize(Operand o)
     }
 }
 
-void Append16(Bytes& to, uint16_t v) { to.append(reinterpret_cast<uint8_t*>(&v), 2); }
-void Append32(Bytes& to, uint32_t v) { to.append(reinterpret_cast<uint8_t*>(&v), 4); }
-void Append64(Bytes& to, uint64_t v) { to.append(reinterpret_cast<uint8_t*>(&v), 8); }
+bool IsBranch(uint16_t op) { return Info(op).operand == Operand::Branch1 || Info(op).operand == Operand::Branch4; }
+
+uint16_t ReadOp(Reader& from)
+{
+    uint16_t op = from.Byte();
+    if (op == 0xFE) op = 0x100 + from.Byte();
+    return op < kOpCount && from.Good() ? op : static_cast<uint16_t>(kOpCount);
+}
 
 void AppendOp(Bytes& to, uint16_t op)
 {
@@ -84,85 +99,98 @@ void AppendOp(Bytes& to, uint16_t op)
     to.push_back(static_cast<uint8_t>(op));
 }
 
-void AppendCompressed(Bytes& to, uint32_t v)
+std::optional<CodeSpan> CodeOf(ByteSpan body)
 {
-    if (v < 0x80) to.push_back(v);
-    else if (v < 0x4000) { to.push_back(0x80 | v >> 8); to.push_back(v & 0xFF); }
-    else { to.push_back(0xC0 | v >> 24); to.push_back(v >> 16 & 0xFF); to.push_back(v >> 8 & 0xFF); to.push_back(v & 0xFF); }
+    Reader from(body);
+    uint8_t first = from.Byte();
+    bool fat = (first & 3) != 2;
+    size_t size = first >> 2;
+    if (fat)
+    {
+        size_t header = (from.Byte() >> 4) * 4;
+        from.Take(2); // the stack
+        size = from.Read<uint32_t>();
+        from.Take(4); // the locals
+        if (header < kFatHeader) return {};
+        from.Take(header - kFatHeader);
+    }
+    ByteSpan code = from.Take(size);
+    return from.Good() ? std::optional(CodeSpan{code, fat}) : std::nullopt;
 }
 
 int Method::IndexOf(uint32_t offset) const
 {
-    auto at = std::lower_bound(code.begin(), code.end(), offset,
-                               [](const Instruction& i, uint32_t o) { return i.offset < o; });
+    auto at = std::ranges::lower_bound(code, offset, {}, &Instruction::offset);
     return at != code.end() && at->offset == offset ? static_cast<int>(at - code.begin()) : -1;
 }
 
-const uint8_t* CodeOf(const uint8_t* body, size_t length, uint32_t& size)
+std::optional<Method> Method::Read(ByteSpan body)
 {
-    bool tiny = length > 0 && (body[0] & 3) == 2;
-    if (!tiny && length < 12) return nullptr;
-    size_t header = tiny ? 1 : (body[1] >> 4) * 4;
-    size = tiny ? body[0] >> 2 : Load<uint32_t>(body + 4);
-    return header <= length && size <= length - header ? body + header : nullptr;
+    std::optional<CodeSpan> il = CodeOf(body);
+    if (!il || il->code.empty()) return {};
+    Method m;
+    bool sections = false;
+    if (il->fat)
+    {
+        Reader header(body);
+        uint16_t flags = header.Read<uint16_t>();
+        m.maxStack = header.Read<uint16_t>();
+        header.Take(4);
+        m.locals = header.Read<uint32_t>();
+        m.initLocals = flags & kInitLocals;
+        sections = flags & kSections;
+    }
+    if (!m.ReadCode(Reader(il->code)) || !m.FindTargets()) return {};
+    if (sections)
+    {
+        Reader rest(body);
+        rest.Take(il->code.data() + il->code.size() - body.data());
+        // Aligned as in the file, where the body is.
+        rest.Take(-reinterpret_cast<uintptr_t>(rest.Rest().data()) & 3);
+        if (!m.ReadClauses(rest)) return {};
+    }
+    return m;
 }
 
-bool Method::Read(const uint8_t* body, size_t length)
+bool Method::ReadCode(Reader from)
 {
-    uint32_t size;
-    const uint8_t* il = CodeOf(body, length, size);
-    if (!il || size == 0) return false;
-    bool sections = false;
-    if ((body[0] & 3) != 2)
-    {
-        uint16_t flags = Load<uint16_t>(body);
-        maxStack = Load<uint16_t>(body + 2);
-        locals = Load<uint32_t>(body + 8);
-        initLocals = flags & 0x10;
-        sections = flags & 8;
-    }
-
-    for (uint32_t at = 0; at < size;)
+    while (!from.AtEnd())
     {
         Instruction i;
-        i.offset = at;
-        i.op = il[at++];
-        if (i.op == 0xFE)
+        i.offset = static_cast<uint32_t>(from.Position());
+        i.op = ReadOp(from);
+        if (i.op == kOpCount) return false;
+        switch (Info(i.op).operand)
         {
-            if (at >= size) return false;
-            i.op = 0x100 + il[at++];
-        }
-        if (i.op >= kOpCount) return false;
-        Operand kind = infos[i.op].operand;
-        if (kind == Operand::Switch)
+        case Operand::None: break;
+        case Operand::I1: i.operand = from.Byte(); break;
+        case Operand::I2: i.operand = from.Read<uint16_t>(); break;
+        case Operand::I4: i.operand = from.Read<uint32_t>(); break;
+        case Operand::I8: i.operand = from.Read<uint64_t>(); break;
+        case Operand::Branch1: i.operand = from.Read<int8_t>(), i.operand += from.Position(); break;
+        case Operand::Branch4: i.operand = from.Read<int32_t>(), i.operand += from.Position(); break;
+        case Operand::Switch:
         {
-            if (size - at < 4) return false;
-            uint32_t count = Load<uint32_t>(il + at);
-            at += 4;
-            if (count > (size - at) / 4) return false;
-            for (uint32_t n = 0; n < count; n++) i.targets.push_back(at + count * 4 + Load<int32_t>(il + at + n * 4));
-            at += count * 4;
+            Reader targets(from.Take(size_t(from.Read<uint32_t>()) * 4));
+            while (!targets.AtEnd()) i.targets.push_back(static_cast<int>(from.Position() + targets.Read<int32_t>()));
         }
-        else
-        {
-            int bytes = OperandSize(kind);
-            if (size - at < static_cast<uint32_t>(bytes)) return false;
-            memcpy(&i.operand, il + at, bytes);
-            if (kind == Operand::Branch1) i.operand = at + 1 + static_cast<int8_t>(il[at]);
-            if (kind == Operand::Branch4) i.operand = at + 4 + Load<int32_t>(il + at);
-            at += bytes;
         }
+        if (!from.Good()) return false;
         code.push_back(std::move(i));
     }
     Instruction end;
     end.op = CEE_NOP;
-    end.offset = size;
+    end.offset = static_cast<uint32_t>(from.Position());
     code.push_back(end);
+    return true;
+}
 
+// Until here they are offsets.
+bool Method::FindTargets()
+{
     for (Instruction& i : code)
     {
-        Operand kind = infos[i.op].operand;
-        if (kind == Operand::Branch1 || kind == Operand::Branch4)
+        if (IsBranch(i.op))
         {
             int target = IndexOf(static_cast<uint32_t>(i.operand));
             if (target < 0) return false;
@@ -172,250 +200,104 @@ bool Method::Read(const uint8_t* body, size_t length)
         for (int& t : i.targets)
             if ((t = IndexOf(t)) < 0) return false;
     }
+    return true;
+}
 
-    const uint8_t* section = il + size;
-    while (sections)
+bool Method::ReadClauses(Reader from)
+{
+    for (bool more = true; more;)
     {
-        // Aligned as in the file, where the body is.
-        section = reinterpret_cast<const uint8_t*>((reinterpret_cast<uintptr_t>(section) + 3) & ~uintptr_t(3));
-        const uint8_t* bodyEnd = body + length;
-        if (section > bodyEnd || bodyEnd - section < 4) return false;
-        uint8_t kind = section[0];
-        bool fat = kind & 0x40;
-        uint32_t bytes = fat ? Load<uint32_t>(section) >> 8 : section[1];
-        if (!(kind & 1) || bytes < 4 || bytes > static_cast<size_t>(bodyEnd - section)) return false;
-        const uint8_t* at = section + 4;
-        for (uint32_t n = (bytes - 4) / (fat ? 24 : 12); n > 0; n--, at += fat ? 24 : 12)
+        uint32_t header = from.Read<uint32_t>();
+        uint8_t kind = header & 0xFF;
+        bool fat = kind & kFatSection;
+        uint32_t bytes = fat ? header >> 8 : header >> 8 & 0xFF;
+        if (!(kind & kClauses) || bytes < 4) return false;
+        Reader section(from.Take(bytes - 4));
+        for (uint32_t n = (bytes - 4) / (fat ? 24 : 12); n > 0; n--)
         {
-            uint32_t f[6];
-            if (fat) memcpy(f, at, 24);
+            uint32_t flags, start, length, handler, handlerLength;
+            if (fat)
+            {
+                flags = section.Read<uint32_t>(), start = section.Read<uint32_t>(), length = section.Read<uint32_t>();
+                handler = section.Read<uint32_t>(), handlerLength = section.Read<uint32_t>();
+            }
             else
             {
-                f[0] = Load<uint16_t>(at);
-                f[1] = Load<uint16_t>(at + 2);
-                f[2] = at[4];
-                f[3] = Load<uint16_t>(at + 5);
-                f[4] = at[7];
-                f[5] = Load<uint32_t>(at + 8);
+                flags = section.Read<uint16_t>(), start = section.Read<uint16_t>(), length = section.Byte();
+                handler = section.Read<uint16_t>(), handlerLength = section.Byte();
             }
-            Clause c{f[0], IndexOf(f[1]), IndexOf(f[1] + f[2]), IndexOf(f[3]), IndexOf(f[3] + f[4]), f[5]};
-            if (c.flags & 1)
+            uint32_t token = section.Read<uint32_t>();
+            Clause c{flags, IndexOf(start), IndexOf(start + length), IndexOf(handler), IndexOf(handler + handlerLength), token};
+            if (c.tryStart < 0 || c.tryEnd < 0 || c.handlerStart < 0 || c.handlerEnd < 0) return false;
+            if (flags & kFilter)
             {
-                int filter = IndexOf(f[5]);
+                int filter = IndexOf(token);
                 if (filter < 0) return false;
                 c.token = filter;
             }
-            if (c.tryStart < 0 || c.tryEnd < 0 || c.handlerStart < 0 || c.handlerEnd < 0) return false;
             clauses.push_back(c);
         }
-        sections = kind & 0x80;
-        section += bytes;
+        if (!from.Good()) return false;
+        more = kind & kMoreSections;
+        from.Take(-reinterpret_cast<uintptr_t>(from.Rest().data()) & 3);
     }
     return true;
 }
 
 Bytes Method::Write()
 {
-    uint32_t at = entry.size();
-    for (Instruction& i : code)
+    uint32_t at = static_cast<uint32_t>(entry.size());
+    std::span<Instruction> all = std::span(code).first(code.size() - 1);
+    for (Instruction& i : all)
     {
         i.newOffset = at;
-        if (&i == &code.back()) break;
-        at += i.before.size() + (i.op >= 0x100 ? 2 : 1) + i.after.size();
-        at += i.op == CEE_SWITCH ? 4 + 4 * i.targets.size() : OperandSize(infos[i.op].operand);
+        at += static_cast<uint32_t>(i.before.size() + (i.op >= 0x100 ? 2 : 1) + i.after.size());
+        at += static_cast<uint32_t>(i.op == CEE_SWITCH ? 4 + 4 * i.targets.size() : OperandSize(Info(i.op).operand));
     }
+    code.back().newOffset = at;
 
     Bytes to;
-    Append16(to, 0x3003 | (initLocals ? 0x10 : 0) | (clauses.empty() ? 0 : 8));
-    Append16(to, maxStack);
-    Append32(to, at);
-    Append32(to, locals);
+    Append<uint16_t>(to, kFatHeader / 4 << 12 | 3 | (initLocals ? kInitLocals : 0) | (clauses.empty() ? 0 : kSections));
+    Append(to, maxStack);
+    Append(to, at);
+    Append(to, locals);
     to += entry;
-    for (Instruction& i : code)
+    for (const Instruction& i : all)
     {
-        if (&i == &code.back()) break;
         to += i.before;
         AppendOp(to, i.op);
-        uint32_t next = to.size() - 12;
-        switch (infos[i.op].operand)
+        uint32_t here = static_cast<uint32_t>(to.size()) - kFatHeader;
+        switch (Info(i.op).operand)
         {
+        case Operand::None: break;
+        case Operand::I1: Append(to, static_cast<uint8_t>(i.operand)); break;
+        case Operand::I2: Append(to, static_cast<uint16_t>(i.operand)); break;
+        case Operand::I4: Append(to, static_cast<uint32_t>(i.operand)); break;
+        case Operand::I8: Append(to, i.operand); break;
+        case Operand::Branch1: break; // FindTargets left none
+        case Operand::Branch4: Append(to, code[i.operand].newOffset - (here + 4)); break;
         case Operand::Switch:
-            Append32(to, i.targets.size());
-            next += 4 + 4 * i.targets.size();
-            for (int t : i.targets) Append32(to, code[t].newOffset - next);
-            break;
-        case Operand::Branch4:
-            Append32(to, code[i.operand].newOffset - (next + 4));
-            break;
-        default:
-            to.append(reinterpret_cast<uint8_t*>(&i.operand), OperandSize(infos[i.op].operand));
+            Append(to, static_cast<uint32_t>(i.targets.size()));
+            here += static_cast<uint32_t>(4 + 4 * i.targets.size());
+            for (int t : i.targets) Append(to, code[t].newOffset - here);
         }
         to += i.after;
     }
-    if (!clauses.empty())
+    if (clauses.empty()) return to;
+    while (to.size() & 3) to.push_back(0);
+    Append<uint32_t>(to, kFatSection | kClauses | static_cast<uint32_t>(4 + 24 * clauses.size()) << 8);
+    for (const Clause& c : clauses)
     {
-        while (to.size() & 3) to.push_back(0);
-        Append32(to, 0x41 | static_cast<uint32_t>(4 + 24 * clauses.size()) << 8);
-        for (Clause& c : clauses)
+        auto place = [&](int start, int end)
         {
-            Append32(to, c.flags);
-            Append32(to, code[c.tryStart].newOffset);
-            Append32(to, code[c.tryEnd].newOffset - code[c.tryStart].newOffset);
-            Append32(to, code[c.handlerStart].newOffset);
-            Append32(to, code[c.handlerEnd].newOffset - code[c.handlerStart].newOffset);
-            Append32(to, c.flags & 1 ? code[c.token].newOffset : c.token);
-        }
+            Append(to, code[start].newOffset);
+            Append(to, code[end].newOffset - code[start].newOffset);
+        };
+        Append(to, c.flags);
+        place(c.tryStart, c.tryEnd);
+        place(c.handlerStart, c.handlerEnd);
+        Append(to, c.flags & kFilter ? code[c.token].newOffset : c.token);
     }
     return to;
-}
-
-// ------------------------------------------------------------- signatures --
-
-uint32_t ReadCompressed(const uint8_t*& at)
-{
-    uint32_t b = *at++;
-    if (!(b & 0x80)) return b;
-    if (!(b & 0x40)) return (b & 0x3F) << 8 | *at++;
-    uint32_t v = (b & 0x1F) << 24 | at[0] << 16 | at[1] << 8 | at[2];
-    at += 3;
-    return v;
-}
-
-void SkipType(const uint8_t*& at)
-{
-    Bytes ignored;
-    CopyType(at, ignored, nullptr, nullptr);
-}
-
-namespace
-{
-void CopyMethod(const uint8_t*& at, Bytes& to, const std::vector<Sig>* type, const std::vector<Sig>* method)
-{
-    uint8_t convention = *at++;
-    to.push_back(convention);
-    if (convention & 0x10) AppendCompressed(to, ReadCompressed(at));
-    uint32_t count = ReadCompressed(at);
-    AppendCompressed(to, count);
-    for (uint32_t i = 0; i <= count; i++)
-    {
-        if (*at == ELEMENT_TYPE_SENTINEL) to.push_back(*at++);
-        CopyType(at, to, type, method);
-    }
-}
-}
-
-void CopyType(const uint8_t*& at, Bytes& to, const std::vector<Sig>* type, const std::vector<Sig>* method)
-{
-    while (*at == ELEMENT_TYPE_CMOD_REQD || *at == ELEMENT_TYPE_CMOD_OPT)
-    {
-        at++;
-        ReadCompressed(at);
-    }
-    uint8_t e = *at++;
-    switch (e)
-    {
-    case ELEMENT_TYPE_PTR: case ELEMENT_TYPE_BYREF: case ELEMENT_TYPE_SZARRAY: case ELEMENT_TYPE_PINNED:
-        to.push_back(e);
-        CopyType(at, to, type, method);
-        break;
-    case ELEMENT_TYPE_VALUETYPE: case ELEMENT_TYPE_CLASS:
-        to.push_back(e);
-        AppendCompressed(to, ReadCompressed(at));
-        break;
-    case ELEMENT_TYPE_VAR: case ELEMENT_TYPE_MVAR:
-    {
-        uint32_t n = ReadCompressed(at);
-        const std::vector<Sig>* with = e == ELEMENT_TYPE_VAR ? type : method;
-        if (with && n < with->size()) to += (*with)[n];
-        else
-        {
-            to.push_back(e);
-            AppendCompressed(to, n);
-        }
-        break;
-    }
-    case ELEMENT_TYPE_ARRAY:
-        to.push_back(e);
-        CopyType(at, to, type, method);
-        AppendCompressed(to, ReadCompressed(at)); // rank
-        for (int list = 0; list < 2; list++)      // sizes, lower bounds
-        {
-            uint32_t n = ReadCompressed(at);
-            AppendCompressed(to, n);
-            while (n--) AppendCompressed(to, ReadCompressed(at));
-        }
-        break;
-    case ELEMENT_TYPE_GENERICINST:
-    {
-        to.push_back(e);
-        to.push_back(*at++);
-        AppendCompressed(to, ReadCompressed(at));
-        uint32_t n = ReadCompressed(at);
-        AppendCompressed(to, n);
-        while (n--) CopyType(at, to, type, method);
-        break;
-    }
-    case ELEMENT_TYPE_FNPTR:
-        to.push_back(e);
-        CopyMethod(at, to, type, method);
-        break;
-    default:
-        to.push_back(e);
-    }
-}
-
-bool ReadMethodSig(const uint8_t* at, size_t size, MethodSig& to, const std::vector<Sig>* type, const std::vector<Sig>* method)
-{
-    if (size < 3) return false;
-    to.convention = *at++;
-    if (to.convention & 0x10) to.generic = ReadCompressed(at);
-    uint32_t count = ReadCompressed(at);
-    CopyType(at, to.result, type, method);
-    for (uint32_t i = 0; i < count; i++)
-    {
-        if (*at == ELEMENT_TYPE_SENTINEL) at++;
-        Sig p;
-        CopyType(at, p, type, method);
-        to.parameters.push_back(std::move(p));
-    }
-    return true;
-}
-
-bool IsStruct(const Sig& s)
-{
-    if (s.empty()) return false;
-    return s[0] == ELEMENT_TYPE_VALUETYPE || s[0] == ELEMENT_TYPE_VAR || s[0] == ELEMENT_TYPE_MVAR ||
-           s[0] == ELEMENT_TYPE_TYPEDBYREF || (s[0] == ELEMENT_TYPE_GENERICINST && s[1] == ELEMENT_TYPE_VALUETYPE);
-}
-
-bool IsReference(const Sig& s)
-{
-    if (s.empty()) return false;
-    switch (s[0])
-    {
-    case ELEMENT_TYPE_CLASS: case ELEMENT_TYPE_OBJECT: case ELEMENT_TYPE_STRING: case ELEMENT_TYPE_SZARRAY: case ELEMENT_TYPE_ARRAY:
-        return true;
-    case ELEMENT_TYPE_GENERICINST: return s[1] == ELEMENT_TYPE_CLASS;
-    default: return false;
-    }
-}
-
-bool IsAddress(const Sig& s)
-{
-    return !s.empty() && (s[0] == ELEMENT_TYPE_BYREF || s[0] == ELEMENT_TYPE_PTR);
-}
-
-int SizeOf(const Sig& s)
-{
-    if (s.empty()) return 0;
-    switch (s[0])
-    {
-    case ELEMENT_TYPE_BOOLEAN: case ELEMENT_TYPE_I1: case ELEMENT_TYPE_U1: return 1;
-    case ELEMENT_TYPE_CHAR: case ELEMENT_TYPE_I2: case ELEMENT_TYPE_U2: return 2;
-    case ELEMENT_TYPE_I4: case ELEMENT_TYPE_U4: case ELEMENT_TYPE_R4: return 4;
-    case ELEMENT_TYPE_I8: case ELEMENT_TYPE_U8: case ELEMENT_TYPE_R8: case ELEMENT_TYPE_I: case ELEMENT_TYPE_U:
-    case ELEMENT_TYPE_PTR: case ELEMENT_TYPE_BYREF: case ELEMENT_TYPE_FNPTR: return 8;
-    default: return IsReference(s) ? 8 : 0;
-    }
 }
 }

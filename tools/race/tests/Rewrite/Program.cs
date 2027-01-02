@@ -8,7 +8,11 @@ using System.Reflection.PortableExecutable;
 // the detector: Rewrite <seed> <methods> <version of .NET to run it on> <file.dll>.
 // The compilers use little of what IL allows, and the detector has to cope with all of it.
 // What it generates has one thread, so its output is always the same and it has no races.
+//
+// Or damages a program that there is, as a bad disk or a tool that hides code would:
+// Rewrite damage <seed> <from.dll> <to.dll>.
 
+if (args[0] == "damage") return Damage.Do(new Random(int.Parse(args[1])), args[2], args[3]);
 int seed = int.Parse(args[0]), methods = int.Parse(args[1]);
 var assembly = new PersistedAssemblyBuilder(new AssemblyName("Random" + seed), typeof(object).Assembly);
 new Generator(assembly.DefineDynamicModule("Random"), new Random(seed)).Make(methods, out MethodBuilder main);
@@ -26,6 +30,7 @@ using (var pe = new PEReader(new MemoryStream(bytes)))
         bytes[row + i * reader.GetTableRowSize(TableIndex.AssemblyRef)] = byte.Parse(args[2]);
 }
 File.WriteAllBytes(args[3], bytes);
+return 0;
 
 enum T { I4, I8, R4, R8, Obj, Struct }
 
@@ -705,5 +710,23 @@ class Generator(ModuleBuilder module, Random random)
             il.Emit(OpCodes.Ldloc, of[T.Obj]);
             il.Emit(OpCodes.Call, show);
         }
+    }
+}
+
+static class Damage
+{
+    // What signatures are made of, which does the most harm.
+    static readonly byte[] Likely = [0x0F, 0x13, 0x14, 0x15, 0x1B, 0x1D, 0x1E, 0x1F, 0x45, 0x80, 0xC0, 0xFF];
+
+    public static int Do(Random random, string from, string to)
+    {
+        byte[] bytes = File.ReadAllBytes(from);
+        using var pe = new PEReader(new MemoryStream(bytes));
+        MetadataReader reader = pe.GetMetadataReader();
+        int start = pe.PEHeaders.MetadataStartOffset + reader.GetHeapMetadataOffset(HeapIndex.Blob), size = reader.GetHeapSize(HeapIndex.Blob);
+        for (int n = 1 << random.Next(4); n > 0; n--)
+            bytes[start + random.Next(1, size)] = random.Next(13) is var i && i < Likely.Length ? Likely[i] : (byte)random.Next(256);
+        File.WriteAllBytes(to, bytes);
+        return 0;
     }
 }

@@ -29,6 +29,7 @@ export PATH=$folder/tool:$PATH RACE=dotnet-race
 tests/run.sh "$times"
 tests/fuzz.sh 60 20
 tests/rewrite.sh 12
+tests/damage.sh 40
 dotnet race obj/cases/Cases.dll clean-lock # as a command of dotnet
 cd "$start"
 [ $# = 0 ] || dotnet race "$@"

@@ -95,6 +95,9 @@ jobs:
           dotnet-version: 11.0.x
       # The tests are small programs that have races or deadlocks, which must be
       # reported, and ones that don't. They run with the installed package.
+      - name: Test the detector's C++ with memory and undefined behavior checks
+        if: matrix.rid == 'linux-x64'
+        run: tools/race/tests/native.sh
       - name: Build, pack and test the tool in a container
         if: matrix.image
         run: |

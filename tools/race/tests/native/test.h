@@ -9,12 +9,12 @@
 
 using Tests = std::map<std::string, std::function<void()>>;
 
-#define CHECK(condition) \
+#define CHECK(...) \
     do \
     { \
-        if (!(condition)) \
+        if (!(__VA_ARGS__)) \
         { \
-            fprintf(stderr, "%s:%d: %s isn't true\n", __FILE__, __LINE__, #condition); \
+            fprintf(stderr, "%s:%d: %s isn't true\n", __FILE__, __LINE__, #__VA_ARGS__); \
             exit(1); \
         } \
     } while (0)

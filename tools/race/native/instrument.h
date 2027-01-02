@@ -1,9 +1,9 @@
 // Rewrites the methods of a module, as it loads, to call the detector.
 #pragma once
-#include "com.h"
 #include "detector.h"
-#include "il.h"
+#include "edges.h"
 #include "locks.h"
+#include "metadata.h"
 
 namespace race
 {
@@ -16,7 +16,8 @@ struct Settings
 
 struct Totals
 {
-    size_t modules = 0, methods = 0, sites = 0, atomics = 0, skipped = 0, failed = 0;
+    size_t methods = 0, sites = 0, atomics = 0, skipped = 0, failed = 0;
+    bool damaged = false;             // so nothing in the module is rewritten
     std::vector<std::string> unknown; // what this version of .NET should have, but doesn't
     int untested = 0;                 // the version, if it isn't one of those in tests/versions.sh
 };
@@ -28,8 +29,7 @@ struct ModuleInfo
 {
     ModuleID id = 0;
     std::string path, name;
-    ComPtr<IMetaDataImport2> import; // null once it's unloaded
-    ComPtr<IMetaDataEmit> emit;
+    Metadata metadata; // closed once it's unloaded
     bool framework = false;
     std::unordered_map<uint32_t, OffsetMap> offsets; // of every rewritten method
     // Their addresses are in the code, so they stay where they are.
@@ -38,12 +38,20 @@ struct ModuleInfo
     std::map<uint32_t, char> typeLocks; // that static synchronized methods take
 };
 
-std::string Narrow(const WCHAR* text);
-std::string TypeName(IMetaDataImport2* import, mdToken type);
-std::string MethodName(IMetaDataImport2* import, mdToken method);
-std::string ParameterName(IMetaDataImport2* import, mdToken method, uint32_t number); // from 1
-std::string MemberName(IMetaDataImport2* import, mdToken member);
+class Instrumenter
+{
+    ICorProfilerInfo10* profiler;
+    Settings settings;
+    Runtime runtime; // doesn't change after the core library, which is first and alone
 
-// Null when the module can't be read.
-std::unique_ptr<ModuleInfo> InstrumentModule(ICorProfilerInfo10* profiler, ModuleID module, const Settings& settings, Totals& totals);
+    void LookAtRuntime(const Metadata& core, Totals& totals);
+    bool IsFramework(const ModuleInfo& module, const std::string& folder) const;
+
+public:
+    // The profiler lives as long as the process.
+    Instrumenter(ICorProfilerInfo10* p, Settings s) : profiler(p), settings(std::move(s)) {}
+
+    // Null when the module can't be read.
+    std::unique_ptr<ModuleInfo> Module(ModuleID module, Totals& totals);
+};
 }

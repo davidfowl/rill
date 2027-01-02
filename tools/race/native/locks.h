@@ -58,7 +58,7 @@ std::vector<uintptr_t> LockAddresses();
 void MoveLocks(std::span<const uintptr_t> from, std::span<const uintptr_t> to);
 
 // The stacks that took locks which nobody let go of. For --verbose: one in the
-// framework means that kEdges misses a way to do that.
+// framework means that the table in edges.cpp misses a way to do that.
 std::vector<uint32_t> StillHeld();
 
 // This thread caught an exception. If it was asking for a lock, it no longer is.

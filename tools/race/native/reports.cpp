@@ -116,6 +116,7 @@ void Reporter::ModuleLoaded(std::unique_ptr<ModuleInfo> module, const Totals& to
     if (totals.untested) WriteMissed(".NET " + std::to_string(totals.untested) + " isn't tested, and reports may be wrong");
     if (!module->framework && totals.failed)
         WriteMissed(std::to_string(totals.failed) + " methods of " + module->name + " couldn't be read, and aren't checked");
+    if (totals.damaged) WriteMissed(module->name + " is damaged, and isn't checked");
     if (options.verbose)
         fprintf(log, "#%s%s: %zu methods, %zu accesses, %zu atomics, %zu skipped, %zu failed\n", module->name.c_str(),
                 module->framework ? " (framework)" : "", totals.methods, totals.sites, totals.atomics, totals.skipped, totals.failed);

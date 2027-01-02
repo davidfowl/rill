@@ -29,10 +29,11 @@ flowchart LR
         runtime[".NET runtime"]
         code["Your code and the framework,<br>rewritten to call hooks"]
         subgraph library["Detector (C++)"]
-            instrument["instrument.cpp, il.cpp<br>rewrite methods"]
+            profiler["profiler.cpp<br>callbacks"]
+            instrument["instrument.cpp, rewriter.cpp<br>rewrite methods"]
             detector["detector.cpp<br>clocks, shadow memory"]
-            locks["locks.cpp<br>lock graph"]
-            profiler["profiler.cpp<br>callbacks, reporter thread"]
+            locks["locks.cpp and others<br>locks, tasks, waits"]
+            reporter["reports.cpp, symbols.cpp<br>reporter thread"]
         end
     end
     cli -- "environment variables" --> runtime
@@ -41,27 +42,51 @@ flowchart LR
     instrument -- "new IL" --> code
     code -- "hooks" --> detector
     code -- "hooks" --> locks
-    detector -- "race" --> profiler
-    locks -- "cycle" --> profiler
-    profiler -- "log file" --> reports
+    detector -- "race" --> reporter
+    locks -- "cycle" --> reporter
+    reporter -- "log file" --> reports
 ```
 
-| File | What it knows about |
-|---|---|
-| [detector.cpp](native/detector.cpp) | Threads, clocks and memory. Nothing about .NET |
-| [locks.cpp](native/locks.cpp) | Which thread holds and wants which lock. Nothing about .NET |
-| [il.cpp](native/il.cpp) | Reading and writing method bodies and signatures |
-| [instrument.cpp](native/instrument.cpp) | What to check, and what orders threads. Most .NET knowledge is here |
-| [profiler.cpp](native/profiler.cpp) | The runtime's profiling interface, and turning addresses into method names |
-| [platform.h](native/platform.h) | What differs between operating systems |
+The detector has four parts, and each only knows about the ones above it:
+
+| Part | File | What it does |
+|---|---|---|
+| **Races**, nothing about .NET | [detector.cpp](native/detector.cpp) | Threads, clocks and memory |
+| | [stacks.cpp](native/stacks.cpp) | Reads and keeps stacks |
+| **Deadlocks**, nothing about .NET | [locks.cpp](native/locks.cpp) | Which thread holds and wants which lock |
+| | [lock_order.cpp](native/lock_order.cpp) | The orders in which locks were taken |
+| | [semaphores.cpp](native/semaphores.cpp) | Semaphores, mutexes and who holds them |
+| | [stuck.cpp](native/stuck.cpp) | Looks for threads that wait for each other |
+| **Rewriting** | [instrument.cpp](native/instrument.cpp) | Which modules and methods to change |
+| | [edges.cpp](native/edges.cpp) | What orders threads in the framework. Most .NET knowledge is here |
+| | [rewriter.cpp](native/rewriter.cpp), [edge_code.cpp](native/edge_code.cpp) | Adds the calls to one method: for what its code does, and for what the method means |
+| | [evaluation.cpp](native/evaluation.cpp) | What is on the stack at each instruction |
+| | [members.cpp](native/members.cpp), [metadata.cpp](native/metadata.cpp) | Looks up fields, methods and types |
+| | [emit.h](native/emit.h) | Writes calls to hooks |
+| | [il.cpp](native/il.cpp), [signatures.cpp](native/signatures.cpp), [bytes.h](native/bytes.h) | Reads and writes method bodies and signatures |
+| **The process** | [profiler.cpp](native/profiler.cpp) | The runtime's callbacks |
+| | [reports.cpp](native/reports.cpp) | The queue and the thread that writes reports |
+| | [symbols.cpp](native/symbols.cpp) | Turns addresses into methods and places in them |
+
+[platform.h](native/platform.h) has what differs between operating systems.
 
 **Why C++ in a process that is already .NET?** The hooks run inside your threads, millions of times a second, at points where a garbage collection must not start. They can't allocate managed memory, take a managed lock or be rewritten themselves.
+
+**How the C++ is kept safe.** A mistake here breaks somebody's program, so as much as possible is checked by a compiler or a library and not by care:
+
+- **Bytes from a file are read with a `Reader`**, which can't go past the end. Types inside types are only followed 64 deep.
+- **A hook can only be called with the arguments it has.** `Call<Arg::Object, Arg::Int>(to, HookLockTryFor)` makes the signature for the IL and compares it with the C++ function. If they differ, it doesn't compile. The letters in `edges` are checked in the build as well.
+- **The compiler knows which lock guards what** (`GUARDED_BY` in [mutex.h](native/mutex.h)). Touching it without the lock is an error in the build.
+- **The standard library checks indexes**, and ends the program if one is wrong. That is better than going on with the wrong memory. `Quick`, the path that most memory accesses take, is the exception: the checks made a loop that adds to a field over 40% slower. Its two indexes can't be wrong, as one is cut to the size of the table and the other is the thread's own number.
+- **Nothing is destroyed when the program ends.** Its background threads still run then, and still call the hooks.
+
+What is left is where C++ meets the runtime: hooks get plain addresses, stacks are read from memory, and the runtime's interfaces take pointers and sizes. `ComPtr` and `Metadata` wrap the last of these.
 
 ## From start to report
 
 1. The runner sets `CORECLR_PROFILER_PATH` and the options (`RACE_*`), makes a temporary folder for logs, and starts the program. It also sets `DOTNET_gcConcurrent=0` and a 256 MB `DOTNET_GCgen0size`, unless you set the size. [Garbage collections](#garbage-collections) says why.
 2. The runtime loads the detector. `Profiler::Initialize` asks for module loads and garbage collections, and turns off precompiled code. Every method is then compiled from IL that the detector has seen.
-3. When a module loads, `InstrumentModule` rewrites its methods before any of them runs.
+3. When a module loads, `Instrumenter` rewrites its methods before any of them runs.
 4. The program runs and calls the hooks. A hook that finds a race copies it into a queue and returns.
 5. A reporter thread names the methods and writes a line of JSON. The runner reads the file ten times a second, finds the source lines and prints the report.
 
@@ -87,13 +112,13 @@ The hook's address is a constant in the code and is called directly, not through
 | Code | Memory | Atomics |
 |---|---|---|
 | Yours | Yes | Yes |
-| The framework | Only collections and `StringBuilder` | Yes, except the types in `kOpaque` |
+| The framework | Only collections and `StringBuilder` | Yes, except the types in `opaque` |
 
 Copies, clears and fills are the exception: the framework methods behind them are always checked. Framework code that isn't checked can still touch your memory, and those accesses are missed.
 
-The rewriter follows the type of each value on the IL stack (`Simulate`). It needs that to keep a value in a temporary local while it calls a hook, and to tell a field of an object from a field of a struct that is only a copy.
+The rewriter follows the type of each value on the IL stack (`Evaluation`). It needs that to keep a value in a temporary local while it calls a hook, and to tell a field of an object from a field of a struct that is only a copy.
 
-**Most of the framework needs no change.** `AnyAtomics` looks for that with one quick pass over a method's bytes, before anything is taken apart. It has to know everything that the rewriter reacts to in the framework, or a new kind of hook there never runs.
+**Most of the framework needs no change.** `HasAtomics` looks for that with one quick pass over a method's bytes, before anything is taken apart. It has to know everything that the rewriter reacts to in the framework, or a new kind of hook there never runs.
 
 **Three rules keep the new code valid:**
 
@@ -101,9 +126,9 @@ The rewriter follows the type of each value on the IL stack (`Simulate`). It nee
 - A `tail.` call must be the last thing before `ret`, so it becomes an ordinary call if a hook comes after it (`NoTailCalls`). Very deep recursion that needs the tail call can then run out of stack.
 - Code that is added goes in front of an instruction's prefixes (`Start`), never between them.
 
-**What is left out on purpose** (`Ignored`): `readonly` fields, thread statics, the fields that the compiler makes up for async methods and cached delegates, and a few fields that collections create on demand.
+**What is left out on purpose** (`IsIgnored`): `readonly` fields, thread statics, the fields that the compiler makes up for async methods and cached delegates, and a few fields that collections create on demand.
 
-**If a method can't be understood, it is left alone** and counted as failed. One access whose type isn't known is counted as skipped. `--verbose` prints both, so a gap shows.
+**If a method can't be understood, it is left alone** and counted as failed. One access whose type isn't known is counted as skipped. `--verbose` prints both, so a gap shows. The same goes for a whole assembly that is damaged so that the runtime can't add signatures to it.
 
 ## What orders threads
 
@@ -115,11 +140,11 @@ A race is two accesses that nothing orders, so the detector has to know everythi
 Three kinds of code do this:
 
 1. **Atomics**, wherever they are: `Interlocked`, `Volatile` and `volatile` fields. The key is the address they use. Most of the framework is built on these, so tasks, channels, semaphores and concurrent collections need nothing more.
-2. **Framework methods** where the order comes from the runtime or the system. They are in the `kEdges` table with a few letters for what to do on entry and exit. `Monitor.Enter`, for example, is `"L", "a0K"`: note that the thread wants the lock, then acquire argument 0 and note that it has it.
+2. **Framework methods** where the order comes from the runtime or the system. They are in the `edges` table with a few letters for what to do on entry and exit. `Monitor.Enter`, for example, is `"L", "a0K"`: note that the thread wants the lock, then acquire argument 0 and note that it has it.
    Older versions of .NET keep some of these in native code, such as `Monitor.Exit` before .NET 10. There is nothing to rewrite in the method then, so the same letters go **around each call** to it (`AroundCall`), in the framework too. Code made at run time can't be rewritten at all, and its `Exit` goes unseen. So `Monitor` also notes who took each lock, and the next thread to take it is ordered after that one.
-3. **System calls** in `kSystemCalls`. All sockets and files share one key, so anything sent is before anything received later. Functions that signal a Windows handle use the handle as the key.
+3. **System calls** in `systemCalls`. All sockets and files share one key, so anything sent is before anything received later. Functions that signal a Windows handle use the handle as the key.
 
-**Too much order hides races, too little reports false ones.** The thread pool shows the balance. Its counters are atomics that all threads touch, so following them would order almost everything. Its types are therefore in `kOpaque`, and two entries in `kEdges` say what really matters: queueing an item is before running it.
+**Too much order hides races, too little reports false ones.** The thread pool shows the balance. Its counters are atomics that all threads touch, so following them would order almost everything. Its types are therefore in `opaque`, and two entries in `edges` say what really matters: queueing an item is before running it.
 
 Static constructors are special. The runtime makes other threads wait for one, but no code shows it. The end of a static constructor releases one shared clock, and a use of a static acquires it.
 
@@ -218,9 +243,11 @@ The runtime's lock methods call each other. Only the outermost call counts, whic
 
 The limits are 32 locks held by a thread, five threads in a cycle of the graph, and 262,144 edges. Reaching the first or the last is reported (`Hit`). A cycle of more threads isn't noticed.
 
-**Names.** Before a call that takes a lock, the rewriter adds one that says where the lock came from (`NameLock`): a field, a parameter, an element, and so on. It knows because `Simulate` follows where each value on the IL stack came from, as well as its type. Where branches meet it forgets, since a wrong name is worse than none. The first lock method that is called picks the name up. The lock's type is read from the object itself, and names of local variables come from the PDB.
+**Most new edges need no search.** The locks are kept in a line in which each one comes before those that were taken while it was held (`PutInLine`). A new edge that goes forward in the line can't close a cycle. One that goes backward moves only the locks between its two ends, and only if that isn't possible is there a cycle to look for. Without the line, 400 locks that were always taken in the same order kept the detector busy for minutes. The search itself stops after 20,000 steps, and says so, as other threads may be waiting for the graph's lock.
 
-**A lock that is never let go of is a bug in `kEdges`.** The framework has more than one way to release a lock, and one that is missing there makes the thread hold it for good. That fills its 32 places and leads to orders that never happened. `--verbose` lists what is still held when the program ends.
+**Names.** Before a call that takes a lock, the rewriter adds one that says where the lock came from (`NameLock`): a field, a parameter, an element, and so on. It knows because `Evaluation` follows where each value on the IL stack came from, as well as its type. Where branches meet it forgets, since a wrong name is worse than none. The first lock method that is called picks the name up. The lock's type is read from the object itself, and names of local variables come from the PDB.
+
+**A lock that is never let go of is a bug in `edges`.** The framework has more than one way to release a lock, and one that is missing there makes the thread hold it for good. That fills its 32 places and leads to orders that never happened. `--verbose` lists what is still held when the program ends.
 
 `ConcurrentDictionary` is a special case. When it grows, it takes all of its locks in a row, always in the same order. Only the first is followed.
 
@@ -238,6 +265,8 @@ A hook can't ask the runtime for a method's name, so races and cycles go through
 
 **The framework is hidden unless your code is at fault.** Copying a span touches memory inside the framework on your behalf. The report skips such methods (`ForCaller`) until it reaches one of yours. If either side never does, the race is counted and only shown with `--framework`. A deadlock is shown if at least one of its stacks starts in your code.
 
+**Code can go away.** A program can unload an assembly, and asking the runtime about its code after that can crash. So when an unload starts, the reporter writes what is queued and then looks up the names for every stack that has a frame in the assembly, as an order of locks may be reported much later (`Symbols::Retire`). The runtime waits for that. Those stacks also get new numbers from then on, since other code can come to the same place.
+
 The same pair of places is reported once in a process, and the runner removes the ones that several processes report.
 
 ## Rules for code in a hook
@@ -246,7 +275,7 @@ A hook runs in the middle of someone's method. The thread counts as running mana
 
 - **Never call back into the runtime.** It could start a collection and wait for this very thread.
 - **Don't block for long.** Any thread that wants a collection waits for you. The delays of `--delay` are at most 5 ms.
-- **Take addresses as managed references.** The signatures in `DefineSignatures` do that, so nothing that a hook is given moves during the call.
+- **Take addresses as managed references.** `Arg::Address` in a call to the hook does that, so nothing that a hook is given moves during the call.
 - **Mark a hook that reads the stack with `WALKED`,** and give it `FRAME`. Without that, the compiler can turn the last call into a jump and remove the frame that the walk starts from. That bug lost races on Arm64, and nothing else noticed.
 - **Hold no detector lock while taking another**, except as the code already does. The detector doesn't check itself.
 
@@ -254,15 +283,17 @@ A hook runs in the middle of someone's method. The thread counts as running mana
 
 | To | Change |
 |---|---|
-| Fix a false report about framework code that synchronizes in its own way | `kEdges` in `instrument.cpp` |
-| Teach it a system call | `kSystemCalls` |
-| Stop following atomics that order too much | `kOpaque` |
+| Fix a false report about framework code that synchronizes in its own way | `edges` in `edges.cpp` |
+| Teach it a system call | `systemCalls` in `edges.cpp` |
+| Stop following atomics that order too much | `opaque` in `edges.cpp` |
 | Support another system | `platform.h` and a file like `platform_unix.cpp`, `build.sh`, and the list in `cli/race.csproj` |
-| Support another .NET version | `tests/versions.sh`, then `kEdges`: an entry can be for some versions only. `LookAtRuntime` reports names that no longer exist. A method that is still there but no longer called shows up as false or missing reports |
+| Support another .NET version | `tests/versions.sh`, then `edges`: an entry can be for some versions only. `LookAtRuntime` reports names that no longer exist. A method that is still there but no longer called shows up as false or missing reports |
 
 **For a change to deadlocks, run `tests/fuzz.sh` with a few hundred programs.** It compares the detector with a separate and simpler answer, and finds what nobody thought of.
 
-**For a change to the rewriter, run `tests/rewrite.sh` with a few hundred programs.** A failure prints the methods whose results differ.
+**For a change to the rewriter, run `tests/rewrite.sh` and `tests/damage.sh` with a few hundred programs.** A failure of the first prints the methods whose results differ.
+
+**For any change to the C++, run `tests/native.sh`.** Its tests are the place for a mistake that depends on timing, since they can put a collection or another thread exactly where it does harm.
 
 **For a change to a hook, run `tests/Speed` before and after.** `HookRead` and `HookWrite` first look for a repeated access without any call (`Quick`). Everything else is in functions of its own, to keep that path short.
 

@@ -73,7 +73,7 @@ std::optional<Frame> Symbols::Resolve(uintptr_t pc) const
     auto module = modules.find(ModuleOf(function, token));
     if (module == modules.end()) return {};
     const ModuleInfo& info = *module->second;
-    Frame frame{&info, token, 0, MethodName(info.import.Get(), token)};
+    Frame frame{&info, token, 0, info.metadata.MethodName(token)};
     if (auto offset = OffsetAt(pc, function, rejit)) frame.offset = OriginalOffset(info, token, *offset);
     return frame;
 }
@@ -86,8 +86,8 @@ std::vector<Frame> Symbols::Frames(uint32_t stack) const
     if (site)
     {
         // It's a method of a module that is gone, in which nothing else runs any more.
-        if (!site->module->import) return frames;
-        frames.push_back({site->module, site->method, site->offset, MethodName(site->module->import.Get(), site->method)});
+        if (!site->module->metadata) return frames;
+        frames.push_back({site->module, site->method, site->offset, site->module->metadata.MethodName(site->method)});
     }
     bool innermost = true;
     for (uintptr_t pc : StackFrames(stack))
@@ -103,7 +103,7 @@ std::vector<Frame> Symbols::Frames(uint32_t stack) const
 
 std::string Symbols::FindMember(const Site& site) const
 {
-    return site.member && site.module->import ? MemberName(site.module->import.Get(), site.member) : "";
+    return site.member && site.module->metadata ? site.module->metadata.MemberName(site.member) : "";
 }
 
 std::string Symbols::Member(const Site& site) const
@@ -114,14 +114,14 @@ std::string Symbols::Member(const Site& site) const
 
 std::string Symbols::FindName(const LockSite& site) const
 {
-    IMetaDataImport2* import = site.module->import.Get();
-    if (!import) return "";
+    const Metadata& metadata = site.module->metadata;
+    if (!metadata) return "";
     switch (site.kind)
     {
-    case LockSite::Kind::Parameter: return ParameterName(import, site.method, site.token);
+    case LockSite::Kind::Parameter: return metadata.ParameterName(site.method, site.token);
     case LockSite::Kind::Field: case LockSite::Kind::Result:
-        return TypeFromToken(site.token) == mdtMethodDef ? MethodName(import, site.token) : MemberName(import, site.token);
-    case LockSite::Kind::Type: return TypeName(import, site.token);
+        return TypeFromToken(site.token) == mdtMethodDef ? metadata.MethodName(site.token) : metadata.MemberName(site.token);
+    case LockSite::Kind::Type: return metadata.TypeName(site.token);
     default: return "";
     }
 }
@@ -144,7 +144,7 @@ std::string Symbols::NameOfType(ClassID type) const
     ULONG32 arguments;
     if (FAILED(profiler->GetClassIDInfo2(type, &id, &token, nullptr, 0, &arguments, nullptr))) return "";
     auto module = modules.find(id);
-    return module == modules.end() ? "" : TypeName(module->second->import.Get(), token);
+    return module == modules.end() ? "" : module->second->metadata.TypeName(token);
 }
 
 void Symbols::Add(std::unique_ptr<ModuleInfo> module)
@@ -178,8 +178,7 @@ void Symbols::Retire(ModuleID id)
     });
     for (const LockSite& site : module->lockSites) retiredNames.emplace(&site, FindName(site));
     module->offsets.clear();
-    module->import.Reset();
-    module->emit.Reset();
+    module->metadata.Close();
     unloaded.push_back(std::move(entry->second));
     modules.erase(entry);
 }

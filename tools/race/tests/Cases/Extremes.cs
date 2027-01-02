@@ -12,12 +12,8 @@ static class Extremes
         {
             new Thread(() =>
             {
-                for (object? last = null; ;)
-                {
-                    object a = new(), b = new();
-                    lock (a) lock (b) last = a;
-                    GC.KeepAlive(last);
-                }
+                object a = new(), b = new();
+                while (true) lock (a) lock (b) GC.KeepAlive(new object());
             }) { IsBackground = true }.Start();
             new Thread(() => { while (true) { var t = new Thread(() => { }) { IsBackground = true }; t.Start(); t.Join(); } }) { IsBackground = true }.Start();
         }
@@ -46,9 +42,11 @@ static class Extremes
     {
         using var go = new ManualResetEventSlim();
         var all = Enumerable.Range(0, 2100).Select(_ => new Thread(() => go.Wait(), 128 * 1024)).ToArray();
-        foreach (var t in all) t.Start();
+        int started = 0;
+        try { foreach (var t in all) { t.Start(); started++; } }
+        catch (OutOfMemoryException) { Console.WriteLine($"only {started} threads, as this system allows no more"); }
         go.Set();
-        foreach (var t in all) t.Join();
+        foreach (var t in all.Take(started)) t.Join();
     }
 
     sealed class Collectible() : AssemblyLoadContext(isCollectible: true);

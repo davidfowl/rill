@@ -50,7 +50,7 @@ class Profiler : public CallbackBase
 {
     ComPtr<ICorProfilerInfo10> profiler;
     ComPtr<ICorProfilerInfo13> handles; // null if deadlocks don't matter
-    Settings settings;
+    std::optional<Instrumenter> instrumenter;
 
     // From the start of a GC to its end, when no thread of the program runs.
     std::vector<uintptr_t> locks;
@@ -60,6 +60,7 @@ public:
     HRESULT STDMETHODCALLTYPE Initialize(IUnknown* unknown) override
     {
         if (FAILED(profiler.QueryFrom(unknown, IID_ICorProfilerInfo10))) return E_FAIL;
+        Settings settings;
         settings.include = List(Text("RACE_INCLUDE"));
         settings.exclude = List(Text("RACE_EXCLUDE"));
         settings.sockets = !Setting("RACE_IGNORE_SOCKETS");
@@ -82,10 +83,12 @@ public:
         race::Initialize(options);
         if (settings.locks) InitializeLocks([](LockCycle&& cycle) { reporter.Queue(std::move(cycle)); });
 
+        bool deadlocks = settings.locks;
+        instrumenter.emplace(profiler.Get(), std::move(settings));
         ComPtr<ICorProfilerInfo10> forReports;
         if (FAILED(forReports.QueryFrom(unknown, IID_ICorProfilerInfo10))) return E_FAIL;
         reporter.Start(std::move(forReports), {.framework = Setting("RACE_FRAMEWORK") != nullptr, .verbose = Setting("RACE_VERBOSE") != nullptr,
-                                               .deadlocks = settings.locks, .log = std::string(Text("RACE_LOG"))});
+                                               .deadlocks = deadlocks, .log = std::string(Text("RACE_LOG"))});
         return S_OK;
     }
 
@@ -93,7 +96,7 @@ public:
     {
         if (FAILED(status)) return S_OK;
         Totals totals;
-        if (auto module = InstrumentModule(profiler.Get(), id, settings, totals)) reporter.ModuleLoaded(std::move(module), totals);
+        if (auto module = instrumenter->Module(id, totals)) reporter.ModuleLoaded(std::move(module), totals);
         return S_OK;
     }
 

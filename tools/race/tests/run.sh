@@ -80,8 +80,10 @@ expect stuck-join 'to end:'
 expect deadlock-limit-held 'may be missed: a thread held more than 32 locks'
 expect deadlock-limit-orders 'may be missed: there were more than 262,144 orders'
 expect racy-limit-stacks 'may be missed: there were too many different stacks'
-expect clean-many-threads 'may be missed: more than 2,048 threads ran at once'
-[ "$(cat "$out"/*.1 | grep -c 'may be missed')" = 4 ] || { echo "FAILED: a limit that wasn't hit"; grep 'may be missed' "$out"/*.1; exit 1; }
+missed=4
+if grep -q 'threads, as this system allows no more' "$out/clean-many-threads.1"; then missed=3 # macOS
+else expect clean-many-threads 'may be missed: more than 2,048 threads ran at once'; fi
+[ "$(cat "$out"/*.1 | grep -c 'may be missed')" = $missed ] || { echo "FAILED: a limit that wasn't hit"; grep 'may be missed' "$out"/*.1; exit 1; }
 
 # Every lock that the framework took was seen to be let go of. One that wasn't hides deadlocks and makes them up.
 for name in clean-tasks clean-concurrent deadlock-after-waits; do

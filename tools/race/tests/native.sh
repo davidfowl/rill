@@ -29,12 +29,13 @@ link() # <test> <file>...
 }
 # shellcheck disable=SC2086
 link hooks $detector
+link parsing il signatures metadata emit edges
 
 export out ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1
 check() { "$out/$1" "$2" >"$out/$1.$2.log" 2>&1 || { echo "FAILED: $1 $2: exit $?"; head -40 "$out/$1.$2.log"; exit 1; }; }
 export -f check
 count=0
-for name in hooks; do
+for name in hooks parsing; do
     tests=$("$out/$name")
     echo "$tests" | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c "check $name {}" || exit 1
     count=$((count + $(echo "$tests" | wc -l)))

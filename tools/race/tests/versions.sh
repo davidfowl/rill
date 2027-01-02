@@ -9,5 +9,6 @@ for version in "${@:-net8.0 net9.0 net10.0}"; do
         tests/run.sh 1
         tests/fuzz.sh 30 10
         tests/rewrite.sh 6
+        tests/damage.sh 20
     done
 done

@@ -176,9 +176,11 @@ This is the short version. [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
 
 - a thread holds more than 32 locks
 - more than 262,144 different orders of locks
+- so many orders of locks that it can't look at every way around them
 - more than about a million different stacks
+- more than 2,048 threads at the same time: it stops checking for races then, but not for deadlocks
 - too many reports waiting to be written
-- a method of your program that the detector can't read
+- a method of your program that the detector can't read, or a whole assembly that is damaged
 - a version of .NET that isn't tested, or has other names inside than expected
 
 The rows in the table above are normal in any longer run, so they give no such line. `--verbose` prints numbers for some of them at the end.
@@ -242,7 +244,7 @@ docker run --rm -v "$PWD:/rill" almalinux:8 sh /rill/tools/race/tests/container.
 
 ## Tests
 
-`tests/run.sh` runs 130 small programs, each three times. The 24 racy ones and the 48 that deadlock or could must be reported and the 58 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. `tests/versions.sh` runs them and the random programs below on .NET 8, 9 and 10. To add a case, add a method to [Cases](tests/Cases/Program.cs).
+`tests/run.sh` runs 135 small programs, each three times. The 25 racy ones and the 49 that deadlock or could must be reported and the 61 correct ones must not, with and without delays. The correct ones cover each way to synchronize that is listed above. `tests/package.sh` does the same with the installed package. `tests/versions.sh` runs them and the random programs below on .NET 8, 9 and 10. To add a case, add a method to [Cases](tests/Cases/Program.cs).
 
 `tests/fuzz.sh` tests the deadlock half with [random programs](tests/Fuzz/Program.cs). They take and leave locks in every way there is, with collections and exceptions in between, and write down what each thread did. A slow and simple search then says whether that could deadlock, and the detector must say the same. Others are [async methods](tests/Fuzz/Async.cs) that take semaphores, and those really get stuck or not. CI runs 100 of them on each platform. The same number always makes the same program, though threads that run at the same time can still take turns differently.
 
@@ -250,11 +252,17 @@ When this was new, it disagreed with the detector about half of the programs tha
 
 Making the detector admit its limits found two more. A `ConcurrentDictionary` takes all of its locks each time it grows, up to 1,024, and a dozen large ones used up the room for everyone else's. And each `Task.Wait` that really waited left behind a lock that the thread seemed to hold forever, which hid deadlocks and could make one up. `run.sh` now checks that no lock is left over at the end.
 
+### The C++
+
+`tests/native.sh` calls the detector's functions from [C++ tests](tests/native), without .NET. They are built with AddressSanitizer and UndefinedBehaviorSanitizer, which stop at the first wrong access to memory. Some make threads and collections meet at the worst moment, which a real program does once in a million runs. Others compare the search for lock cycles with a simple one, or give the parsers bytes that make no sense. Linux and Clang only.
+
 ### The rewriting
 
 A mistake in rewriting code is worse than a missed race, because it breaks a program that works. Compilers use only a part of what .NET's code format allows, so C# test programs alone don't show such mistakes.
 
 `tests/rewrite.sh` makes [programs of random but valid IL](tests/Rewrite/Program.cs), with tail calls, exception filters, `switch`, unaligned and volatile access, block copies, generics and loops back to the first instruction. Each runs with and without the detector and must print the same. As they have one thread, any report is wrong too. CI runs 12 of them on each platform, 150 methods each, and some with collections and delays all the time. Now and then one makes .NET's own compiler crash or go wrong, more often on Arm64. A crash without the detector is left out. If the results differ, both run again without optimization, where only a mistake of the detector would still show. The script says when either happens.
+
+`tests/damage.sh` changes a few bytes of the signatures in a program at random. If that still runs, it must do the same under the detector. CI damages 40 on each platform. About one in fifteen of these crashed the detector before the code that reads signatures checked every step.
 
 About 5,000 of the .NET runtime's own compiler tests were also run on .NET 8, 10 and 11, with and without the detector. They aren't part of CI, since building them takes a large checkout. Two differences are left on .NET 11: a program that isn't valid but happens to work, and one that adds to a field a billion times, which takes too long. A few more on older versions depend on how .NET optimizes code that isn't well defined.
 
