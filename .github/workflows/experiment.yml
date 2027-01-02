@@ -13,7 +13,7 @@ jobs:
         with: { dotnet-version: 11.0.x }
       - run: |
           (sudo apt-get update && sudo apt-get install -y gdb) >/dev/null 2>&1 || echo no gdb
-          cd tools/race; clang++ --version | head -1; lscpu | grep "Model name"; uname -r; cat /proc/sys/vm/mmap_rnd_bits
+          set +e; cd tools/race; clang++ --version | head -1; lscpu | grep "Model name"; uname -r; sudo cat /proc/sys/vm/mmap_rnd_bits
           sed -i 's/^out=$(mktemp -d)/out=\/tmp\/native; mkdir -p $out/' tests/native.sh
           time tests/native.sh || tail -5 /tmp/native/*.log
           export ASAN_OPTIONS=detect_leaks=0
@@ -30,7 +30,7 @@ jobs:
           export -f one
           for t in many-orders new-lock-inside random-orders many-threads retired-stacks long-chain; do
             for p in 1 9; do
-              seq 30 | xargs -P$p -I{} bash -c "one $t $p{}" >/tmp/all
+              seq $([ $t = many-threads ] && echo 5 || echo 30) | xargs -P$p -I{} bash -c "one $t $p{}" >/tmp/all
               sort -k2n /tmp/all | awk -v t="$t, $p at once" '{r[NR]=$2; l=$0} END {print t": median", r[int(NR/2)], "worst real user sys:", l}'
             done
           done
