@@ -208,7 +208,7 @@ Json Reporter::Describe(const Access& access, std::span<const Frame> frames)
 Json Reporter::Describe(const LockSite* site)
 {
     if (!site) return Json::Null();
-    static constexpr const char* kinds[] = {"", "this", "parameter", "local", "field", "type", "method"};
+    static constexpr auto kinds = std::to_array<const char*>({"", "this", "parameter", "local", "field", "type", "method"});
     return std::move(Json().Add("kind", kinds[static_cast<size_t>(site->kind)]).Add("name", symbols.Name(*site)).Add("element", site->element)
         .Add("module", site->module->path).Add("method", site->method).Add("offset", site->offset)
         .Add("local", site->kind == LockSite::Kind::Local ? static_cast<int>(site->token) : -1));

@@ -44,9 +44,11 @@ static class Extremes
         var all = Enumerable.Range(0, 2100).Select(_ => new Thread(() => go.Wait(), 128 * 1024)).ToArray();
         int started = 0;
         try { foreach (var t in all) { t.Start(); started++; } }
-        catch (OutOfMemoryException) { Console.WriteLine($"only {started} threads, as this system allows no more"); }
+        catch (OutOfMemoryException) { }
         go.Set();
         foreach (var t in all.Take(started)) t.Join();
+        // Not before they end, as the console may need a thread.
+        if (started < all.Length) Console.WriteLine($"only {started} threads, as this system allows no more");
     }
 
     sealed class Collectible() : AssemblyLoadContext(isCollectible: true);

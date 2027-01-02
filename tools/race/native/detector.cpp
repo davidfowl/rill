@@ -654,13 +654,19 @@ void HookWaited(int32_t result, void* handle)
 void HookWaitedMany(int32_t result, void** span, int32_t all)
 {
     // A ReadOnlySpan<IntPtr>: the address of the first, then how many.
-    void** handles = static_cast<void**>(span[0]);
-    int count = *reinterpret_cast<int*>(span + 1);
+    struct HandleSpan
+    {
+        void** first;
+        int32_t count;
+    };
+    const auto& given = *reinterpret_cast<const HandleSpan*>(span);
+    std::span<void*> handles(given.first, std::max(given.count, 0));
+    int count = static_cast<int>(handles.size());
     if (result < 0 || result == kTimedOut) return;
     bool abandoned = result >= kAbandoned && result < kAbandoned + count;
     if (abandoned) AfterEnded();
     if (all & 0xFF)
-        for (int i = 0; i < count; i++) HookAcquire(handles[i]);
+        for (void* handle : handles) HookAcquire(handle);
     else if ((result -= abandoned ? kAbandoned : 0) < count)
         HookAcquire(handles[result]);
 }

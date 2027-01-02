@@ -115,7 +115,7 @@ std::optional<CodeSpan> CodeOf(ByteSpan body)
         from.Take(header - kFatHeader);
     }
     ByteSpan code = from.Take(size);
-    return from.Good() ? std::optional(CodeSpan{code, fat}) : std::nullopt;
+    return from.Good() ? std::optional(CodeSpan{code, from.Position(), fat}) : std::nullopt;
 }
 
 int Method::IndexOf(uint32_t offset) const
@@ -144,7 +144,7 @@ std::optional<Method> Method::Read(ByteSpan body)
     if (sections)
     {
         Reader rest(body);
-        rest.Take(il->code.data() + il->code.size() - body.data());
+        rest.Take(il->end);
         // Aligned as in the file, where the body is.
         rest.Take(-reinterpret_cast<uintptr_t>(rest.Rest().data()) & 3);
         if (!m.ReadClauses(rest)) return {};

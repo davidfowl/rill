@@ -25,14 +25,12 @@ bool LockThread::IsAway(uintptr_t lock) const
 
 bool LockThread::Runs(uintptr_t task) const
 {
-    int n = runCount;
-    return std::find(runs.begin(), runs.begin() + n, task) != runs.begin() + n;
+    return std::ranges::any_of(std::span(runs).first(runCount), [&](uintptr_t r) { return r == task; });
 }
 
 bool LockThread::WaitsFor(uintptr_t task) const
 {
-    int n = waitCount;
-    return std::find(waits.begin(), waits.begin() + n, task) != waits.begin() + n;
+    return std::ranges::any_of(std::span(waits).first(waitCount), [&](uintptr_t w) { return w == task; });
 }
 
 void LockThread::Reset(int threadId, uint64_t newSerial)

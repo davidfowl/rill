@@ -76,7 +76,8 @@ void AppendOp(Bytes& to, uint16_t op);
 struct CodeSpan
 {
     ByteSpan code;
-    bool fat; // with a header of 12 bytes or more
+    size_t end; // in the body
+    bool fat;   // with a header of 12 bytes or more
 };
 std::optional<CodeSpan> CodeOf(ByteSpan body);
 }
